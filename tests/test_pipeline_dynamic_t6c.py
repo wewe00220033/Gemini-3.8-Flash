@@ -12,6 +12,7 @@ tests/test_pipeline_dynamic_t6c.py — اختبارات خط التنظيم ال
 8. تطبيق القاموس فورياً على كل مخرج مرحلي قبل العرض والمرحلة التالية.
 """
 
+import logging
 import threading
 import time
 
@@ -479,7 +480,8 @@ def test_real_glossary_confirmed_entries_accepted_by_guard(tmp_path):
 
 
 # 10. اختبار مراقبة الكونسول الحية ومنع تسريب نصوص المسودات (DEC-P2-10)
-def test_console_observability_on_progress_listener(capsys, monkeypatch, tmp_path):
+def test_console_observability_on_progress_listener(capsys, caplog, monkeypatch, tmp_path):
+    caplog.set_level(logging.INFO, logger="delivery")
     pipe_file = tmp_path / "pipeline.json"
     pipe_file.write_text('{"version": 1}', encoding="utf-8")
     monkeypatch.setattr(Config, "PIPELINE_FILE", str(pipe_file))
@@ -576,15 +578,17 @@ def test_console_observability_on_progress_listener(capsys, monkeypatch, tmp_pat
     captured = capsys.readouterr()
     stdout = captured.out
 
-    # التحقق من وجود أسطر المراقبة الحية والأيقونات المناسبة
-    assert "🚀 مرحلة [proposers]" in stdout
-    assert "⏳ [⚡ فلاش] بدأ..." in stdout
+    # التحقق من وجود أسطر المراقبة الحية والأيقونات المناسبة مرة واحدة بدون تكرار عبر logger.info
+    assert stdout.count("🚀 مرحلة [proposers]") == 1
+    assert stdout.count("⏳ [⚡ فلاش] بدأ...") == 1
     assert "✅ [⚡ فلاش] 2.3ث" in stdout
     assert "❌ [🦙 شلبي_فاشل] 1.1ث — خطأ اتصال API" in stdout
     assert "🏁 مرحلة [proposers]: partial" in stdout
-    assert "🚀 مرحلة [final]" in stdout
+    assert stdout.count("🚀 مرحلة [final]") == 1
     assert "🦙 سبك شلبي" in stdout
-    assert "🏁 مرحلة [final]: ok" in stdout
+    assert stdout.count("🏁 مرحلة [final]: ok") == 1
+    delivery_info_logs = [r.getMessage() for r in caplog.records if r.name == "delivery" and r.levelno == logging.INFO]
+    assert delivery_info_logs == []
 
     # التحقق الحازم من عدم تسريب نصوص المسودات إطلاقاً في الـ stdout
     assert "secret_draft_text_not_leaked" not in stdout

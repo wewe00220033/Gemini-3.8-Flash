@@ -1169,7 +1169,6 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 msg = f"ℹ️ [{icon_lbl}] {event}"
 
             print(msg, flush=True)
-            logger.info(msg)
 
         for stage_idx, stage in enumerate(enabled_stages):
             st_name = stage.get("name") or f"stage_{stage_idx}"
@@ -1199,7 +1198,6 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                     inj_icon_lbl = _format_icon_label(inj_lbl, c.get("provider", ""), icons=custom_icons)
                     msg_inj = f"✅ [{inj_icon_lbl}] {gemini_elapsed:.1f}ث (مسودة مسبقة)"
                     print(msg_inj, flush=True)
-                    logger.info(msg_inj)
                 else:
                     st_calls_to_run.append(c)
 
@@ -1286,7 +1284,6 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
 
             stage_start_msg = f"🚀 مرحلة [{st_name}] ({len(st_calls_to_run)} نداء)..."
             print(stage_start_msg, flush=True)
-            logger.info(stage_start_msg)
 
             st_res = pipeline_runner.run_stage(
                 stage_name=st_name,
@@ -1303,7 +1300,6 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
 
             stage_end_msg = f"🏁 مرحلة [{st_name}]: {st_res.status} في {st_res.elapsed_s:.1f}ث"
             print(stage_end_msg, flush=True)
-            logger.info(stage_end_msg)
 
             current_stage_calls = list(st_injected_calls) + list(st_res.calls)
             valid_stage_calls = []
