@@ -669,4 +669,15 @@ def test_silent_failure_rule_present_and_clean_markdown():
     assert "'انتي' بالياء للمؤنث" in Config.SYSTEM_PROMPT
 
 
+def test_masculine_inta_pronouns_rule_present():
+    """التأكد من وجود قاعدة كتابة ضمائر العامية 'إنت' و'إنتوا' و'إحنا' بهمزة مكسورة تحت الألف."""
+    from prompts import _POLISH_COMMON
+    from config import Config
+    for target in (_POLISH_COMMON, Config.SYSTEM_PROMPT):
+        assert "'إنت'" in target
+        assert "'إنتوا'" in target
+        assert "'إحنا'" in target
+
+
+
 
