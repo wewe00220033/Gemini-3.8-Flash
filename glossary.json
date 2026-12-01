@@ -1,0 +1,888 @@
+ {
+  "schema_version": 1,
+  "entries": [
+    {
+      "id": "g_001",
+      "patterns": [
+        "شلبي",
+        "شلباي",
+        "شلبى"
+      ],
+      "replacement": "ChatGPT",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 12,
+      "created": "2026-11-10T10:30:49Z"
+    },
+    {
+      "id": "g_002",
+      "patterns": [
+        "جرافيك",
+        "انتي جرافيتي",
+        "أنتي جرافيتي",
+        "AntiGrafitti",
+        "Antigrafitti"
+      ],
+      "replacement": "Antigravity",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "جرافيكس",
+            "تصميم",
+            "ديزاين",
+            "كارت"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-11-10T10:30:49Z"
+    },
+    {
+      "id": "g_003",
+      "patterns": [
+        "فلاش"
+      ],
+      "replacement": "Gemini Flash",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "فلاشة",
+            "يو اس بي",
+            "USB",
+            "ميموري",
+            "لايت"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 22,
+      "created": "2026-11-10T10:30:49Z"
+    },
+    {
+      "id": "g_004",
+      "patterns": [
+        "سانتا"
+      ],
+      "replacement": "Claude Sonnet",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "كلوز",
+            "كريسماس",
+            "بابا نويل"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-11-10T10:30:49Z"
+    },
+    {
+      "id": "g_005",
+      "patterns": [
+        "أوبس",
+        "اوبس",
+        "أوبوس",
+        "اوبوس"
+      ],
+      "replacement": "Claude Opus",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "ستوديو",
+            "تسجيل الشاشة",
+            "بث",
+            "استريم"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-11-10T10:30:49Z"
+    },
+    {
+      "id": "g_006",
+      "patterns": [
+        "فابل",
+        "فافل"
+      ],
+      "replacement": "Claude Fable",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: Claude Fable",
+      "hits": 0,
+      "created": "2026-11-10T10:30:49Z"
+    },
+    {
+      "id": "g_007",
+      "patterns": [
+        "أسترا",
+        "استرا",
+        "أسترال",
+        "استرال"
+      ],
+      "replacement": "ChatGPT Astra",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: ChatGPT Astra",
+      "hits": 0,
+      "created": "2026-11-10T10:30:49Z"
+    },
+    {
+      "id": "g_008",
+      "patterns": [
+        "موديل"
+      ],
+      "replacement": "Model",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "عربية",
+            "عربيه",
+            "سيارة",
+            "سياره",
+            "موتوسيكل",
+            "فستان",
+            "ماركة"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 20,
+      "created": "2026-11-17T07:04:31Z"
+    },
+    {
+      "id": "g_009",
+      "patterns": [
+        "موديلين",
+        "موديلات",
+        "موديلز"
+      ],
+      "replacement": "Models",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 27,
+      "created": "2026-11-17T07:04:31Z"
+    },
+    {
+      "id": "g_010",
+      "patterns": [
+        "أوتبوت",
+        "اوتبوت",
+        "أوت بوت",
+        "اوت بوت"
+      ],
+      "replacement": "Output",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-11-17T07:04:31Z"
+    },
+    {
+      "id": "g_011",
+      "patterns": [
+        "اي بي كي",
+        "ايه بي كي",
+        "إي بي كي",
+        "اي بي كيه"
+      ],
+      "replacement": "API Key",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "تطبيق",
+            "أندرويد",
+            "تثبيت",
+            "apk"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 8,
+      "created": "2026-11-18T10:48:17Z"
+    },
+    {
+      "id": "g_012",
+      "patterns": [
+        "توكن",
+        "توكين"
+      ],
+      "replacement": "Token",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 7,
+      "created": "2026-11-18T10:48:17Z"
+    },
+    {
+      "id": "g_013",
+      "patterns": [
+        "توكنات",
+        "توكينات",
+        "توكنز",
+        "توكينز"
+      ],
+      "replacement": "Tokens",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 7,
+      "created": "2026-11-18T10:48:17Z"
+    },
+    {
+      "id": "g_014",
+      "patterns": [
+        "سكريبت",
+        "اسكربت",
+        "سكربت",
+        "اسكريبت"
+      ],
+      "replacement": "Script",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 19,
+      "created": "2026-11-18T10:48:17Z"
+    },
+    {
+      "id": "g_015",
+      "patterns": [
+        "بروكسي",
+        "بروكسى"
+      ],
+      "replacement": "Proxy",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 20,
+      "created": "2026-11-18T10:48:17Z"
+    },
+    {
+      "id": "g_016",
+      "patterns": [
+        "تيمب",
+        "تمب"
+      ],
+      "replacement": "Temp",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 6,
+      "created": "2026-11-18T10:48:17Z"
+    },
+    {
+      "id": "g_017",
+      "patterns": [
+        "جيسون",
+        "جايسون",
+        "چيسون"
+      ],
+      "replacement": "JSON",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 5,
+      "created": "2026-11-18T10:48:17Z"
+    },
+    {
+      "patterns": [
+        "جرافتي",
+        "انتي جرافتي",
+        "انت جرافتي",
+        "أنتي جرافتي",
+        "انفينيتي جرافيتي",
+        "إنفينيتي جرافيتي",
+        "انفيني جرافتي",
+        "إنفيني جرافتي",
+        "انفيني جرافيتي",
+        "إنفيني جرافيتي",
+        "Infinity Gravity",
+        "انتي جرافت",
+        "انت جرافت"
+      ],
+      "replacement": "Antigravity",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "جرافيكس",
+            "تصميم",
+            "ديزاين",
+            "كارت"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "يكمّل g_002: يغطي جرافتي والصيغ الخاطئة انفينيتي/إنفيني جرافيتي. تسبق g_002 لأن الأنماط أطول",
+      "id": "g_018",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "اوبن كود",
+        "أوبن كود",
+        "Open Code",
+        "On Code"
+      ],
+      "replacement": "OpenCode",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_019",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "جيت هاب",
+        "جت هاب",
+        "جيتهاب"
+      ],
+      "replacement": "GitHub",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_020",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "جيست"
+      ],
+      "replacement": "Gist",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_021",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "فريدا"
+      ],
+      "replacement": "Frida",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "بنت",
+            "ماما",
+            "مدام",
+            "استاذة",
+            "أستاذة",
+            "صاحبتي",
+            "عمتي",
+            "خالتي",
+            "اسمها",
+            "اسمه"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "اسم علم محتمل: لا يُستبدل قرب كلمات القرابة أو 'اسمها'",
+      "id": "g_022",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "سيرفر",
+        "سرفر"
+      ],
+      "replacement": "Server",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_023",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "سيرفرات",
+        "سرفرات"
+      ],
+      "replacement": "Servers",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_024",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "برومبت",
+        "برومت",
+        "بروميت"
+      ],
+      "replacement": "Prompt",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_025",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "برومبتات",
+        "برومتات"
+      ],
+      "replacement": "Prompts",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_026",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "ايجنت",
+        "اجنت",
+        "إيجنت"
+      ],
+      "replacement": "Agent",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "كلمة 'وكيل' عربية سليمة وتبقى كما هي",
+      "id": "g_027",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "ايجنتس",
+        "اجنتس",
+        "ايجنتات"
+      ],
+      "replacement": "Agents",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_028",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "ريكوست",
+        "ريكويست"
+      ],
+      "replacement": "Request",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_029",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "ريكوستات",
+        "ريكويستات"
+      ],
+      "replacement": "Requests",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_030",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "اندرويد",
+        "أندرويد"
+      ],
+      "replacement": "Android",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_031",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "جيميل",
+        "جي ميل"
+      ],
+      "replacement": "Gmail",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_032",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "يوتيوب",
+        "يوتوب"
+      ],
+      "replacement": "YouTube",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_033",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "تليجرام",
+        "تيليجرام",
+        "تلجرام"
+      ],
+      "replacement": "Telegram",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_034",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "لوكال"
+      ],
+      "replacement": "Local",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_035",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "شات جي بي تي",
+        "تشات جي بي تي",
+        "شات جيبيتي"
+      ],
+      "replacement": "ChatGPT",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_036",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "مارينا"
+      ],
+      "replacement": "Arena.AI",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "الساحل",
+            "الشاطئ",
+            "البحر",
+            "مول",
+            "ستور",
+            "قرية",
+            "فندق",
+            "مطعم",
+            "ميناء",
+            "شاليه",
+            "العلمين"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "المالك: مارينا = Arena.AI. context يحمي مارينا الساحل. الخام يبقى كما نُطق (alias)",
+      "id": "g_037",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "ارينا"
+      ],
+      "replacement": "Arena.AI",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "الله",
+            "وريني",
+            "يرينا",
+            "أرانا",
+            "ربنا",
+            "بنا",
+            "اللهم",
+            "رب"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: أرينا = Arena.AI مع حماية السياق العربي (أرانا/وريني/الله/رب)",
+      "id": "g_038",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "ديب سيك",
+        "ديبسيك"
+      ],
+      "replacement": "DeepSeek",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "ذكرها المالك؛ مفيش حالات في الأرشيف",
+      "id": "g_039",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "ارجون",
+        "أرجون"
+      ],
+      "replacement": "Gemini Argon",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: أرجون = Gemini Argon (مطابق لـ prompts.py)",
+      "id": "g_040",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "كلود",
+        "كلاود"
+      ],
+      "replacement": "Claude",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_041",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "ريديت"
+      ],
+      "replacement": "Reddit",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_042",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "بايثون"
+      ],
+      "replacement": "Python",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_043",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "تيرمينال"
+      ],
+      "replacement": "Terminal",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_044",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "في بي ان",
+        "ڤي بي ان"
+      ],
+      "replacement": "VPN",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_045",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "جيميني",
+        "جيمناي",
+        "جيمني"
+      ],
+      "replacement": "Gemini",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "id": "g_046",
+      "hits": 0,
+      "created": "2026-12-01T00:00:00Z"
+    },
+    {
+      "patterns": [
+        "ميني دوت بي واي",
+        "مني دوت بي واي",
+        "مين دوت بي واي",
+        "مان دوت بي واي",
+        "ميني بي واي",
+        "مني بي واي",
+        "مين بي واي",
+        "مان بي واي",
+        "ميني دوت واي",
+        "مني دوت واي",
+        "مين دوت واي",
+        "مان دوت واي",
+        "ميني دوت باي",
+        "مني دوت باي",
+        "مين دوت باي",
+        "مان دوت باي",
+        "Mini.py",
+        "man.py",
+        "menu.py",
+        "light_menu.py"
+      ],
+      "replacement": "main.py",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تصحيح نطق اسم ملف التشغيل main.py (يحوي دائماً دوت/بي واي/.py لمنع مطابقة الضمائر مثل مين/مني)",
+      "id": "g_047",
+      "hits": 0,
+      "created": "2026-12-01T21:35:00Z"
+    },
+    {
+      "patterns": [
+        "تليجرام بوت دوت بي واي",
+        "تيليجرام بوت دوت بي واي",
+        "تليجرام بوت دوت واي",
+        "تيليجرام بوت دوت واي",
+        "تليجرام بوت بي واي",
+        "تيليجرام بوت بي واي",
+        "تليجرام بوت دوت باي",
+        "تيليجرام بوت دوت باي",
+        "Telegram بوت دوت بي واي",
+        "Telegram بوت دوت واي",
+        "Telegram بوت دوت باي"
+      ],
+      "replacement": "telegram_bot.py",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تصحيح نطق ملف البوت telegram_bot.py (أطول من g_034 ليُطبَّق قبل كلمة Telegram وحدها)",
+      "id": "g_048",
+      "hits": 0,
+      "created": "2026-12-01T21:35:00Z"
+    },
+    {
+      "patterns": [
+        "اجنديز دوت ام دي",
+        "أجنديز دوت ام دي",
+        "اجندز دوت ام دي",
+        "أجندز دوت ام دي",
+        "اجنتس دوت ام دي",
+        "أجنتس دوت ام دي",
+        "ايجنتس دوت ام دي",
+        "إيجنتس دوت ام دي",
+        "ملف اجنديز",
+        "ملف أجنديز",
+        "Agendas.md",
+        "agendas.md",
+        "agents.md"
+      ],
+      "replacement": "AGENTS.md",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تصحيح نطق ملف AGENTS.md (أطول من g_027/g_028 ليُطبَّق قبل كلمة agents وحدها مع حماية كلمة أجندة)",
+      "id": "g_049",
+      "hits": 0,
+      "created": "2026-12-01T22:30:00Z"
+    }
+  ]
+}
