@@ -38,6 +38,8 @@ _current_path = None
 _ENTRY_MARK = "## 🎙️ "
 _ENTRY_RE = re.compile(r"^## 🎙️ ", re.M)
 _RAW_MARK, _POL_MARK, _TITLE_MARK = "### الخام", "### المنظم", "### العنوان"
+_STOP_MARKS = ("⏹️ ", "▶️ ", "✏️ ", "📛 ", "📦 ", "🎭 ", "🧾 ",
+               "### 💡 ", "### 🧭 ", "### 📊 ", "### 🧠 ", "### 📝 ")
 _ENTRY_ID_RE = re.compile(r"^<!--\s*entry_id:([A-Za-z0-9_.\-]+)\s*-->$")
 _ADDENDUM_START_RE = re.compile(r"^<!--\s*addendum_for:([A-Za-z0-9_.\-]+)\s*-->$")
 _ADDENDUM_END = "<!-- /addendum -->"
@@ -615,7 +617,7 @@ def _parse_block_with_addenda(block):
                 add_cur = bucket["polished"]
             elif ln.startswith(_TITLE_MARK):
                 add_cur = bucket["title"]
-            elif ln.startswith(("⏹️ ", "▶️ ", "✏️ ", "📛 ", "📦 ", "🎭 ", "🧾 ")) or ln.startswith("### "):
+            elif ln.startswith(_STOP_MARKS):
                 add_cur = None
             elif add_cur is not None and not _is_comment_line(ln):
                 add_cur.append(ln)
@@ -633,7 +635,7 @@ def _parse_block_with_addenda(block):
             cur = pol
         elif ln.startswith(_TITLE_MARK):
             cur = title
-        elif ln.startswith(("⏹️ ", "▶️ ", "✏️ ", "📛 ", "📦 ", "🎭 ", "🧾 ")) or ln.startswith("### "):
+        elif ln.startswith(_STOP_MARKS):
             cur = None
         elif cur is not None:
             cur.append(ln)
@@ -970,7 +972,8 @@ def summary_due(session_id=None):
     if not s:
         return False
     count = int(s.get("count") or 0)
-    return count > 0 and count % every == 0 and int(s.get("summary_at") or 0) < count
+    summary_at = int(s.get("summary_at") or 0)
+    return count > 0 and (count - summary_at) >= every
 
 
 def maybe_update_summary(session_id=None, generate_fn=None):
@@ -992,7 +995,9 @@ def maybe_update_summary(session_id=None, generate_fn=None):
         s = _find(sid)
         prev = (s or {}).get("summary") or ""
         count = int((s or {}).get("count") or 0)
-        ents = _entries_of(sid)[-every:]
+        summary_at = int((s or {}).get("summary_at") or 0)
+        unsummarized = max(every, count - summary_at)
+        ents = _entries_of(sid)[-unsummarized:]
     if not ents:
         return None
     if generate_fn is None:
@@ -1066,7 +1071,18 @@ def context_block(session_id=None):
         raw = re.sub(r"\s+", " ", e["raw"] or "").strip()
         if not raw or budget <= 0:
             continue
-        piece = raw if len(raw) <= budget else raw[:budget].rsplit(" ", 1)[0] + "…"
+        if len(raw) <= budget:
+            piece = raw
+        elif budget > 200:
+            # حفظ مفتتح الموضوع + آخر ما قيل فعلاً قبل توقف الفويس (P0 — ملف 23)
+            head_cap = max(40, budget // 6)
+            head = raw[:head_cap].rsplit(" ", 1)[0].strip() or raw[:head_cap]
+            tail_cap = max(60, budget - len(head) - 3)
+            tail_slice = raw[-tail_cap:]
+            tail = tail_slice.split(" ", 1)[-1].strip() if " " in tail_slice else tail_slice
+            piece = f"{head} … {tail}" if tail else f"{head}…"
+        else:
+            piece = raw[-budget:].strip()
         pieces.append(piece)
         budget -= len(piece) + 1
     pieces.reverse()

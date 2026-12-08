@@ -11,6 +11,7 @@ _HINDI_TO_ARABIC = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
 _NUM_RE = re.compile(r"\d+")
 _LATIN_RE = re.compile(r"[A-Za-z]{2,}")
 _LEGACY_SPEAKER_RE = re.compile(r"(?m)^\s*((?:المتكلم|Speaker)\s*\d+:)")
+_AR_DIACRITICS_RE = re.compile(r"[\u064B-\u0652\u0640]")
 
 
 def normalize_digits(text: str) -> str:
@@ -102,6 +103,15 @@ def numbers_latin_subset_check(
     return unexpected
 
 
+def _tri_grams(text: str) -> List[tuple]:
+    """يستخرج ثلاثيات الكلمات مع إزالة التشكيل والتطويل أولاً منعاً لتقسيم الكلمات العربية المشكّلة."""
+    clean = _AR_DIACRITICS_RE.sub("", text or "")
+    words = re.sub(r"[^\w\s]", " ", clean).split()
+    if len(words) < 3:
+        return []
+    return [tuple(words[i : i + 3]) for i in range(len(words) - 2)]
+
+
 def context_echo_ratio(output_text: str, context_text: str) -> float:
     """
     يحسب نسبة صدى السياق: نسبة ثلاثيات الكلمات (tri-grams) من الناتج الموجودة في السياق (DEC-P2-03/08).
@@ -109,16 +119,30 @@ def context_echo_ratio(output_text: str, context_text: str) -> float:
     """
     if not output_text or not context_text:
         return 0.0
-    norm = lambda t: re.sub(r"[^\w\s]", " ", t).split()
-    out_w, ctx_w = norm(output_text), norm(context_text)
-    if len(out_w) < 6 or len(ctx_w) < 3:
+    tris = _tri_grams(output_text)
+    ctx_list = _tri_grams(context_text)
+    if len(tris) < 4 or not ctx_list:  # < 6 كلمات = < 4 ثلاثيات
         return 0.0
-    ctx_tri = {tuple(ctx_w[i:i + 3]) for i in range(len(ctx_w) - 2)}
-    tris = [tuple(out_w[i:i + 3]) for i in range(len(out_w) - 2)]
-    if not tris:
-        return 0.0
+    ctx_tri = set(ctx_list)
     hit = sum(1 for t in tris if t in ctx_tri)
     return hit / len(tris)
+
+
+def context_leak_ratio(output_text: str, context_text: str, raw_text: str = "") -> float:
+    """
+    يحسب نسبة التسرب الحقيقية من السياق فقط: ثلاثيات الناتج الموجودة في السياق **وغير الموجودة في الخام الحالي**.
+    يمنع معاقبة التكرار المشروع الذي نطقه المالك فعلاً في التسجيل الجديد (P0 — ملف 23).
+    """
+    if not output_text or not context_text:
+        return 0.0
+    tris = _tri_grams(output_text)
+    ctx_list = _tri_grams(context_text)
+    if len(tris) < 4 or not ctx_list:
+        return 0.0
+    ctx_tri = set(ctx_list)
+    raw_tri = set(_tri_grams(raw_text)) if raw_text else set()
+    leaked = sum(1 for t in tris if t in ctx_tri and t not in raw_tri)
+    return leaked / len(tris)
 
 
 def is_context_echo(output_text: str, context_text: str, ratio: float) -> bool:

@@ -78,6 +78,12 @@ def get_semaphore(provider_name, max_concurrent=2):
 def get_queue_lock(queue_name, max_waiters=8):
     q = str(queue_name or "gpu").strip() or "gpu"
     mw = max(1, int(max_waiters or 8))
+    if q == "gpu":
+        # توحيد قفل الـ GPU مع مسار الإنقاذ في text_assist (P0 — ملف 23) بدون استيراد دائري
+        coord = text_assist._shelby_cli_lock
+        if coord.max_waiters < mw:
+            coord.max_waiters = mw
+        return coord
     with _state_lock:
         coord = _queue_locks.get(q)
         if coord is None:

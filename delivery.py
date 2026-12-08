@@ -28,6 +28,7 @@ import glossary as glossary_mod
 import sessions
 import logkit
 import guards
+import tg_format
 
 logger = logging.getLogger("delivery")
 
@@ -37,7 +38,7 @@ MAX_FINAL_CHUNKS = 8
 
 def _utf16_len(text):
     """حساب طول النص بوحدات UTF-16 Code Units لمطابقة معايير تليجرام الصارمة (4096)."""
-    return len(str(text or "").encode("utf-16-le")) // 2
+    return tg_format.utf16_len(text)
 
 
 class Sender:
@@ -240,8 +241,7 @@ class LiveMessageController:
                 except Exception as e:
                     logger.warning("⚠️ md_cache store failed: %s", e)
 
-            import telegram_bot
-            html_chunks_fn = getattr(telegram_bot, "_html_chunks", None)
+            html_chunks_fn = tg_format.html_chunks
 
             can_edit = self.live_mid is not None and getattr(self.sender, "edit_text", None) is not None
             can_delete = self.live_mid is not None and getattr(self.sender, "delete_text", None) is not None
@@ -612,8 +612,6 @@ def render_live_html(blocks, title=None, role_id=None, session_name=None, footer
         return full_candidate
 
     # حساب الميزانية والاقتطاع الذكي إذا تجاوز السقف (تصحيحات المراجع 1/2/4)
-    import telegram_bot
-
     tail = "\n[...يظهر كاملاً في السبك النهائي...]"
     tail_len = _utf16_len(tail)
     n_total = len(parsed_blocks)
@@ -655,8 +653,8 @@ def render_live_html(blocks, title=None, role_id=None, session_name=None, footer
         escaped = html.escape(raw_text)
         if _utf16_len(escaped) > per_block_cap:
             target_budget = max(50, per_block_cap - tail_len)
-            prefix_idx = telegram_bot._utf16_prefix_idx(escaped, target_budget)
-            safe_idx = telegram_bot._safe_cut(escaped, prefix_idx)
+            prefix_idx = tg_format.utf16_prefix_idx(escaped, target_budget)
+            safe_idx = tg_format.safe_cut(escaped, prefix_idx)
             # تصحيح 2: ذيل الاقتطاع نص عادي بدون أي وسم <i> داخل <pre>
             cut_escaped = escaped[:safe_idx] + tail
         else:
@@ -1145,7 +1143,12 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
         show_stages_cfg = display.get("show_stages")
         custom_icons = display.get("icons") or {}
         controller.icons = custom_icons
-        owner_ctx = memory.get_owner_context(mem_cfg) if mem_enabled else None
+        if mem_enabled:
+            owner_ctx = memory.get_owner_context(mem_cfg)
+        elif not pipeline_config.has_disk_pipeline():
+            owner_ctx = memory.auto_owner_context(mem_cfg)
+        else:
+            owner_ctx = None
         discovered_topic = "notes"
 
         all_drafts_to_save = []
@@ -1241,6 +1244,24 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             topic_ctx = memory.get_topic_context(discovered_topic, mem_cfg) if (mem_enabled and stage_idx > 0) else None
             eff_summary = f"{topic_ctx}\n{l2}".strip() if (topic_ctx and l2) else (topic_ctx or l2)
 
+            def _inject_ctx(sys_txt, mode_name):
+                if topic_ctx and _accepts_kwarg(text_assist.inject_system_context, "topic_context"):
+                    return text_assist.inject_system_context(
+                        sys_txt,
+                        context_summary=l2,
+                        owner_context=owner_ctx,
+                        mode=mode_name,
+                        max_owner_chars=None,
+                        topic_context=topic_ctx,
+                    )
+                return text_assist.inject_system_context(
+                    sys_txt,
+                    context_summary=eff_summary,
+                    owner_context=owner_ctx,
+                    mode=mode_name,
+                    max_owner_chars=None,
+                )
+
             # تركيب البرومبت بحسب نوع المرحلة
             p_type = stage.get("prompt") or ("synthesis" if stage_idx == len(enabled_stages) - 1 else "polish")
             if p_type == "synthesis" or stage_idx == len(enabled_stages) - 1:
@@ -1251,13 +1272,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                     role_id=role_id,
                     speakers_enabled=speakers_enabled,
                 )
-                p_sys = text_assist.inject_system_context(
-                    p_sys,
-                    context_summary=eff_summary,
-                    owner_context=owner_ctx,
-                    mode="synthesis",
-                    max_owner_chars=None,
-                )
+                p_sys = _inject_ctx(p_sys, "synthesis")
             elif p_type == "polish_multi" or (p_type == "polish" and collected_drafts):
                 p_sys, p_usr = prompts.compose_polish_multi_prompt(
                     raw_text=raw,
@@ -1265,13 +1280,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                     role_id=role_id,
                     speakers_enabled=speakers_enabled,
                 )
-                p_sys = text_assist.inject_system_context(
-                    p_sys,
-                    context_summary=eff_summary,
-                    owner_context=owner_ctx,
-                    mode="polish",
-                    max_owner_chars=None,
-                )
+                p_sys = _inject_ctx(p_sys, "polish")
             else:
                 p_sys = prompts.compose_prompt(
                     "polish",
@@ -1280,13 +1289,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                     topics=allowed_topics,
                     speakers_enabled=speakers_enabled,
                 )
-                p_sys = text_assist.inject_system_context(
-                    p_sys,
-                    context_summary=eff_summary,
-                    owner_context=owner_ctx,
-                    mode="polish",
-                    max_owner_chars=None,
-                )
+                p_sys = _inject_ctx(p_sys, "polish")
                 p_usr = raw
 
             st_deadline = min(rem_time, pipeline_config.stage_deadline_sec(st_name, providers))
@@ -1372,18 +1375,10 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             stage_outputs[st_name] = valid_stage_calls
 
             # إرسال رسائل منفصلة صامتة لو وضع per_output مفعل
-            if display_style == "per_output":
+            if display_style == "per_output" and sender:
                 for vc in valid_stage_calls:
-                    if vc.text and sender and hasattr(sender, "send_message"):
-                        try:
-                            sender.send_message(
-                                chat_id=anchor,
-                                text=f"📝 <b>[{html.escape(vc.label or vc.provider)}]:</b>\n{html.escape(vc.text)}",
-                                parse_mode="HTML",
-                                disable_notification=True,
-                            )
-                        except Exception as e_send:
-                            logger.warning("per_output send failed: %s", e_send)
+                    if vc.text:
+                        send_output_message(sender, vc.label or vc.provider, vc.text, anchor, silent=True)
 
             # تحديث العرض الحي بعد انتهاء المرحلة إذا كانت ضمن show_stages
             is_last_stage = (stage_idx == len(enabled_stages) - 1)
@@ -1425,17 +1420,13 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                         golden_call = vc
                         golden_text = vc.text
                         p_mapped = "flash" if vc.provider in ("flash_lite", "flash") else vc.provider
-                        with text_assist._lock:
-                            text_assist._state["synth_ok"] = text_assist._state.get("synth_ok", 0) + 1
-                            if idx_c > 0 or any(c.status == "failed" for c in current_stage_calls):
-                                text_assist._state["synth_fallback_calls"] = text_assist._state.get("synth_fallback_calls", 0) + 1
-                            text_assist._state["synth_last_provider"] = p_mapped
+                        text_assist.record_synth_ok(
+                            p_mapped,
+                            fallback=(idx_c > 0 or any(c.status == "failed" for c in current_stage_calls)),
+                        )
                         break
                 if not golden_text:
-                    with text_assist._lock:
-                        text_assist._state["synth_fail"] = text_assist._state.get("synth_fail", 0) + 1
-                        text_assist._state["synth_last_error"] = str(st_res.error or "فشل السبك")
-                        text_assist._state["synth_last_provider"] = "none"
+                    text_assist.record_synth_fail(str(st_res.error or "فشل السبك"))
 
         # فحص الحارس الحتمي للأرقام والكلمات اللاتينية (DEC-P2-08/09 تنبيه 1)
         if golden_text:
@@ -2057,7 +2048,15 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
 
         cmp_mode = settings.compare_mode()
         has_local = bool(getattr(Config, "LOCAL_POLISH_CMD", "") or local_polish_fn)
-        is_compare = (not disable_compare) and (cmp_mode in ("synthesizer", "merged", "split")) and has_local
+        try:
+            import pipeline_config
+            has_disk_cfg = pipeline_config.has_disk_pipeline()
+        except Exception:
+            has_disk_cfg = False
+        is_compare = (not disable_compare) and (
+            (cmp_mode == "synthesizer" and (has_local or has_disk_cfg))
+            or (cmp_mode in ("merged", "split") and has_local)
+        )
 
         if polish_fn is None:
             import text_assist
@@ -2072,6 +2071,11 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                 kwargs["context_summary"] = l2
             if _accepts_speakers_enabled(polish_fn):
                 kwargs["speakers_enabled"] = speakers_enabled
+            if _accepts_kwarg(polish_fn, "owner_context"):
+                import memory as _mem_mod
+                _auto_owner = _mem_mod.auto_owner_context()
+                if _auto_owner:
+                    kwargs["owner_context"] = _auto_owner
             polished, reason = polish_fn(raw, role_id, gl, **kwargs)
         except Exception as e:  # pragma: no cover - دفاع: التنظيم لا يكسر الخام أبداً
             polished, reason = None, f"{type(e).__name__}: {e}"
@@ -2201,24 +2205,24 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
     return result
 
 
-def _accepts_context_summary(fn):
-    """هل تقبل دالة التنظيم وسيط context_summary؟ (polish_fn المحقونة في المسار المكرر/الاختبارات قد لا تقبله)."""
+def _accepts_kwarg(fn, name):
+    """هل تقبل الدالة المعامل المسمى (أو **kwargs)؟ (حماية لبدائل الاختبارات المحقونة)."""
     try:
         import inspect
         params = inspect.signature(fn).parameters
-        return "context_summary" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
+        return name in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
     except (TypeError, ValueError):
         return False
+
+
+def _accepts_context_summary(fn):
+    """هل تقبل دالة التنظيم وسيط context_summary؟ (polish_fn المحقونة في المسار المكرر/الاختبارات قد لا تقبله)."""
+    return _accepts_kwarg(fn, "context_summary")
 
 
 def _accepts_speakers_enabled(fn):
     """هل تقبل دالة التنظيم وسيط speakers_enabled؟ (T9-fix2 — DEC-P2-01)."""
-    try:
-        import inspect
-        params = inspect.signature(fn).parameters
-        return "speakers_enabled" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
-    except (TypeError, ValueError):
-        return False
+    return _accepts_kwarg(fn, "speakers_enabled")
 
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")

@@ -26,16 +26,23 @@ km = key_manager.key_manager
 km.add_key("AIzaSy" + "A" * 33, "A"); km.add_key("AIzaSy" + "B" * 33, "B")
 km.set_project_group("A", "proj-1")                     # A وB مشروعان مختلفان (B مستقل)
 model_state.model_circuit.attach_store(config.Config.CIRCUIT_FILE)
+model_state.model_circuit.reset()
 
 class R:
     def __init__(s, st, p): s.status_code, s._p, s.headers, s.text = st, p, {}, ""
     def json(s): return s._p
 state = {"down": True, "calls": []}
 def fake_post(url, json=None, timeout=None, headers=None):
-    state["calls"].append((url.split("/models/")[1].split(":")[0], headers["x-goog-api-key"][6:7]))
+    if "/models/" in url:
+        mname = url.split("/models/")[1].split(":")[0]
+        ok_body = {"candidates": [{"content": {"parts": [{"text": "تم التفريغ تلقائياً"}]}}]}
+    else:
+        mname = (json or {}).get("model") or "gemini-3.5-transcribe"
+        ok_body = {"outputs": [{"text": "تم التفريغ تلقائياً"}]}
+    state["calls"].append((mname, headers["x-goog-api-key"][6:7]))
     if state["down"]:
         return R(503, {"error": {"message": "high demand", "status": "UNAVAILABLE"}})
-    return R(200, {"candidates": [{"content": {"parts": [{"text": "تم التفريغ تلقائياً"}]}}]})
+    return R(200, ok_body)
 transcriber.requests.post = fake_post
 
 events = []

@@ -18,6 +18,7 @@ import logging
 from typing import Optional, Tuple, List, Dict
 
 from config import Config
+import store
 
 logger = logging.getLogger("memory")
 
@@ -38,12 +39,39 @@ def reset_state():
         _last_check_mono = 0.0
 
 
+def _owner_paths() -> Tuple[str, str]:
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    mem_path = getattr(Config, "MEMORY_FILE", "") or os.path.join(mem_dir, "MEMORY.md")
+    notes_path = getattr(Config, "NOTES_FILE", "") or os.path.join(mem_dir, "NOTES.md")
+    return mem_path, notes_path
+
+
+def has_owner_files() -> bool:
+    """هل يوجد ملف ثوابت المالك MEMORY.md أو NOTES.md غير فارغ على القرص؟"""
+    for p in _owner_paths():
+        try:
+            if p and os.path.isfile(p) and os.path.getsize(p) > 0:
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def auto_owner_context(memory_cfg: Optional[dict] = None) -> Optional[str]:
+    """يقرأ بروفايل المالك تلقائياً متى وُجد MEMORY.md أو NOTES.md على القرص (بدون اشتراط pipeline.json)."""
+    if not has_owner_files():
+        return None
+    merged = dict(memory_cfg or {})
+    merged["enabled"] = True
+    return get_owner_context(merged)
+
+
 def get_owner_context(memory_cfg: Optional[dict] = None, force: bool = False) -> Optional[str]:
     """
-    يقرأ ثوابت المالك من DATA_DIR/memory/MEMORY.md (T8 — DEC-P2-03).
-    - تحميل كسول آمن بمتابعة بصمة (st_mtime_ns, st_size) وفاصل تهدئة >= 5 ثوانٍ.
+    يقرأ ثوابت المالك من DATA_DIR/memory/MEMORY.md + اختياري NOTES.md (T8 / P4-01).
+    - تحميل كسول آمن بمتابعة بصمة (st_mtime_ns, st_size) لكل ملف بفاصل تهدئة >= 5 ثوانٍ.
     - قص محكم: أول inject_max_lines سطراً (افتراضي 200)، ثم inject_max_bytes بايت UTF-8 (افتراضي 25600).
-    - إرجاع None إذا كانت الذاكرة معطلة أو الملف غير موجود أو فارغاً.
+    - إرجاع None إذا كانت الذاكرة معطلة أو الملفات غير موجودة أو فارغة.
     """
     global _cached_owner_ctx, _cached_owner_sig, _last_check_mono
 
@@ -51,8 +79,14 @@ def get_owner_context(memory_cfg: Optional[dict] = None, force: bool = False) ->
     if not cfg.get("enabled", False):
         return None
 
-    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
-    path = getattr(Config, "MEMORY_FILE", "") or os.path.join(mem_dir, "MEMORY.md")
+    path, notes_path = _owner_paths()
+
+    def _stat_sig(p):
+        try:
+            st = os.stat(p)
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
 
     with _lock:
         now_mono = time.monotonic()
@@ -60,24 +94,30 @@ def get_owner_context(memory_cfg: Optional[dict] = None, force: bool = False) ->
             return _cached_owner_ctx
 
         _last_check_mono = now_mono
-        try:
-            st = os.stat(path)
-            sig = (st.st_mtime_ns, st.st_size)
-        except OSError:
+        sig_mem = _stat_sig(path)
+        sig_notes = _stat_sig(notes_path)
+        if sig_mem is None and sig_notes is None:
             _cached_owner_ctx = None
             _cached_owner_sig = None
             return None
+        sig = (path, sig_mem, notes_path, sig_notes)
 
         if sig == _cached_owner_sig and _cached_owner_ctx is not None and not force:
             return _cached_owner_ctx
 
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                raw_text = f.read()
-        except OSError as e:
-            logger.warning("فشل قراءة MEMORY.md: %s", e)
-            return None
+        parts = []
+        for p in (path, notes_path):
+            if not p or not os.path.exists(p):
+                continue
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    txt = f.read().strip()
+                if txt:
+                    parts.append(txt)
+            except OSError as e:
+                logger.warning("فشل قراءة %s: %s", os.path.basename(p), e)
 
+        raw_text = "\n\n".join(parts)
         if not raw_text.strip():
             _cached_owner_ctx = None
             _cached_owner_sig = sig
@@ -154,36 +194,31 @@ def get_topic_context(topic: str, memory_cfg: Optional[dict] = None) -> Optional
     return content[:max_chars].strip()
 
 
+def _append_daily_line(line: str, timestamp: Optional[float] = None, memory_cfg: Optional[dict] = None):
+    """يلحق سطراً واحداً ذرياً مع fsync وصلاحيات 0o600 إلى daily/YYYY-MM-DD.md."""
+    cfg = memory_cfg or {}
+    if not cfg.get("enabled", False):
+        return
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    now = datetime.datetime.fromtimestamp(timestamp) if timestamp else datetime.datetime.now()
+    date_str = now.strftime("%Y-%m-%d")
+    daily_file = os.path.join(mem_dir, "daily", f"{date_str}.md")
+    with _lock:
+        try:
+            store.append_line(daily_file, line, fsync=True, mode=0o600)
+        except OSError as e:
+            logger.warning("فشل الكتابة في daily/%s.md: %s", date_str, e)
+
+
 def append_daily(entry_id: str, topic: str, golden_preview: str, timestamp: Optional[float] = None, memory_cfg: Optional[dict] = None):
     """
     يسجل سطراً واحداً في فهرس السجل اليومي daily/YYYY-MM-DD.md (T8):
     HH:MM · #topic · <entry_id> · <أول 80 حرف من الذهبية>
     """
-    cfg = memory_cfg or {}
-    if not cfg.get("enabled", False):
-        return
-
-    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
-    daily_dir = os.path.join(mem_dir, "daily")
-    try:
-        os.makedirs(daily_dir, exist_ok=True)
-    except OSError:
-        pass
-
     now = datetime.datetime.fromtimestamp(timestamp) if timestamp else datetime.datetime.now()
-    date_str = now.strftime("%Y-%m-%d")
     time_str = now.strftime("%H:%M")
-    daily_file = os.path.join(daily_dir, f"{date_str}.md")
-
     clean_snippet = " ".join(str(golden_preview or "").split())[:80]
-    line = f"{time_str} · #{topic} · {entry_id} · {clean_snippet}\n"
-
-    with _lock:
-        try:
-            with open(daily_file, "a", encoding="utf-8") as f:
-                f.write(line)
-        except OSError as e:
-            logger.warning("فشل الكتابة في daily/%s.md: %s", date_str, e)
+    _append_daily_line(f"{time_str} · #{topic} · {entry_id} · {clean_snippet}", timestamp=timestamp, memory_cfg=memory_cfg)
 
 
 def append_guard_warning(word: str, timestamp: Optional[float] = None, memory_cfg: Optional[dict] = None):
@@ -191,32 +226,10 @@ def append_guard_warning(word: str, timestamp: Optional[float] = None, memory_cf
     يسجل تنبيهاً حتمياً للألفاظ المستحدثة في فهرس daily/YYYY-MM-DD.md (T8-fix — DEC-P2-03):
     ⚠️ · guard · <word>
     """
-    cfg = memory_cfg or {}
-    if not cfg.get("enabled", False):
-        return
-
     w_clean = str(word or "").strip()
     if not w_clean:
         return
-
-    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
-    daily_dir = os.path.join(mem_dir, "daily")
-    try:
-        os.makedirs(daily_dir, exist_ok=True)
-    except OSError:
-        pass
-
-    now = datetime.datetime.fromtimestamp(timestamp) if timestamp else datetime.datetime.now()
-    date_str = now.strftime("%Y-%m-%d")
-    daily_file = os.path.join(daily_dir, f"{date_str}.md")
-    line = f"⚠️ · guard · {w_clean}\n"
-
-    with _lock:
-        try:
-            with open(daily_file, "a", encoding="utf-8") as f:
-                f.write(line)
-        except OSError as e:
-            logger.warning("فشل تسجيل تحذير الحارس في daily/%s.md: %s", date_str, e)
+    _append_daily_line(f"⚠️ · guard · {w_clean}", timestamp=timestamp, memory_cfg=memory_cfg)
 
 
 def update_topic_context(topic: str, golden_text: str, memory_cfg: Optional[dict] = None):
@@ -273,10 +286,15 @@ def update_topic_context(topic: str, golden_text: str, memory_cfg: Optional[dict
         content = "\n".join(kept)
 
         try:
-            with open(ctx_file, "w", encoding="utf-8") as f:
-                f.write(content + "\n")
+            store.atomic_write_text(ctx_file, content + "\n", mode=0o600, fsync=True)
         except OSError as e:
             logger.warning("فشل تحديث context/%s.md: %s", safe_topic, e)
+
+
+def _iso_week_key(dt_or_date) -> str:
+    """مفتاح أسبوع ISO موحّد (YYYY-WNN) يمنع شذوذ %W (W00) في أيام 1–3 يناير."""
+    iso_year, iso_week, _ = dt_or_date.isocalendar()
+    return f"{iso_year}-W{iso_week:02d}"
 
 
 def maybe_write_weekly_review(
@@ -306,9 +324,9 @@ def maybe_write_weekly_review(
         pass
 
     now_dt = now or datetime.datetime.now()
-    # تحديد الأسبوع السابق
+    # تحديد الأسبوع السابق بمعيار ISO لمنع W00 مطلع يناير
     prev_week_dt = now_dt - datetime.timedelta(days=7)
-    prev_week_str = prev_week_dt.strftime("%Y-W%W")
+    prev_week_str = _iso_week_key(prev_week_dt)
     rev_path = os.path.join(review_dir, f"{prev_week_str}.md")
 
     with _lock:
@@ -327,7 +345,7 @@ def maybe_write_weekly_review(
                         continue
                     try:
                         f_date = datetime.date.fromisoformat(m.group(1))
-                        if f_date.strftime("%Y-W%W") != prev_week_str:
+                        if _iso_week_key(f_date) != prev_week_str:
                             continue
                     except ValueError:
                         continue
@@ -401,8 +419,7 @@ def maybe_write_weekly_review(
 
         doc = "\n".join(lines) + "\n"
         try:
-            with open(rev_path, "w", encoding="utf-8") as f:
-                f.write(doc)
+            store.atomic_write_text(rev_path, doc, mode=0o600, fsync=True)
             return rev_path
         except OSError as e_w:
             logger.warning("فشل كتابة review/%s.md: %s", prev_week_str, e_w)

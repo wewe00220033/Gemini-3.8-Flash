@@ -424,9 +424,27 @@ def note_shelby_noop():
         _state["local_noop"] = _state.get("local_noop", 0) + 1
 
 
-def inject_system_context(system_prompt, context_summary=None, owner_context=None, mode="polish", max_owner_chars=None):
+def record_synth_ok(provider, *, fallback=False):
+    """يسجّل نجاح مرحلة السبك النهائي بأمان بدون تعديل _state من خارج الوحدة."""
+    with _lock:
+        _state["synth_ok"] = _state.get("synth_ok", 0) + 1
+        if fallback:
+            _state["synth_fallback_calls"] = _state.get("synth_fallback_calls", 0) + 1
+        _state["synth_last_provider"] = str(provider or "pipeline")
+
+
+def record_synth_fail(error_msg="فشل السبك"):
+    """يسجّل فشل مرحلة السبك النهائي بأمان."""
+    with _lock:
+        _state["synth_fail"] = _state.get("synth_fail", 0) + 1
+        _state["synth_last_error"] = str(error_msg or "فشل السبك")
+        _state["synth_last_provider"] = "none"
+
+
+def inject_system_context(system_prompt, context_summary=None, owner_context=None, mode="polish", max_owner_chars=None, topic_context=None):
     """
-    يحقن سياق الجلسة وسياق المالك المعزول <owner_context> في نص النظام (T7 — DEC-P2-03/08).
+    يحقن سياق الجلسة وسياق الموضوع وسياق المالك المعزول <owner_context> في نص النظام (T7 — DEC-P2-03/08).
+    فصل topic_context عن context_summary (L2) يمنع طغيان أحدهما على ميزانية الآخر.
     mode: "polish" (نظّم) أو "synthesis" (اسبك).
     """
     if mode not in ("polish", "synthesis"):
@@ -440,6 +458,13 @@ def inject_system_context(system_prompt, context_summary=None, owner_context=Non
         sys_text += (
             f"\n\nملخص الجلسة حتى الآن (للفهم فقط — لا تضفه ولا تعِد كتابته، {action} النص الجديد فقط):\n"
             + str(context_summary)[:limit]
+        )
+
+    if topic_context:
+        t_limit = getattr(Config, "TOPIC_CONTEXT_MAX_CHARS", 800)
+        sys_text += (
+            f"\n\nسياق الموضوع الجاري (للفهم فقط — لا تضفه ولا تعِد كتابته، {action} النص الجديد فقط):\n"
+            + str(topic_context)[:t_limit]
         )
 
     if owner_context:
