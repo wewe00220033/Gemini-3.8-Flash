@@ -38,7 +38,7 @@ def copy_to_clipboard(text):
 def get_latest_recording(recordings_dir):
     if not os.path.exists(recordings_dir):
         return None
-    patterns = ["*.m4a", "*.mp3", "*.wav", "*.ogg", "*.aac", "*.flac"]
+    patterns = ["*.m4a", "*.mp3", "*.wav", "*.ogg", "*.opus", "*.aac", "*.flac"]
     files = []
     for pattern in patterns:
         files.extend(glob.glob(os.path.join(recordings_dir, pattern)))

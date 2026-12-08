@@ -417,3 +417,10 @@ class Config:
 
     # مسار تسجيلات الصوت الافتراضي للكمبيوتر (يُحدد عبر RECORDINGS_DIR في .env)
     DEFAULT_RECORDINGS_DIR = os.environ.get("RECORDINGS_DIR", "")
+
+    # بوابة الصمت المحلية قبل Gemini (Silero VAD عبر ONNX — fail-open تلقائياً عند غياب onnxruntime/numpy/ffmpeg)
+    VAD_GATE_ENABLED = os.environ.get("VAD_GATE_ENABLED", "1") not in ("0", "false", "False", "")
+    VAD_MODEL_FILE = os.environ.get("VAD_MODEL_FILE", "").strip() or os.path.join(_SCRIPT_DIR, "models", "silero_vad.onnx")
+    VAD_THRESHOLD = float(os.environ.get("VAD_THRESHOLD", "0.35"))
+    VAD_MIN_SPEECH_MS = float(os.environ.get("VAD_MIN_SPEECH_MS", "450.0"))
+    VAD_ALLOW_IN_TESTS = False                # للاختبارات المخصّصة فقط (مثل PLAN_SYNC_FOR_TESTS)

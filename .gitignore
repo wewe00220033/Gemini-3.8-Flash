@@ -22,7 +22,6 @@ state/
 *.corrupt-*
 data/
 .smoke_failover/
-roles.json
 settings.json
 transcripts/
 memory/

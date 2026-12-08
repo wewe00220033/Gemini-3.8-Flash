@@ -369,6 +369,26 @@ def effective_max_audio_duration_sec(model, speakers_enabled=None):
     return max_dur
 
 
+def _local_guards_module():
+    """تعيد guards المحلي حتى لو استُدعي الموديول داخل مشروع خارجي يملك حزمة guards خاصة به."""
+    import importlib.util
+    import sys as _sys
+    import guards
+    if hasattr(guards, "annotations_to_tagged_text"):
+        return guards
+    cached = _sys.modules.get("_vt_guards_local")
+    if cached is not None and hasattr(cached, "annotations_to_tagged_text"):
+        return cached
+    guards_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guards.py")
+    spec = importlib.util.spec_from_file_location("_vt_guards_local", guards_path)
+    if spec and spec.loader:
+        mod = importlib.util.module_from_spec(spec)
+        _sys.modules["_vt_guards_local"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    return guards
+
+
 def _extract_text_interactions(data):
     """يستخرج النص ويدمج الـ steps والـ content المتعددة مع ترحيل إزاحة الـ annotations (T9-A-fix — DEC-P2-01)."""
     if not isinstance(data, dict):
@@ -413,8 +433,8 @@ def _extract_text_interactions(data):
         if all_annotations:
             spks = sorted(list(set(str(a.get("speaker")) for a in all_annotations if "speaker" in a)))
             print(f"🎙️ [interactions] استخراج {len(all_annotations)} annotations | متحدثين: {spks}")
-            import guards
-            combined_text = guards.annotations_to_tagged_text(combined_text, all_annotations)
+            _g = _local_guards_module()
+            combined_text = _g.annotations_to_tagged_text(combined_text, all_annotations)
         else:
             print("🎙️ [interactions] صفر annotations متحدثين في الرد (مونولوج)")
         return combined_text.strip()
@@ -842,6 +862,7 @@ def transcribe_audio_file(file_path):
         ".mp3": "audio/mp3",
         ".wav": "audio/wav",
         ".ogg": "audio/ogg",
+        ".opus": "audio/ogg",
         ".oga": "audio/ogg",
         ".webm": "audio/webm",
         ".aac": "audio/aac",

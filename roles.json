@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "roles": {
+    "fc_business": {
+      "name": "بيزنس كوينز وحسابات FC",
+      "protected": false,
+      "layer_a": "المجال: تجارة كوينز وحسابات EA FC وتأمين الإيميلات.\nالمصطلحات: PS5, PS4, Xbox, PC, Web App, InstaPay, Vodafone Cash, Telda, USDT, Full Account, Primary Share, Secondary Share, Snipe, Squad Battles, SBCs, Division Rivals, FUT Champions, Rank, Rank 1, Transfer Market, Pre-Order, Backup Codes, Razer Gold, PSN, Recovery Email, Two-Step Verification, Check Activity, EA 5%.",
+      "layer_b": "حافظ على العامية المصرية الدقيقة للتفاهم التجاري مع تثبيت أسماء المنصات ووسائل الدفع ونوع التحويل (عادي 24 ساعة أو فوري) ونوع الحساب ومصطلحات التأمين والألعاب بالإنجليزية الواضحة. ميّز سياق البيع والشراء وتأمين الحساب بدقة، ولا تخترع أي أرقام أو بيانات حساسة غير منطوقة."
+    }
+  }
+}

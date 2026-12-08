@@ -9,7 +9,7 @@
 - `scope` لكل مدخل: both / polished_only / raw_only.
 - مطابقة بحدود الكلمة مع السوابق العربية (و/ف/ب/ل/ال/وال/بال/لل)، متصلة أو بمسافة واحدة؛ قبل بديل لاتيني: وصلة «ـ » للسوابق المتصلة ومسافة لـ و/ف، والعربية بلا تغيير.
 - تطبيع الهمزات/الياء/التاء المربوطة في **المطابقة فقط** لا في النص الناتج.
-- `context_rules`: {"if_near_any": [...], "then": "skip"} ضمن ±5 كلمات (أوبس قرب "ستوديو" = OBS لا Opus).
+- `context_rules`: {"if_near_any": [...], "then": "skip" | "apply"} ضمن ±5 كلمات (أوبس قرب "ستوديو" = OBS لا Opus).
 - الأنماط الأطول أولاً (منع "فلاش" من أكل "فلاش لايت").
 - `hits` يزداد عند كل استبدال؛ `status`: confirmed / pending (المعلَّق لا يُطبَّق حتى يؤكده المالك).
 - ملف تالف → الافتراضي يُحمَّل ويُبلَّغ (on_corrupt) ولا انهيار. Thread-safe (RLock) وكتابة ذرية.
@@ -324,13 +324,17 @@ class Glossary:
             compiled = list(self._compiled)
         total = 0
         hit_entries = []
+        orig_norm = normalize_keep_len(text)
+        pos_map = list(range(len(text))) if len(orig_norm) == len(text) else None
         for entry, rx in compiled:
             if entry.get("status", "confirmed") != "confirmed":
                 continue
             scope = self._scope_of(entry)
             if (scope == "polished_only" and target != "polished") or (scope == "raw_only" and target != "raw"):
                 continue
-            text, n = self._apply_entry(text, entry, rx)
+            text, n, pos_map = self._apply_entry_mapped(
+                text, entry, rx, orig_norm=orig_norm, pos_map=pos_map
+            )
             if n:
                 total += n
                 hit_entries.append((entry, n))
@@ -343,16 +347,30 @@ class Glossary:
 
     def _apply_entry(self, text, entry, rx):
         """نطابق على النسخة المطبَّعة (نفس الطول حرفاً بحرف) ونستبدل في النص الأصلي مع حفظ السابقة."""
+        new_text, n, _ = self._apply_entry_mapped(text, entry, rx)
+        return new_text, n
+
+    def _apply_entry_mapped(self, text, entry, rx, *, orig_norm=None, pos_map=None):
+        """تطبيق مدخل واحد مع تتبع مواضع النص الأصلي لحماية سياق القواعد اللاحقة دون تسرب عبر الجمل."""
         norm = normalize_keep_len(text)
+        if pos_map is not None and len(norm) != len(pos_map):
+            pos_map = None
         rules = entry.get("context_rules") or []
         replacement = entry.get("replacement") or ""
         rep_norm = normalize(replacement)
         rep_parts = replacement.split()
         prev_word_norm = normalize(rep_parts[0]) if len(rep_parts) > 1 else None
 
-        out, last, n = [], 0, 0
+        out, new_map, last, n = [], ([] if pos_map is not None else None), 0, 0
         for m in rx.finditer(norm):
-            if rules and self._skip_by_context(norm, m.start(), m.end(), rules):
+            o_start = o_end = None
+            if orig_norm is not None and pos_map is not None and m.end() > m.start() and m.end() <= len(pos_map):
+                o_start = pos_map[m.start()]
+                o_end = max(o_start, pos_map[m.end() - 1] + 1)
+            if rules and self._skip_by_context(
+                norm, m.start(), m.end(), rules,
+                orig_norm=orig_norm, orig_start=o_start, orig_end=o_end,
+            ):
                 continue
             # صمام 1: اللفظ متبوع أصلاً بالمصطلح بين قوسين (قاعدة الأقواس): شلبي (ChatGPT) أو سانتا (Claude Sonnet)
             after = text[m.end():].lstrip()
@@ -371,25 +389,66 @@ class Glossary:
                 separator = " " if prefix in ("و", "ف") else "ـ "
             else:
                 separator = gap
+            rep_chunk = prefix + separator + replacement
             out.append(text[last:m.start()])
-            out.append(prefix + separator + replacement)
+            out.append(rep_chunk)
+            if new_map is not None:
+                new_map.extend(pos_map[last:m.start()])
+                if rep_chunk:
+                    o_hi = max(o_start, (o_end or (o_start + 1)) - 1)
+                    new_map.extend(
+                        [o_start] if len(rep_chunk) == 1
+                        else [o_start] * (len(rep_chunk) - 1) + [o_hi]
+                    )
             last = m.end()
             n += 1
         if not n:
-            return text, 0
+            return text, 0, pos_map
         out.append(text[last:])
-        return "".join(out), n
+        if new_map is not None:
+            new_map.extend(pos_map[last:])
+        return "".join(out), n, new_map
 
     @staticmethod
-    def _skip_by_context(norm, start, end, rules):
-        before = norm[:start].split()[-_NEAR_WORDS:]
-        after = norm[end:].split()[:_NEAR_WORDS]
-        window = " " + " ".join(before + after) + " "
+    def _skip_by_context(norm, start, end, rules, *, orig_norm=None, orig_start=None, orig_end=None):
+        cur_words = norm[:start].split()[-_NEAR_WORDS:] + norm[end:].split()[:_NEAR_WORDS]
+        orig_words = (
+            orig_norm[:orig_start].split()[-_NEAR_WORDS:] + orig_norm[orig_end:].split()[:_NEAR_WORDS]
+            if (orig_norm is not None and orig_start is not None and orig_end is not None)
+            else []
+        )
+        all_words = cur_words + orig_words
+        clean_tokens = [tok.strip("،؛؟.,!?:;()[]{}\"'«»") for tok in all_words]
+        windows = [" " + " ".join(cur_words) + " "]
+        if orig_words:
+            windows.append(" " + " ".join(orig_words) + " ")
+
+        apply_rules = [r for r in rules if r.get("then") == "apply"]
+        if apply_rules:
+            matched_apply = False
+            for r in apply_rules:
+                for w in r.get("if_near_any") or []:
+                    nw = normalize(w).strip()
+                    if not nw:
+                        continue
+                    if len(nw) <= 3:
+                        if any(tok == nw or tok == f"ال{nw}" or tok == f"و{nw}" for tok in clean_tokens):
+                            matched_apply = True
+                            break
+                    elif any(nw in win for win in windows):
+                        matched_apply = True
+                        break
+                if matched_apply:
+                    break
+            if not matched_apply:
+                return True
+
         for r in rules:
             if (r.get("then") or "skip") != "skip":
                 continue
             for w in r.get("if_near_any") or []:
-                if normalize(w) in window:
+                nw = normalize(w)
+                if nw and any(nw in win for win in windows):
                     return True
         return False
 

@@ -1,4 +1,4 @@
- {
+{
   "schema_version": 1,
   "entries": [
     {
@@ -394,7 +394,22 @@
       "kind": "spelling",
       "scope": "both",
       "status": "confirmed",
-      "context_rules": [],
+      "context_rules": [
+        {
+          "if_near_any": [
+            "بلايستيشن",
+            "playstation",
+            "أكونت",
+            "اكونت",
+            "الفوت",
+            "حساب",
+            "الـ ps",
+            "ps5",
+            "ps4"
+          ],
+          "then": "skip"
+        }
+      ],
       "id": "g_021",
       "hits": 0,
       "created": "2026-12-01T00:00:00Z"
@@ -883,6 +898,1771 @@
       "id": "g_049",
       "hits": 0,
       "created": "2026-12-01T22:30:00Z"
+    },
+    {
+      "id": "g_050",
+      "patterns": [
+        "اكس بوكس",
+        "إكس بوكس",
+        "الاكسبوكس",
+        "اكس باكس",
+        "xbox series",
+        "xbox one"
+      ],
+      "replacement": "Xbox",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_051",
+      "patterns": [
+        "بلاي ستيشن 5",
+        "بلايستيشن 5",
+        "بي اس 5",
+        "بلايستيشن فايف",
+        "بي اس فايف"
+      ],
+      "replacement": "PS5",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_052",
+      "patterns": [
+        "بلاي ستيشن 4",
+        "بلايستيشن 4",
+        "بي اس 4",
+        "بلايستيشن فور",
+        "بي اس فور"
+      ],
+      "replacement": "PS4",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_053",
+      "patterns": [
+        "بلاي ستيشن",
+        "بلايستيشن",
+        "البلايستيشن"
+      ],
+      "replacement": "PlayStation",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_054",
+      "patterns": [
+        "بي اس",
+        "بي إس"
+      ],
+      "replacement": "PS",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "سي",
+            "بس"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_055",
+      "patterns": [
+        "بي سي",
+        "بي سى",
+        "بى سى"
+      ],
+      "replacement": "PC",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_056",
+      "patterns": [
+        "انستا باي",
+        "انستاباي",
+        "إنستاباي",
+        "إنستا باي"
+      ],
+      "replacement": "InstaPay",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_057",
+      "patterns": [
+        "فودافون كاش",
+        "فودفون كاش"
+      ],
+      "replacement": "Vodafone Cash",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_058",
+      "patterns": [
+        "اتصالات كاش"
+      ],
+      "replacement": "Etisalat Cash",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_059",
+      "patterns": [
+        "اورانج كاش",
+        "أورنج كاش"
+      ],
+      "replacement": "Orange Cash",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_060",
+      "patterns": [
+        "تيلدا",
+        "تيلده"
+      ],
+      "replacement": "Telda",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_061",
+      "patterns": [
+        "يو اس دي تي",
+        "يو إس دي تي",
+        "يواس دي تي"
+      ],
+      "replacement": "USDT",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_062",
+      "patterns": [
+        "بينانس",
+        "باينانس"
+      ],
+      "replacement": "Binance",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_063",
+      "patterns": [
+        "باي بال",
+        "بايبال"
+      ],
+      "replacement": "PayPal",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_064",
+      "patterns": [
+        "اف سي 26",
+        "إف سي 26",
+        "اي اف سي 26",
+        "فيفا 26"
+      ],
+      "replacement": "FC 26",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_065",
+      "patterns": [
+        "اف سي 25",
+        "إف سي 25",
+        "اي اف سي 25",
+        "فيفا 25"
+      ],
+      "replacement": "FC 25",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_066",
+      "patterns": [
+        "اف سي 24",
+        "إف سي 24",
+        "اي اف سي 24",
+        "فيفا 24"
+      ],
+      "replacement": "FC 24",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_067",
+      "patterns": [
+        "فول اكونت",
+        "فول أكاونت"
+      ],
+      "replacement": "Full Account",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_068",
+      "patterns": [
+        "برايمري",
+        "برايمرى"
+      ],
+      "replacement": "Primary Share",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_069",
+      "patterns": [
+        "سكندري",
+        "سكندرى"
+      ],
+      "replacement": "Secondary Share",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_070",
+      "patterns": [
+        "سنايب"
+      ],
+      "replacement": "Snipe",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "قنص",
+            "بندقية"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_071",
+      "patterns": [
+        "برومبت كاوبوي",
+        "برومبت كوبوي",
+        "واي ديت"
+      ],
+      "replacement": "Prompt Cowboy",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_072",
+      "patterns": [
+        "ايه دي بي",
+        "إيه دي بي",
+        "الادوبي"
+      ],
+      "replacement": "ADB",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "فوتوشوب",
+            "بي دي اف",
+            "pdf",
+            "بريمير"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_073",
+      "patterns": [
+        "رينام"
+      ],
+      "replacement": "RESUME.md",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "تسمية",
+            "الاسم"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_074",
+      "patterns": [
+        "افريثينج",
+        "إفريثينج"
+      ],
+      "replacement": "Everything",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "كل حاجة",
+            "انجليزي"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_075",
+      "patterns": [
+        "جيف",
+        "JEP"
+      ],
+      "replacement": "Jev AI",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "صورة",
+            "متحركة",
+            "gif"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_076",
+      "patterns": [
+        "جيميني ديشن وان",
+        "جيميني ديشن",
+        "Gemini D I C I S I O N 1"
+      ],
+      "replacement": "Gemini Decision 1",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T07:50:00Z"
+    },
+    {
+      "id": "g_077",
+      "patterns": [
+        "ريزر جولد",
+        "ريزر قولد",
+        "رزر جولد",
+        "رازر جولد",
+        "لوزا جولد",
+        "ريزا وجولد",
+        "كوتل ريزا وجولد",
+        "يوزر جولد"
+      ],
+      "replacement": "Razer Gold",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:10:00Z"
+    },
+    {
+      "id": "g_078",
+      "patterns": [
+        "بي اس ان",
+        "بي إس إن",
+        "ستور سوني"
+      ],
+      "replacement": "PSN",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:10:00Z"
+    },
+    {
+      "id": "g_079",
+      "patterns": [
+        "ايتونز",
+        "آيتونز",
+        "ابل ستور",
+        "أبل ستور"
+      ],
+      "replacement": "iTunes",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:10:00Z"
+    },
+    {
+      "id": "g_080",
+      "patterns": [
+        "ستوك",
+        "استوك",
+        "الاستوك"
+      ],
+      "replacement": "Stock",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:10:00Z"
+    },
+    {
+      "id": "g_081",
+      "patterns": [
+        "دي بروينا",
+        "ديبوينا",
+        "دي بروين"
+      ],
+      "replacement": "De Bruyne",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:37:00Z"
+    },
+    {
+      "id": "g_082",
+      "patterns": [
+        "استيرلينج",
+        "ستيرلينج"
+      ],
+      "replacement": "Sterling",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:37:00Z"
+    },
+    {
+      "id": "g_083",
+      "patterns": [
+        "فوتبين",
+        "فوت بين",
+        "فوت بن"
+      ],
+      "replacement": "FUTBIN",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:37:00Z"
+    },
+    {
+      "id": "g_084",
+      "patterns": [
+        "ام تي سي جيم",
+        "إم تي سي جيم"
+      ],
+      "replacement": "MTCGAME",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:37:00Z"
+    },
+    {
+      "id": "g_085",
+      "patterns": [
+        "اس بي سي",
+        "إس بي سي"
+      ],
+      "replacement": "SBC",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:37:00Z"
+    },
+    {
+      "id": "g_086",
+      "patterns": [
+        "الويك اند ليج",
+        "ويك اند ليج",
+        "فوت تشامبيونز"
+      ],
+      "replacement": "FUT Champions",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:37:00Z"
+    },
+    {
+      "id": "g_087",
+      "patterns": [
+        "التوتس",
+        "توتس"
+      ],
+      "replacement": "TOTS",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:47:00Z"
+    },
+    {
+      "id": "g_088",
+      "patterns": [
+        "التوتي",
+        "توتي"
+      ],
+      "replacement": "TOTY",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:47:00Z"
+    },
+    {
+      "id": "g_089",
+      "patterns": [
+        "كومفورت تريد",
+        "كمفورت تريد",
+        "كومفورت"
+      ],
+      "replacement": "Comfort Trade",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:47:00Z"
+    },
+    {
+      "id": "g_090",
+      "patterns": [
+        "كوينز سيندر",
+        "كوين سيندر"
+      ],
+      "replacement": "Coins Sender",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T09:47:00Z"
+    },
+    {
+      "id": "g_091",
+      "patterns": [
+        "البي اس",
+        "البي إس"
+      ],
+      "replacement": "الـ PS",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T10:14:00Z"
+    },
+    {
+      "id": "g_092",
+      "patterns": [
+        "باك اب كودز",
+        "باك اب كود",
+        "كود الاسترداد"
+      ],
+      "replacement": "Backup Codes",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T10:14:00Z"
+    },
+    {
+      "id": "g_093",
+      "patterns": [
+        "بلايستيشن بلس",
+        "بلاي ستيشن بلس",
+        "اشتراك بلس"
+      ],
+      "replacement": "PlayStation Plus",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T10:14:00Z"
+    },
+    {
+      "id": "g_094",
+      "patterns": [
+        "تشامبيونز فاينلز",
+        "الشامبيونز فاينلز"
+      ],
+      "replacement": "Champions Finals",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T10:14:00Z"
+    },
+    {
+      "id": "g_095",
+      "patterns": [
+        "رانك وان",
+        "رانك ون",
+        "رانك 1",
+        "رانك ١",
+        "رنك وان",
+        "رنك ون",
+        "رنك 1",
+        "رنك ١",
+        "وانك 1",
+        "وانك ١"
+      ],
+      "replacement": "Rank 1",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T10:43:00Z"
+    },
+    {
+      "id": "g_096",
+      "patterns": [
+        "التمانية وان",
+        "تمانية وان",
+        "التمانية وين",
+        "تمانية وين",
+        "8 وان"
+      ],
+      "replacement": "8 Wins",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T10:43:00Z"
+    },
+    {
+      "id": "g_097",
+      "patterns": [
+        "الفايف",
+        "على الفايف"
+      ],
+      "replacement": "PS5",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "كوين",
+            "بلاي",
+            "أكونت",
+            "اكونت",
+            "بلعب",
+            "فور",
+            "جهاز"
+          ],
+          "then": "apply"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T10:43:00Z"
+    },
+    {
+      "id": "g_098",
+      "patterns": [
+        "تراستد ليست",
+        "التراستد ليست"
+      ],
+      "replacement": "Trusted List",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T11:01:00Z"
+    },
+    {
+      "id": "g_099",
+      "patterns": [
+        "الفات شامبيون",
+        "الفوت شامبيون",
+        "فوت شامبيون"
+      ],
+      "replacement": "FUT Champions",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T11:01:00Z"
+    },
+    {
+      "id": "g_100",
+      "patterns": [
+        "جيست"
+      ],
+      "replacement": "Guest",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "بلايستيشن",
+            "playstation",
+            "أكونت",
+            "اكونت",
+            "الفوت",
+            "حساب",
+            "ps5",
+            "ps4"
+          ],
+          "then": "apply"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T11:01:00Z"
+    },
+    {
+      "id": "g_101",
+      "patterns": [
+        "الفوتشامبل",
+        "فوتشامبل"
+      ],
+      "replacement": "FUT Champions",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T11:14:00Z"
+    },
+    {
+      "id": "g_102",
+      "patterns": [
+        "الديفيجين ريرر",
+        "ديفيجين رايفلز",
+        "ديفيجن رايفلز",
+        "ديفجين رايفلز",
+        "الديفيجن ريفلز",
+        "الديفيجن رايفلز"
+      ],
+      "replacement": "Division Rivals",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T11:14:00Z"
+    },
+    {
+      "id": "g_103",
+      "patterns": [
+        "جوجل بلاي",
+        "قوقل بلاي"
+      ],
+      "replacement": "Google Play",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T11:14:00Z"
+    },
+    {
+      "id": "g_104",
+      "patterns": [
+        "ليفلات السيزون",
+        "تقفيل الليفلات"
+      ],
+      "replacement": "Season Leveling",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T11:14:00Z"
+    },
+    {
+      "id": "g_105",
+      "patterns": [
+        "ستيم"
+      ],
+      "replacement": "Steam",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T11:35:00Z"
+    },
+    {
+      "id": "g_106",
+      "patterns": [
+        "الديفيجن",
+        "الديفيجين",
+        "ديفجن",
+        "ديفجين"
+      ],
+      "replacement": "Division",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T11:35:00Z"
+    },
+    {
+      "id": "g_107",
+      "patterns": [
+        "سكواد باتل",
+        "سكواد باتلز",
+        "السكواد باتلز",
+        "السكواد باتل"
+      ],
+      "replacement": "Squad Battles",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T15:58:00Z"
+    },
+    {
+      "id": "g_108",
+      "patterns": [
+        "السبيسيهات",
+        "اس بي سيهات"
+      ],
+      "replacement": "SBCs",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T15:58:00Z"
+    },
+    {
+      "id": "g_109",
+      "patterns": [
+        "ايليت",
+        "إيليت"
+      ],
+      "replacement": "Elite",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "مسلسل",
+            "مدرسة"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T16:04:00Z"
+    },
+    {
+      "id": "g_110",
+      "patterns": [
+        "تشيك بوينت",
+        "تشك بوينت",
+        "تشكبوينت"
+      ],
+      "replacement": "Checkpoint",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:04:00Z"
+    },
+    {
+      "id": "g_111",
+      "patterns": [
+        "ليميت",
+        "ليمت"
+      ],
+      "replacement": "Limit",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "ليميتد",
+            "شركة"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T16:04:00Z"
+    },
+    {
+      "id": "g_112",
+      "patterns": [
+        "الفوت",
+        "الفوط"
+      ],
+      "replacement": "FUT",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "قطن",
+            "تنشيف",
+            "مطبخ",
+            "حمام"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-03T16:04:00Z"
+    },
+    {
+      "id": "g_113",
+      "patterns": [
+        "لوج ان",
+        "لوج إن",
+        "لوجين"
+      ],
+      "replacement": "Login",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:05:00Z"
+    },
+    {
+      "id": "g_114",
+      "patterns": [
+        "رايفلز",
+        "ريفلز",
+        "الرايفلز",
+        "الريفلز"
+      ],
+      "replacement": "Rivals",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:05:00Z"
+    },
+    {
+      "id": "g_115",
+      "patterns": [
+        "الريكفر ميل",
+        "ريكفر ميل",
+        "ريكفري ميل",
+        "ريكافري ميل"
+      ],
+      "replacement": "Recovery Email",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:19:00Z"
+    },
+    {
+      "id": "g_116",
+      "patterns": [
+        "الريكفر فون",
+        "ريكفر فون",
+        "ريكفري فون",
+        "ريكافري فون",
+        "الريكفر نمبر",
+        "ريكفر نمبر",
+        "ريكفري نمبر"
+      ],
+      "replacement": "Recovery Phone",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:19:00Z"
+    },
+    {
+      "id": "g_117",
+      "patterns": [
+        "التو ستيبس فيريفيكاشن",
+        "تو ستيبس فيريفيكاشن",
+        "التو ستيب فيريفيكاشن",
+        "تو ستيب فيريفيكاشن",
+        "التو ستيبس",
+        "تو ستيبس",
+        "التو ستيب",
+        "تو ستيب"
+      ],
+      "replacement": "Two-Step Verification",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:19:00Z"
+    },
+    {
+      "id": "g_118",
+      "patterns": [
+        "تشيك اكتيفيتي",
+        "تشك اكتيفيتي"
+      ],
+      "replacement": "Check Activity",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:19:00Z"
+    },
+    {
+      "id": "g_119",
+      "patterns": [
+        "مانج اكونتس اون ذيس ديفايس",
+        "مانج اكاونتس اون ذيس ديفايس"
+      ],
+      "replacement": "Manage accounts on this device",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:19:00Z"
+    },
+    {
+      "id": "g_120",
+      "patterns": [
+        "ريموف اكونت",
+        "ريموف أكاونت"
+      ],
+      "replacement": "Remove Account",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:19:00Z"
+    },
+    {
+      "id": "g_121",
+      "patterns": [
+        "ساين اوت",
+        "ساين أوت"
+      ],
+      "replacement": "Sign Out",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:19:00Z"
+    },
+    {
+      "id": "g_122",
+      "patterns": [
+        "أوت لوك",
+        "اوت لوك",
+        "للأوت لوك",
+        "للاوت لوك",
+        "الاوت لوك",
+        "الأوت لوك",
+        "الاوتلوك",
+        "الأوتلوك",
+        "اوتلوك",
+        "أوتلوك"
+      ],
+      "replacement": "Outlook",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:33:00Z"
+    },
+    {
+      "id": "g_123",
+      "patterns": [
+        "تراستد"
+      ],
+      "replacement": "Trusted",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:33:00Z"
+    },
+    {
+      "id": "g_124",
+      "patterns": [
+        "البري اوردر",
+        "البري أوردر",
+        "بري اوردر",
+        "بري أوردر"
+      ],
+      "replacement": "Pre-Order",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:45:00Z"
+    },
+    {
+      "id": "g_125",
+      "patterns": [
+        "الترانسفير ماركت",
+        "ترانسفير ماركت",
+        "ترانسفيرماركت"
+      ],
+      "replacement": "Transfer Market",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T16:45:00Z"
+    },
+    {
+      "id": "g_126",
+      "patterns": [
+        "الويب اب",
+        "الويب أب",
+        "ويب اب",
+        "ويب أب"
+      ],
+      "replacement": "Web App",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_127",
+      "patterns": [
+        "تراستد ديفايسز",
+        "تراستد ديفايس",
+        "التراستد ديفايس"
+      ],
+      "replacement": "Trusted Device",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تسبق g_123 (تراستد) لأن النمط أطول فلا تترك كلمة ديفايس معلقة بالعربي",
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_128",
+      "patterns": [
+        "ريفوك أول",
+        "ريفوك اول",
+        "ريفوك اول ديفايسز"
+      ],
+      "replacement": "Revoke All",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_129",
+      "patterns": [
+        "الكونيكشنز",
+        "كونيكشنز",
+        "الكونكشنز",
+        "كونكشنز"
+      ],
+      "replacement": "Connections",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_130",
+      "patterns": [
+        "ان لينك",
+        "أن لينك",
+        "انلينك"
+      ],
+      "replacement": "Unlink",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "EA",
+            "الاي ايه",
+            "اكونت",
+            "أكونت",
+            "ميل",
+            "اوتلوك",
+            "Outlook",
+            "PSN",
+            "Xbox",
+            "Steam",
+            "Connections"
+          ],
+          "then": "apply"
+        }
+      ],
+      "note": "محمية بـ context_rules حتى لا تمس التركيب العربي (إن لينك الموقع...)",
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_131",
+      "patterns": [
+        "الفيرست ميل",
+        "فيرست ميل",
+        "فيرست ايميل"
+      ],
+      "replacement": "First Email",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_132",
+      "patterns": [
+        "الاوريجين",
+        "الأوريجين",
+        "اوريجين",
+        "أوريجين",
+        "اوريجن",
+        "أوريجن"
+      ],
+      "replacement": "Origin",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_133",
+      "patterns": [
+        "الديسكورد",
+        "ديسكورد"
+      ],
+      "replacement": "Discord",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_134",
+      "patterns": [
+        "الاي ايه",
+        "الأي إيه",
+        "الاي اي",
+        "الأي أي"
+      ],
+      "replacement": "الـ EA",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "اكونت",
+            "أكونت",
+            "باسورد",
+            "PSN",
+            "Xbox",
+            "Steam",
+            "Origin",
+            "ميل",
+            "ربط",
+            "لينك",
+            "كوين",
+            "Connections"
+          ],
+          "then": "apply"
+        }
+      ],
+      "note": "محمية بسياق الحسابات والمنصات لمنع أي التباس صوتي",
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_135",
+      "patterns": [
+        "ويلكم تو يور اي ايه اكونت",
+        "ويلكم تو يور اي اي اكونت"
+      ],
+      "replacement": "Welcome to your EA Account",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-03T19:00:00Z"
+    },
+    {
+      "id": "g_136",
+      "patterns": [
+        "وانك وان",
+        "وانك ون"
+      ],
+      "replacement": "Rank 1",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "١",
+            "٢",
+            "٣",
+            "٤",
+            "٥",
+            "فوت",
+            "الفوت",
+            "FUT",
+            "فوتشامبيون",
+            "فوتشامبل",
+            "تشامبيونز",
+            "شامبيونز",
+            "فاينلز",
+            "رايفلز",
+            "الويكند",
+            "ويكند",
+            "Champions",
+            "Rivals",
+            "كوين",
+            "كوينز",
+            "عايز",
+            "عاوز",
+            "محتاج",
+            "حساب",
+            "اكونت",
+            "أكونت",
+            "بكام",
+            "السعر",
+            "هنحسبهم",
+            "جبت",
+            "جبنا",
+            "Rank",
+            "رانك",
+            "رنك",
+            "PS4",
+            "PS5",
+            "Xbox",
+            "PC"
+          ],
+          "then": "apply"
+        }
+      ],
+      "note": "حماية سياقية لتصحيح وانك وان/ون -> Rank 1 في المنظم فقط بدون لمس التعبير العربي (وأنك وإن)",
+      "hits": 0,
+      "created": "2026-12-07T09:40:00Z"
+    },
+    {
+      "id": "g_137",
+      "patterns": [
+        "رانك"
+      ],
+      "replacement": "Rank",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تصحيح رانك (بألف) في الموظف المنظم إلى Rank",
+      "hits": 0,
+      "created": "2026-12-07T09:45:00Z"
+    },
+    {
+      "id": "g_138",
+      "patterns": [
+        "رنك"
+      ],
+      "replacement": "Rank",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "10",
+            "١",
+            "٢",
+            "٣",
+            "٤",
+            "٥",
+            "٦",
+            "٧",
+            "٨",
+            "٩",
+            "١٠",
+            "وان",
+            "ون",
+            "تو",
+            "ثري",
+            "فور",
+            "فايف",
+            "فوت",
+            "الفوت",
+            "FUT",
+            "فوتشامبيون",
+            "فوتشامبل",
+            "تشامبيونز",
+            "شامبيونز",
+            "فاينلز",
+            "رايفلز",
+            "الويكند",
+            "ويكند",
+            "Champions",
+            "Rivals",
+            "كوين",
+            "كوينز",
+            "ماتش",
+            "ماتشات",
+            "نلعب",
+            "تلعب",
+            "جبت",
+            "جبنا",
+            "حساب",
+            "اكونت",
+            "أكونت",
+            "Rank",
+            "Rank 1",
+            "رانك",
+            "PS4",
+            "PS5",
+            "Xbox",
+            "PC"
+          ],
+          "then": "apply"
+        }
+      ],
+      "note": "تصحيح رنك إلى Rank داخل سياق الرانك/الألعاب لحماية (رنّك عليا/التلفون) في العامية",
+      "hits": 0,
+      "created": "2026-12-07T09:50:00Z"
+    },
+    {
+      "id": "g_139",
+      "patterns": [
+        "وانك 2",
+        "وانك ٢",
+        "وانك تو"
+      ],
+      "replacement": "Rank 2",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "فوت",
+            "الفوت",
+            "FUT",
+            "فوتشامبيون",
+            "فوتشامبل",
+            "تشامبيونز",
+            "شامبيونز",
+            "فاينلز",
+            "رايفلز",
+            "الويكند",
+            "ويكند",
+            "Champions",
+            "Rivals",
+            "كوين",
+            "كوينز",
+            "بلايستيشن",
+            "ماتش",
+            "ماتشات",
+            "حساب",
+            "اكونت",
+            "أكونت",
+            "جبت",
+            "جبنا",
+            "نلعب",
+            "تلعب",
+            "بكام",
+            "السعر",
+            "هنحسبهم",
+            "هنحول",
+            "Rank",
+            "Rank 1",
+            "Rank 3",
+            "رانك",
+            "رنك",
+            "PS4",
+            "PS5",
+            "Xbox",
+            "PC"
+          ],
+          "then": "apply"
+        }
+      ],
+      "note": "تصحيح وانك 2/تو في الموظف المنظم إلى Rank 2 مع حماية سياقية تمنع تشويه (وإنك 2 تيجي)",
+      "hits": 0,
+      "created": "2026-12-07T09:50:00Z"
+    },
+    {
+      "id": "g_140",
+      "patterns": [
+        "وانك 3",
+        "وانك ٣",
+        "وانك ثري"
+      ],
+      "replacement": "Rank 3",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "فوت",
+            "الفوت",
+            "FUT",
+            "فوتشامبيون",
+            "فوتشامبل",
+            "تشامبيونز",
+            "شامبيونز",
+            "فاينلز",
+            "رايفلز",
+            "الويكند",
+            "ويكند",
+            "Champions",
+            "Rivals",
+            "كوين",
+            "كوينز",
+            "بلايستيشن",
+            "ماتش",
+            "ماتشات",
+            "حساب",
+            "اكونت",
+            "أكونت",
+            "جبت",
+            "جبنا",
+            "نلعب",
+            "تلعب",
+            "بكام",
+            "السعر",
+            "هنحسبهم",
+            "هنحول",
+            "Rank",
+            "Rank 1",
+            "Rank 2",
+            "رانك",
+            "رنك",
+            "PS4",
+            "PS5",
+            "Xbox",
+            "PC"
+          ],
+          "then": "apply"
+        }
+      ],
+      "note": "تصحيح وانك 3/ثري في الموظف المنظم إلى Rank 3 مع حماية سياقية تمنع تشويه (وإنك 3 مرات)",
+      "hits": 0,
+      "created": "2026-12-07T09:50:00Z"
+    },
+    {
+      "id": "g_141",
+      "patterns": [
+        "وانك"
+      ],
+      "replacement": "Rank",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "فوت",
+            "الفوت",
+            "FUT",
+            "فوتشامبيون",
+            "فوتشامبل",
+            "تشامبيونز",
+            "شامبيونز",
+            "فاينلز",
+            "رايفلز",
+            "الويكند",
+            "ويكند",
+            "Champions",
+            "Rivals",
+            "Rank",
+            "Rank 1",
+            "Rank 2",
+            "Rank 3",
+            "رانك",
+            "رنك",
+            "PS4",
+            "PS5",
+            "Xbox",
+            "PC"
+          ],
+          "then": "apply"
+        }
+      ],
+      "note": "تصحيح وانك المفردة إلى Rank في المنظم فقط داخل سياق FUT/Rank/PS5 (شامل FUT/Champions بعد تطبيق القواعد الأطول)",
+      "hits": 0,
+      "created": "2026-12-07T09:50:00Z"
     }
   ]
 }

@@ -53,7 +53,7 @@ KNOWN_ROOT_MODULES = (
     "observability.py", "panel.py", "pipeline_config.py", "pipeline_defaults.py", "pipeline_runner.py", "preflight.py", "prompts.py",
     "sessions.py", "settings.py", "smoke_failover.py", "store.py",
     "supervisor.py", "telegram_bot.py", "text_assist.py", "transcribe_tool.py",
-    "transcriber.py", "voice_queue.py", "watchdog.py", "web_service.py",
+    "transcriber.py", "vad_gate.py", "voice_queue.py", "watchdog.py", "web_service.py",
 )
 ROOT_PY_EXCLUDE = ("test_360_exhaustive.py", "provider_local.py", "local_provider.py", "custom_provider.py", "polish_provider.py", "my_polish.py", "custom_polish.py")
 

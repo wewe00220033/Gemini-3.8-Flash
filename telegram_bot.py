@@ -765,6 +765,26 @@ def _make_delivery_tracker(job_id, base_meta):
     return _on_polished, _finalize
 
 
+def _vad_silence_check(audio_bytes, mime_type):
+    """فحص صمت محلي قبل استهلاك حصة Gemini؛ يرجع (True, res) فقط عند التيقن من خلو الصوت من الكلام."""
+    if not getattr(Config, "VAD_GATE_ENABLED", True):
+        return False, None
+    if ("PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules) and not getattr(Config, "VAD_ALLOW_IN_TESTS", False):
+        return False, None
+    try:
+        import vad_gate
+        res = vad_gate.check_voice_bytes(
+            audio_bytes,
+            mime_type=mime_type,
+            model_path=getattr(Config, "VAD_MODEL_FILE", None),
+            threshold=float(getattr(Config, "VAD_THRESHOLD", 0.35)),
+            min_speech_ms=float(getattr(Config, "VAD_MIN_SPEECH_MS", 450.0)),
+        )
+        return bool(res.get("status") == "ok" and not res.get("has_speech", True)), res
+    except Exception:
+        return False, None
+
+
 def process_job(job):
     """
     معالج الطابور (يعمل في خيط transcribe-N). يرفع DeferredError ليؤجل الطابور بدل الفشل.
@@ -817,6 +837,22 @@ def process_job(job):
     with ProgressKeeper(token, chat_id, reply_to_id=reply_to):
         audio_bytes = _download_with_retry(token, job.file_id, job_id=job.job_id)
         jobs.record(job.job_id, "downloaded", bytes=len(audio_bytes))
+        vad_skip, vad_res = _vad_silence_check(audio_bytes, job.mime_type)
+        if vad_skip:
+            jobs.record(
+                job.job_id,
+                "skipped",
+                reason=str((vad_res or {}).get("reason") or "vad_no_speech"),
+                speech_ms=(vad_res or {}).get("speech_ms"),
+            )
+            send_telegram_message(
+                token,
+                chat_id,
+                "🔇 التسجيل صامت أو بدون كلام مسموع — اتلغى قبل إرساله لـ Gemini حفاظاً على الكوتة.",
+                reply_to_id=reply_to,
+            )
+            STATE["processed"] += 1
+            return {"text": "", "skipped_silence": True, "vad": vad_res, "polished": None}
         transcriber.set_current_job(job.job_id)
         try:
             dur = job.meta.get("duration")
