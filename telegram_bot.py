@@ -741,9 +741,18 @@ def process_job(job):
         **_session_fields(),
     }
     on_pol_cb, finalize_job = _make_delivery_tracker(job.job_id, base_meta)
+    t_meta = {
+        "chat_id": str(chat_id) if chat_id is not None else None,
+        "msg_id": reply_to,
+        "msg_ts": job.meta.get("msg_ts"),
+        "duration_sec": job.meta.get("duration"),
+        "reply_to_msg_id": job.meta.get("reply_to_msg_id"),
+        "reply_to_is_bot": bool(job.meta.get("reply_to_is_bot")),
+        "seq": getattr(job, "seq", None),
+    }
     res = delivery.deliver(text, model, key_name, info, make_sender(token, chat_id, reaction_msg_id=reply_to), reply_to_id=reply_to,
                            footer_html=_footer(model, key_name, info) + _context_footer(info),
-                           job_id=job.job_id, on_polished=on_pol_cb, job_meta=base_meta)
+                           job_id=job.job_id, on_polished=on_pol_cb, job_meta=base_meta, thread_meta=t_meta)
     text = res["raw"]
     if res.get("title_suggestion"):
         send_telegram_message(token, chat_id,
@@ -754,7 +763,16 @@ def process_job(job):
     if res["polish_error"]:
         print(f"⚠️ التنظيم: {res['polish_error']}")
     STATE["processed"] += 1
-    return {"text": text, "model": model, "key_name": key_name, "info": info, "polished": res["polished"]}
+    return {
+        "text": text,
+        "model": model,
+        "key_name": key_name,
+        "info": info,
+        "polished": res["polished"],
+        "thread_id": res.get("thread_id"),
+        "thread_action": res.get("thread_action"),
+        "intent": res.get("intent"),
+    }
 
 
 def _on_job_done(job, result):

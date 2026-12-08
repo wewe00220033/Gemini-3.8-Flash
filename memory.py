@@ -210,15 +210,16 @@ def _append_daily_line(line: str, timestamp: Optional[float] = None, memory_cfg:
             logger.warning("فشل الكتابة في daily/%s.md: %s", date_str, e)
 
 
-def append_daily(entry_id: str, topic: str, golden_preview: str, timestamp: Optional[float] = None, memory_cfg: Optional[dict] = None):
+def append_daily(entry_id: str, topic: str, golden_preview: str, timestamp: Optional[float] = None, memory_cfg: Optional[dict] = None, thread_id: Optional[str] = None):
     """
     يسجل سطراً واحداً في فهرس السجل اليومي daily/YYYY-MM-DD.md (T8):
-    HH:MM · #topic · <entry_id> · <أول 80 حرف من الذهبية>
+    HH:MM · #topic · <entry_id> · <أول 80 حرف من الذهبية> [· thread:<tid>]
     """
     now = datetime.datetime.fromtimestamp(timestamp) if timestamp else datetime.datetime.now()
     time_str = now.strftime("%H:%M")
     clean_snippet = " ".join(str(golden_preview or "").split())[:80]
-    _append_daily_line(f"{time_str} · #{topic} · {entry_id} · {clean_snippet}", timestamp=timestamp, memory_cfg=memory_cfg)
+    suffix = f" · thread:{thread_id}" if thread_id else ""
+    _append_daily_line(f"{time_str} · #{topic} · {entry_id} · {clean_snippet}{suffix}", timestamp=timestamp, memory_cfg=memory_cfg)
 
 
 def append_guard_warning(word: str, timestamp: Optional[float] = None, memory_cfg: Optional[dict] = None):

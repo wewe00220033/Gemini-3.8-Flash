@@ -310,9 +310,25 @@ class VoiceQueue:
 
 def new_telegram_job(chat_id, msg, file_id, mime_type, label):
     media = msg.get("voice") or msg.get("audio") or msg.get("video_note") or msg.get("video") or msg.get("document") or {}
+    reply_msg = msg.get("reply_to_message") or {}
+    reply_from = reply_msg.get("from") or {}
+    meta = {"update_id": msg.get("_update_id")}
+    if msg.get("date") is not None:
+        try:
+            meta["msg_ts"] = float(msg["date"])
+        except (TypeError, ValueError):
+            pass
+    if media.get("duration") is not None:
+        try:
+            meta["duration"] = int(media["duration"])
+        except (TypeError, ValueError):
+            pass
+    if reply_msg.get("message_id") is not None:
+        meta["reply_to_msg_id"] = reply_msg.get("message_id")
+        meta["reply_to_is_bot"] = bool(reply_from.get("is_bot"))
     return Job(source="telegram", file_id=file_id, mime_type=mime_type, label=label, chat_id=str(chat_id),
                message_id=msg.get("message_id"), file_unique_id=media.get("file_unique_id"),
-               size=media.get("file_size"), meta={"update_id": msg.get("_update_id")})
+               size=media.get("file_size"), meta=meta)
 
 
 def wall_from_mono(mono_ts):

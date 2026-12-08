@@ -23,7 +23,7 @@ _CONFIG_MODULES = (
     "glossary", "archive", "settings", "prompts", "text_assist", "transcriber",
     "sessions", "delivery", "logkit", "observability", "incidents", "watchdog",
     "jobs", "voice_queue", "backup", "audit", "panel", "fsm", "assistant",
-    "interactions_client", "web_service", "key_manager", "telegram_bot",
+    "interactions_client", "web_service", "key_manager", "telegram_bot", "autothread",
     "main", "supervisor", "model_state", "pipeline_defaults", "pipeline_config", "pipeline_runner", "engines_openai", "engines", "hot_reload", "drafts", "memory",
 )
 
@@ -51,6 +51,7 @@ def _apply_tmp_paths(mp, cfg_cls, base_dir):
         "SESSIONS_DIR": os.path.join(base, "sessions"),
         "SESSIONS_INDEX_FILE": os.path.join(base, "sessions", "sessions_index.json"),
         "CURRENT_SESSION_FILE": os.path.join(base, "sessions", "current_session.json"),
+        "AUTOTHREAD_FILE": os.path.join(base, "sessions", "auto_threads.json"),
         "LOGS_DIR": os.path.join(base, "logs"),
         "AUDIT_FILE": os.path.join(base, "logs", "audit.log"),
         "INCIDENTS_DIR": os.path.join(base, "incidents"),
@@ -85,7 +86,7 @@ ENV_KEYS = [
     "LOCAL_POLISH_CMD", "LOCAL_POLISH_TIMEOUT",
     "COMPARE_MODE", "DELIVERY_MODE", "TRUST_PROXY", "WEB_ALLOW_OPEN",
     "WEB_POLISH", "LOG_TO_FILE", "DEFAULT_ROLE", "SMART_TITLE_BEFORE_RAW",
-    "FEATURE_PLAN", "TEXT_ASSIST_MODEL", "WEB_ENABLED", "DRAFTS_KEEP_DAYS",
+    "FEATURE_PLAN", "TEXT_ASSIST_MODEL", "WEB_ENABLED", "DRAFTS_KEEP_DAYS", "AUTOTHREAD_ENABLED",
 ]
 
 
@@ -128,6 +129,9 @@ def fresh_env(monkeypatch, tmp_path):
     ss = sys.modules.get("sessions")
     if ss is not None:
         ss.reset_cache()
+    at = sys.modules.get("autothread")
+    if at is not None:
+        at.reset_cache()
     import key_manager
     importlib.reload(key_manager)
     # قاطع الموديلات singleton مشترك بين الوحدات — نبدأ كل اختبار بقواطع مفتوحة وبلا حفظ على القرص
@@ -143,7 +147,7 @@ def fresh_env(monkeypatch, tmp_path):
             mod = sys.modules.get(mod_name)
             if mod is not None and hasattr(mod, "Config"):
                 setattr(mod, "Config", _boot_config.Config)
-        for mod_name in ("settings", "prompts", "sessions", "pipeline_config"):
+        for mod_name in ("settings", "prompts", "sessions", "pipeline_config", "autothread"):
             mod = sys.modules.get(mod_name)
             if mod is not None:
                 mod.reset_cache()
@@ -161,7 +165,7 @@ def _runtime_dirs_in_tmp(monkeypatch, tmp_path):
     import config
     _apply_tmp_paths(monkeypatch, config.Config, tmp_path)
     _sync_loaded_configs(monkeypatch, config.Config)
-    for mod_name in ("settings", "prompts", "sessions", "pipeline_config"):
+    for mod_name in ("settings", "prompts", "sessions", "pipeline_config", "autothread"):
         mod = sys.modules.get(mod_name)
         if mod is not None:
             mod.reset_cache()
@@ -181,7 +185,7 @@ def _runtime_dirs_in_tmp(monkeypatch, tmp_path):
     gl = sys.modules.get("glossary")
     if gl is not None:
         gl._singleton = None
-    for mod_name in ("settings", "prompts", "sessions", "pipeline_config"):
+    for mod_name in ("settings", "prompts", "sessions", "pipeline_config", "autothread"):
         mod = sys.modules.get(mod_name)
         if mod is not None:
             mod.reset_cache()

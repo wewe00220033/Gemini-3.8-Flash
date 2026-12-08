@@ -249,6 +249,17 @@ class Config:
     # 10 §2 L2: ملخص الجلسة التراكمي يُحدَّث كل N فويسات عبر flash-lite ويدخل طبقة B (التنظيم) فقط — أبداً في طبقة A
     SESSION_SUMMARY_EVERY = 5
     SESSION_SUMMARY_MAX_CHARS = 600
+    # الربط التلقائي للخيوط الصوتية بدون أوامر (Auto-Connect — P4-02): معزول في SESSIONS_DIR/auto_threads.json
+    AUTOTHREAD_ENABLED = os.environ.get("AUTOTHREAD_ENABLED", "1") not in ("0", "false", "False", "")
+    AUTOTHREAD_FILE = os.path.join(SESSIONS_DIR, "auto_threads.json")
+    THREAD_GAP_SEC = int(os.environ.get("THREAD_GAP_SEC", "180"))
+    THREAD_DISCOURSE_GAP_SEC = int(os.environ.get("THREAD_DISCOURSE_GAP_SEC", "90"))
+    THREAD_MAX_VOICES = int(os.environ.get("THREAD_MAX_VOICES", "5"))
+    THREAD_TAIL_CHARS = int(os.environ.get("THREAD_TAIL_CHARS", "280"))
+    THREAD_JOIN_MIN = float(os.environ.get("THREAD_JOIN_MIN", "0.18"))
+    THREAD_SPLIT_MAX = float(os.environ.get("THREAD_SPLIT_MAX", "0.08"))
+    STICKY_MARGIN = float(os.environ.get("STICKY_MARGIN", "0.06"))
+    THREAD_PENDING_TTL_SEC = int(os.environ.get("THREAD_PENDING_TTL_SEC", "900"))
 
     # لو كل الموديلات وقعت في نفس اللحظة: جولات إضافية محدودة مع انتظار ذكي (min(أقرب فتح, الميزانية))
     TRANSIENT_RETRY_ROUNDS = 2           # إجمالي 3 جولات كحد أقصى

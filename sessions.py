@@ -302,7 +302,13 @@ def start(name=None, when=None):
         _write_index(idx)
         _write_file_header(s)
         _set_current(sid)
-        return dict(s)
+    try:
+        if getattr(Config, "AUTOTHREAD_ENABLED", True):
+            import autothread
+            autothread.retire_chat(None)
+    except Exception:
+        pass
+    return dict(s)
 
 
 def _write_file_header(s):
@@ -371,7 +377,13 @@ def resume(session_id, when=None):
             except OSError:  # pragma: no cover
                 pass
         _set_current(s["id"])
-        return dict(s)
+    try:
+        if getattr(Config, "AUTOTHREAD_ENABLED", True):
+            import autothread
+            autothread.retire_chat(None)
+    except Exception:
+        pass
+    return dict(s)
 
 
 def rename(new_name, session_id=None):

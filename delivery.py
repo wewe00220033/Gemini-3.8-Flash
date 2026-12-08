@@ -95,7 +95,7 @@ class LiveMessageController:
     - يقسم المخرجات النهائية الطويلة (> 4000 UTF-16) وفق إعدادات display وحفظ المسودات آلياً.
     """
     def __init__(self, sender, anchor, title=None, session_name=None, role_id=None, min_edit_interval=1.5,
-                 chat_id=None, user_id=None, entry_id=None):
+                 chat_id=None, user_id=None, entry_id=None, thread_badge=None):
         self.sender = sender
         self.anchor = anchor
         self.title = title
@@ -105,6 +105,7 @@ class LiveMessageController:
         self.chat_id = chat_id
         self.user_id = user_id
         self.entry_id = entry_id
+        self.thread_badge = thread_badge
         self.icons = None
         self._writer_lock = threading.Lock()
         self.live_mid = None
@@ -200,6 +201,7 @@ class LiveMessageController:
                     telemetry=telemetry,
                     synth_provider=synth_provider,
                     icons=getattr(self, "icons", None),
+                    thread_badge=getattr(self, "thread_badge", None),
                 )
             else:
                 full_html = golden_text
@@ -443,29 +445,31 @@ def prepare_texts(raw_text, glossary=None):
     return raw, gl
 
 
-def raw_message_html(raw_text, footer_html="", title=None, session_name=None):
+def raw_message_html(raw_text, footer_html="", title=None, session_name=None, thread_badge=None):
     """<pre>البانر(اختياري)+النص</pre> + التذييل — البانر داخل كتلة النسخ (06 §4 قرار المالك).
     المرحلة 4: سطر ترويسة اختياري فوق الكتلة «🏷️ العنوان · 📂 الجلسة» (خارج كتلة النسخ حتى لا يلوّث النص)."""
     body = raw_text
     if settings.header_for("raw"):
         body = archive.banner_text() + "\n" + raw_text
-    head = _entry_head_html(title, session_name)
+    head = _entry_head_html(title, session_name, thread_badge=thread_badge)
     out = (head + "\n" if head else "") + f"<pre>{html.escape(body)}</pre>"
     if footer_html:
         out += "\n" + footer_html
     return out
 
 
-def _entry_head_html(title, session_name):
+def _entry_head_html(title, session_name, thread_badge=None):
     parts = []
     if title:
         parts.append(f"🏷️ <b>{html.escape(title)}</b>")
     if session_name:
         parts.append(f"📂 {html.escape(session_name)}")
+    elif thread_badge:
+        parts.append(html.escape(str(thread_badge)))
     return " · ".join(parts)
 
 
-def polished_message_html(polished_text, role_id, session_name=None, provider_tag=None, title=None):
+def polished_message_html(polished_text, role_id, session_name=None, provider_tag=None, title=None, thread_badge=None):
     role = prompts.get_role(role_id) or {}
     head = ""
     if title:
@@ -473,6 +477,8 @@ def polished_message_html(polished_text, role_id, session_name=None, provider_ta
     head += f"<b>📝 النسخة المنظمة</b> · دور: {html.escape(role.get('name', role_id))}"
     if session_name:
         head += f" · جلسة: «{html.escape(session_name)}»"
+    elif thread_badge:
+        head += f" · {html.escape(str(thread_badge))}"
     if provider_tag:
         head += f" · {provider_tag}"
     body = polished_text
@@ -751,7 +757,7 @@ def _format_icon_label(label: str, provider: str = "", icons: dict = None) -> st
 
 def synthesizer_final_message_html(golden_text, gemini_text=None, shelby_text=None,
                                    role_id=None, session_name=None, title=None, telemetry=None,
-                                   include_drafts=False, synth_provider=None, icons=None):
+                                   include_drafts=False, synth_provider=None, icons=None, thread_badge=None):
     """
     الرسالة الذهبية النهائية المسبوكة بعد نجاح الوكيل الثالث:
     تعرض النسخة الذهبية داخل <pre>، مع وسم يوضح المساهمين (فلاش + شلبي) والمزود الفعلي للسبك، وتذييل التوقيت الدقيق خارج <pre>.
@@ -778,6 +784,8 @@ def synthesizer_final_message_html(golden_text, gemini_text=None, shelby_text=No
     head_txt = f"<b>🏆 النسخة الذهبية المسبوكة (السبّاك){provider_tag}</b> · دور: {html.escape(str(role_name))}"
     if session_name:
         head_txt += f" · جلسة: «{html.escape(session_name)}»"
+    elif thread_badge:
+        head_txt += f" · {html.escape(str(thread_badge))}"
     head_parts.append(head_txt)
 
     body = golden_text
@@ -1058,9 +1066,37 @@ def _deliver_shelby_rescue(raw, model, role_id, gl, l2, reason, mode, footer_htm
     return _start_bg_thread(_bg_shelby_rescue)
 
 
+def _sync_autothread_result(chat_id, thread_res, entry_id, polished_text=None, polished_msg_id=None, topic=None, leak_blocked=False):
+    """يربط معرف رسالة المنظم ومعاينته بالخيط التلقائي عند تفعيل Auto-Connect بدون كسر أي مسار."""
+    if not thread_res or chat_id is None:
+        return
+    tid = thread_res.get("thread_id")
+    if not tid:
+        return
+    try:
+        import autothread
+        if polished_msg_id is not None:
+            autothread.record_message_ids(
+                chat_id,
+                entry_id=entry_id,
+                polished_msg_id=polished_msg_id,
+                thread_id=tid,
+            )
+        if not leak_blocked and (polished_text or (topic and topic != "notes")):
+            autothread.update_entry_result(
+                chat_id,
+                tid,
+                entry_id,
+                polished_preview=polished_text,
+                topic=topic,
+            )
+    except Exception as e:
+        logger.warning("⚠️ sync_autothread_result error: %s", e)
+
+
 def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, anchor, local_polish_fn,
                          t0_flow, gemini_elapsed, res_lock, result, _bg_finalize,
-                         chat_id=None, user_id=None, entry_id=None):
+                         chat_id=None, user_id=None, entry_id=None, thread_res=None, thread_badge=None):
     """وضع السبك الثلاثي (Synthesizer): مسودة جيميني فورية ثم استبدالها بالنسخة الذهبية المسبوكة."""
     max_edit = Config.TELEGRAM_MAX_MSG - 50
     t_label = _local_timeout_label()
@@ -1070,7 +1106,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
     )
     controller = LiveMessageController(
         sender, anchor, title=result.get("title"), session_name=session_name, role_id=role_id,
-        chat_id=chat_id, user_id=user_id, entry_id=entry_id
+        chat_id=chat_id, user_id=user_id, entry_id=entry_id, thread_badge=thread_badge
     )
     draft_separated = len(init_html) > max_edit
     if draft_separated:
@@ -1241,7 +1277,13 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                             collected_drafts.append((pc.label or pc.provider, pc.text))
 
             # حساب سياق الموضوع للمراحل اللاحقة (polishers/final) بعد اكتشافه في proposers (T8 تصحيح 3)
-            topic_ctx = memory.get_topic_context(discovered_topic, mem_cfg) if (mem_enabled and stage_idx > 0) else None
+            # عند split التلقائي مع عدم تحديد موضوع فعلي، لا نورّث سياق موضوع الجلسة السابقة لـ notes
+            _split_reset_topic = bool(thread_res and thread_res.get("action") == "split" and discovered_topic == "notes")
+            topic_ctx = (
+                memory.get_topic_context(discovered_topic, mem_cfg)
+                if (mem_enabled and stage_idx > 0 and not _split_reset_topic)
+                else None
+            )
             eff_summary = f"{topic_ctx}\n{l2}".strip() if (topic_ctx and l2) else (topic_ctx or l2)
 
             def _inject_ctx(sys_txt, mode_name):
@@ -1447,13 +1489,28 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 if mem_enabled:
                     memory.append_guard_warning(w, memory_cfg=mem_cfg)
 
-            # فحص صدى سياق المالك في النسخة الذهبية (T7/T8 — DEC-P2-03/08)
+            # فحص تسرب السياقات (سياق المالك أو السياق المحقون l2/tail) في النسخة الذهبية (T7/T8 + Auto-Connect)
             echo_ratio = float((cfg.get("memory") or {}).get("echo_ratio_strike") or getattr(Config, "CONTEXT_ECHO_RATIO", 0.60))
-            if owner_ctx and guards.is_context_echo(golden_text, owner_ctx, ratio=echo_ratio):
-                logger.warning(
-                    "⚠️ echo_guard: النسخة الذهبية تحتوي على صدى لسياق المالك بنسبة >= %.2f",
-                    echo_ratio,
-                )
+            leak_blocked = False
+            for ctx_lbl, ctx_body in (("سياق المالك", owner_ctx), ("السياق المحقون", l2)):
+                if ctx_body and guards.context_leak_ratio(golden_text, ctx_body, raw_text=raw) >= echo_ratio:
+                    logger.warning("⚠️ leak_guard: النسخة الذهبية سربت %s بنسبة >= %.2f", ctx_lbl, echo_ratio)
+                    leak_blocked = True
+                    break
+            if leak_blocked:
+                safe_fallback = None
+                for scs in reversed(list(stage_outputs.values())):
+                    for sc in scs:
+                        if sc.status == "ok" and sc.text:
+                            if not any(
+                                cb and guards.context_leak_ratio(sc.text, cb, raw_text=raw) >= echo_ratio
+                                for cb in (owner_ctx, l2)
+                            ):
+                                safe_fallback = sc.text
+                                break
+                    if safe_fallback:
+                        break
+                golden_text = safe_fallback or raw
 
             # فحص حوكمة وسوم المتكلمين في النسخة الذهبية (T9 — DEC-P2-01)
             if speakers_enabled:
@@ -1469,10 +1526,16 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             if gl:
                 golden_text, _ = gl.apply(golden_text, target="polished")
 
-            # تسجيل الذاكرة السلبية: daily + context/<topic>.md + review/ (T8 — DEC-P2-03/04)
-            if mem_enabled:
+            # تسجيل الذاكرة السلبية: daily + context/<topic>.md + review/ (يُحظر عند اكتشاف التسرب)
+            if mem_enabled and not leak_blocked:
                 v_entry_id = str(result.get("entry_id") or result.get("request_id") or "voice")
-                memory.append_daily(v_entry_id, discovered_topic, golden_text, memory_cfg=mem_cfg)
+                memory.append_daily(
+                    v_entry_id,
+                    discovered_topic,
+                    golden_text,
+                    memory_cfg=mem_cfg,
+                    thread_id=(thread_res or {}).get("thread_id"),
+                )
                 memory.update_topic_context(discovered_topic, golden_text, memory_cfg=mem_cfg)
                 memory.maybe_write_weekly_review(glossary=gl, guard_warnings=subset_warns, memory_cfg=mem_cfg)
 
@@ -1531,12 +1594,24 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 with res_lock:
                     result["polished_msg_id"] = sent_mid
 
-        # حفظ كافة المسودات في كاش .md (T4)
+        # حفظ كافة المسودات في كاش .md (T4) + ربط نتيجة الخيط التلقائي
         if all_drafts_to_save or golden_text:
             try:
                 drafts.write(entry_id, final_text=golden_text, drafts=all_drafts_to_save)
             except Exception as e:
                 logger.warning("drafts.write in pipeline delivery error: %s", e)
+        with res_lock:
+            _pol_mid = result.get("polished_msg_id")
+            _pol_txt = result.get("polished")
+        _sync_autothread_result(
+            chat_id,
+            thread_res,
+            entry_id,
+            polished_text=_pol_txt,
+            polished_msg_id=_pol_mid,
+            topic=discovered_topic,
+            leak_blocked=(locals().get("leak_blocked", False)),
+        )
 
     def _bg_synthesizer():
         try:
@@ -1721,6 +1796,18 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             if not use_short_above and sent_mid is not None:
                 with res_lock:
                     result["polished_msg_id"] = sent_mid
+
+        if thread_res:
+            with res_lock:
+                _legacy_pol_mid = result.get("polished_msg_id")
+                _legacy_pol_txt = result.get("polished")
+            _sync_autothread_result(
+                chat_id,
+                thread_res,
+                entry_id,
+                polished_text=_legacy_pol_txt,
+                polished_msg_id=_legacy_pol_mid,
+            )
 
     return _start_bg_thread(_bg_synthesizer)
 
@@ -1938,7 +2025,7 @@ def _deliver_split(raw, polished, role_id, gl, l2, session_name, sender, anchor,
 
 def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn=None, glossary=None,
             session_name=None, footer_html="", archive_entry=True, title_fn=None, local_polish_fn=None,
-            job_id=None, on_polished=None, disable_compare=False, job_meta=None):
+            job_id=None, on_polished=None, disable_compare=False, job_meta=None, thread_meta=None):
     """
     ينفّذ خط الإنتاج كاملاً. يرجع قاموساً: {raw, polished, raw_msg_id, polished_msg_id, mode, archived, polish_error,
     role, session, title, session_written, title_suggestion}.
@@ -1960,16 +2047,50 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
         session_name = _safe_session_name()
     session_id = _safe_session_id() if session_name else None
     entry_id = uuid.uuid4().hex[:10] if archive_entry else None
+    _tmeta = dict(thread_meta or {})
+    _chat_id = _tmeta.get("chat_id") if _tmeta.get("chat_id") is not None else (job_meta or {}).get("chat_id")
+    thread_res = None
+    intent = "dictate"
+    if archive_entry and not session_name and _chat_id is not None and getattr(Config, "AUTOTHREAD_ENABLED", True):
+        try:
+            import autothread
+            thread_res = autothread.observe(
+                _chat_id,
+                raw,
+                entry_id=entry_id,
+                msg_id=_tmeta.get("msg_id") if _tmeta.get("msg_id") is not None else reply_to_id,
+                msg_ts=_tmeta.get("msg_ts"),
+                duration_sec=_tmeta.get("duration_sec") or _tmeta.get("duration") or 0.0,
+                reply_to_msg_id=_tmeta.get("reply_to_msg_id"),
+                seq=_tmeta.get("seq"),
+            )
+            intent = autothread.classify_turn_local(
+                raw,
+                is_reply_to_bot=bool(_tmeta.get("reply_to_is_bot")),
+            )
+        except Exception as e:
+            logger.warning("autothread observe error: %s", e)
+            thread_res = None
+
+    _t_badge = (
+        f"🔗 سلسلة {thread_res['count']}/{getattr(Config, 'THREAD_MAX_VOICES', 5)}"
+        if (thread_res and thread_res.get("action") == "join")
+        else None
+    )
     res_lock = threading.Lock()
     result = {"raw": raw, "polished": None, "raw_msg_id": None, "polished_msg_id": None, "mode": mode,
               "archived": False, "polish_error": None, "role": role_id, "session": session_name, "title": None,
               "session_written": False, "title_suggestion": None, "summary_updated": False,
+              "entry_id": entry_id, "thread_id": (thread_res or {}).get("thread_id"),
+              "thread_action": (thread_res or {}).get("action"), "thread_count": (thread_res or {}).get("count") or 0,
+              "intent": intent,
               "_lock": res_lock, "_synth_recorded": False, "_rescue_pending": False}
 
     # 2) أرشفة قبل أي إرسال (outbox) — archive_entry=False للمكرر (dedup): سبق أرشفته
     if archive_entry:
+        _extra_meta = f"<!-- thread:{thread_res['thread_id']} {thread_res['action']} -->" if thread_res else None
         result["archived"] = archive.append(raw, model=model, elapsed=(info or {}).get("elapsed"), key_name=key_name,
-                                            session_name=session_name, entry_id=entry_id)
+                                            session_name=session_name, extra=_extra_meta, entry_id=entry_id)
         if session_name:
             result["session_written"] = sessions.append_entry(raw, model=model, elapsed=(info or {}).get("elapsed"),
                                                               key_name=key_name, session_id=session_id, entry_id=entry_id)
@@ -2010,10 +2131,21 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
     # 3) الخام — يُرسل فوراً بلا انتظار أي نداء شبكي إضافي
     if mode in ("dual", "raw_only"):
         _raw_title = None if title_deferred else result["title"]
-        result["raw_msg_id"] = _send_long(sender, raw_message_html(raw, footer_html, _raw_title, session_name),
+        result["raw_msg_id"] = _send_long(sender, raw_message_html(raw, footer_html, _raw_title, session_name, thread_badge=_t_badge),
                                           raw, reply_to_id,
                                           filename_prefix="transcript", caption="📄 التفريغ الخام (طويل → ملف)",
-                                          head_html=_entry_head_html(_raw_title, session_name))
+                                          head_html=_entry_head_html(_raw_title, session_name, thread_badge=_t_badge))
+        if thread_res and result["raw_msg_id"] and _chat_id is not None:
+            try:
+                import autothread
+                autothread.record_message_ids(
+                    _chat_id,
+                    entry_id=entry_id,
+                    raw_msg_id=result["raw_msg_id"],
+                    thread_id=thread_res["thread_id"],
+                )
+            except Exception:
+                pass
         if mode == "raw_only" and getattr(sender, "set_reaction", None):
             try:
                 sender.set_reaction(Config.REACTION_DONE)
@@ -2061,8 +2193,10 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
         if polish_fn is None:
             import text_assist
             polish_fn = text_assist.polish_gemini if is_compare else text_assist.polish
-        # L2 (10 §2): ملخص الجلسة التراكمي → طبقة B فقط (لا يُمرَّر لطبقة A إطلاقاً)
-        l2 = sessions.summary() if session_name else None
+        # L2 (10 §2): ملخص الجلسة التراكمي أو ذيل الخيط التلقائي → طبقة B فقط (الجلسة اليدوية تفوز دائماً)
+        l2_manual = sessions.summary() if session_name else None
+        auto_tail = (thread_res.get("tail") or "") if (thread_res and thread_res.get("action") == "join") else ""
+        l2 = l2_manual if l2_manual else (auto_tail or None)
         t0_flow = time.monotonic()
         t0_gemini = t0_flow
         try:
@@ -2141,6 +2275,14 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                 job_id, job_meta, res_lock, result, _dwrite_lock, _dwrite_done, _bg_finalize,
             )
         elif polished:
+            sync_leak_blocked = False
+            if not is_compare and auto_tail:
+                import guards as _g_mod
+                _ratio = float(getattr(Config, "CONTEXT_ECHO_RATIO", 0.60))
+                if _g_mod.context_leak_ratio(polished, auto_tail, raw_text=raw) >= _ratio:
+                    logger.warning("⚠️ leak_guard (sync): التنظيم سرّب ذيل الخيط بنسبة >= %.2f — التراجع للخام", _ratio)
+                    polished = raw
+                    sync_leak_blocked = True
             result["polished"] = polished
             if getattr(sender, "set_reaction", None):
                 try:
@@ -2158,9 +2300,11 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                     result["compare_thread"] = _deliver_synthesizer(
                         raw, polished, role_id, gl, l2, session_name, sender, anchor, local_polish_fn,
                         t0_flow, gemini_elapsed, res_lock, result, _bg_finalize,
-                        chat_id=(job_meta or {}).get("chat_id"),
+                        chat_id=_chat_id,
                         user_id=(job_meta or {}).get("user_id") or (job_meta or {}).get("from_id"),
                         entry_id=entry_id,
+                        thread_res=thread_res,
+                        thread_badge=_t_badge,
                     )
                 elif cmp_mode == "merged":
                     result["compare_thread"] = _deliver_merged(
@@ -2174,11 +2318,20 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                     )
             else:
                 result["polished_msg_id"] = _send_long(
-                    sender, polished_message_html(polished, role_id, session_name, title=result["title"]),
+                    sender, polished_message_html(polished, role_id, session_name, title=result["title"], thread_badge=_t_badge),
                     polished, anchor, filename_prefix="polished",
                     caption="📝 النسخة المنظمة (طويلة → ملف)",
-                    head_html=_entry_head_html(result["title"], session_name),
+                    head_html=_entry_head_html(result["title"], session_name, thread_badge=_t_badge),
                 )
+                if thread_res:
+                    _sync_autothread_result(
+                        _chat_id,
+                        thread_res,
+                        entry_id,
+                        polished_text=polished,
+                        polished_msg_id=result["polished_msg_id"],
+                        leak_blocked=sync_leak_blocked,
+                    )
         else:
             redacted_reason = logkit.redact(reason) if reason else None
             result["polish_error"] = redacted_reason
