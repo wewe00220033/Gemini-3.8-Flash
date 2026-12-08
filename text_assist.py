@@ -171,20 +171,22 @@ def assert_not_forbidden_assist_model(model=None):
         raise RuntimeError(f"الموديل {m} من موديلات الصوت — ممنوع للمساعد النصي")
 
 
-def _payload(system_text, user_text, with_thinking=True, temperature=None, thinking_budget=None):
+def _payload(system_text, user_text, with_thinking=True, temperature=None, thinking_budget=None, use_search=False):
     temp = 0.2 if temperature is None else float(temperature)
     payload = {
         "system_instruction": {"parts": [{"text": system_text}]},
         "contents": [{"parts": [{"text": user_text}]}],
         "generationConfig": {"temperature": temp},
     }
+    if use_search and getattr(Config, "WEB_SEARCH_IN_CHAT", True):
+        payload["tools"] = [{"google_search": {}}]
     budget = Config.TEXT_ASSIST_THINKING_BUDGET if thinking_budget is None else thinking_budget
     if with_thinking and budget:
         payload["generationConfig"]["thinkingConfig"] = {"thinkingBudget": int(budget)}
     return payload
 
 
-def generate(system_text, user_text, timeout=None, model=None, temperature=None, thinking_budget=None, return_outcome=False):
+def generate(system_text, user_text, timeout=None, model=None, temperature=None, thinking_budget=None, return_outcome=False, use_search=False):
     """
     نداء نصي واحد عبر أفضل مفتاح متاح لموديل المساعد. يرجع (text, None) أو (None, reason)؛
     وعند return_outcome=True يرجع (text, reason, outcome, retry_after_s) لطبقة المحركات الموحدة.
@@ -207,6 +209,7 @@ def generate(system_text, user_text, timeout=None, model=None, temperature=None,
     for key_entry in keys:
         key_str, key_name = key_entry.get("key"), key_entry.get("name", "Project")
         with_thinking = _state["thinking_ok"] is not False
+        allow_search = bool(use_search)
         for attempt in range(2):
             with _lock:
                 _state["calls"] += 1
@@ -214,7 +217,7 @@ def generate(system_text, user_text, timeout=None, model=None, temperature=None,
             try:
                 resp = requests.post(
                     url,
-                    json=_payload(system_text, user_text, with_thinking, temperature=temperature, thinking_budget=thinking_budget),
+                    json=_payload(system_text, user_text, with_thinking, temperature=temperature, thinking_budget=thinking_budget, use_search=allow_search),
                     headers={"x-goog-api-key": key_str, "Content-Type": "application/json"},
                     timeout=timeout,
                 )
@@ -232,8 +235,12 @@ def generate(system_text, user_text, timeout=None, model=None, temperature=None,
                 key_manager.record_success(key_str, model=model)
                 print(f"✨ [{model.replace('gemini-', '')}] [{key_name}] polish في {elapsed:.1f} ث")
                 return _ret(att.text, None, transcriber.SUCCESS, None)
-            # thinkingConfig غير مقبول؟ (400 يذكر thinking) → إعادة بدون تفكير مرة واحدة
-            if att.outcome == transcriber.BAD_REQUEST and with_thinking and "thinking" in (att.detail or "").lower():
+            # thinkingConfig أو tools غير مقبول؟ → إعادة بدونه مرة واحدة
+            det_low = (att.detail or "").lower()
+            if att.outcome == transcriber.BAD_REQUEST and allow_search and ("tool" in det_low or "search" in det_low):
+                allow_search = False
+                continue
+            if att.outcome == transcriber.BAD_REQUEST and with_thinking and "thinking" in det_low:
                 with _lock:
                     _state["thinking_ok"] = False
                 print(f"ℹ️ المساعد النصي: {model} رفض thinkingConfig ({att.detail[:80]}) — إعادة بدون تفكير")
@@ -486,7 +493,8 @@ def polish_gemini(raw_text, role_id=None, glossary=None, context_summary=None, o
     if is_effective_empty(raw_text):
         return None, "نص فارغ"
     role_id = role_id or Config.DEFAULT_ROLE
-    system_text = prompts.compose_prompt("polish", role_id, speakers_enabled=bool(speakers_enabled))
+    is_short = 0 < len(str(raw_text or "").split()) < int(getattr(Config, "SHORT_VOICE_WORDS", 45) or 45)
+    system_text = prompts.compose_prompt("polish", role_id, speakers_enabled=bool(speakers_enabled), short_mode=is_short)
     system_text = inject_system_context(system_text, context_summary=context_summary, owner_context=owner_context, mode="polish")
     text, reason = generate(system_text, prompts.wrap_transcript(raw_text))
     if text is None:
@@ -503,7 +511,8 @@ def polish_local(raw_text, role_id=None, glossary=None, context_summary=None, ow
     if not getattr(Config, "LOCAL_POLISH_CMD", ""):
         return None, "لا يوجد مزود محلي مهيأ"
     role_id = role_id or Config.DEFAULT_ROLE
-    system_text = prompts.compose_prompt("polish", role_id, speakers_enabled=bool(speakers_enabled))
+    is_short = 0 < len(str(raw_text or "").split()) < int(getattr(Config, "SHORT_VOICE_WORDS", 45) or 45)
+    system_text = prompts.compose_prompt("polish", role_id, speakers_enabled=bool(speakers_enabled), short_mode=is_short)
     system_text = inject_system_context(system_text, context_summary=context_summary, owner_context=owner_context, mode="polish")
     text, reason = _call_local_provider(system_text, prompts.wrap_transcript(raw_text))
     if text:
@@ -526,6 +535,15 @@ def polish_local(raw_text, role_id=None, glossary=None, context_summary=None, ow
     return None, reason
 
 
+def generate_prefer_local(system_text, user_text, timeout=None, use_search=False):
+    """نداء نصي اقتصادي: يفضّل شلبي المحلي (0 كوتا) للمهام الخلفية إلا عند طلب بحث ويب، ثم يرتد لـ flash-lite."""
+    if not use_search and getattr(Config, "LOCAL_POLISH_CMD", ""):
+        txt, _err = _call_local_provider(system_text, user_text, stage="memory", timeout=timeout)
+        if txt and txt.strip():
+            return txt.strip(), None
+    return generate(system_text, user_text, timeout=timeout, use_search=use_search)
+
+
 def polish(raw_text, role_id=None, glossary=None, context_summary=None, owner_context=None, speakers_enabled=False):
     """
     يحوّل الخام إلى منظم (طبقة B). يرجع (polished, None) أو (None, reason). لا يلمس الخام ولا الصوت.
@@ -537,7 +555,8 @@ def polish(raw_text, role_id=None, glossary=None, context_summary=None, owner_co
     if is_effective_empty(raw_text):
         return None, "نص فارغ"
     role_id = role_id or Config.DEFAULT_ROLE
-    system_text = prompts.compose_prompt("polish", role_id, speakers_enabled=bool(speakers_enabled))
+    is_short = 0 < len(str(raw_text or "").split()) < int(getattr(Config, "SHORT_VOICE_WORDS", 45) or 45)
+    system_text = prompts.compose_prompt("polish", role_id, speakers_enabled=bool(speakers_enabled), short_mode=is_short)
     system_text = inject_system_context(system_text, context_summary=context_summary, owner_context=owner_context, mode="polish")
 
     text = None

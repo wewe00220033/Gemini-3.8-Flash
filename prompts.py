@@ -46,7 +46,7 @@ _POLISH_COMMON = (
     "3. 🧹 تنظيف الحشو والتصحيح الذاتي (خط أحمر): يُحذف فقط: التكرار المتجاور لنفس الكلمة أو العبارة داخل دور المتكلم نفسه («ويجيب ويجيب» ← «ويجيب»)، والأصوات غير المعجمية («اممم»، «ااا»). لا تُحذف أي كلمة ذات معنى مهما قصرت («آه»، «أيوه»، «ماشي»، «تمام» أمثلة لا حصراً)، ولا أي كلمة تقع في بداية دور متكلم. ⚠️ التصحيح الذاتي خط أحمر يُمنع حذفه: لو قال المتحدث 'هنروح يوم الخميس، لأ، الجمعة'، اكتبها كما هي: 'هنروح يوم الخميس، لأ، الجمعة' ولا تحذف الخميس؛ لأن ذلك يحذف التصحيح الصريح ومسار التفكير.\n"
     "4. 🇪🇬 النبرة وحماية العامية المصرية وحظر الفصحنة: حافظ تماماً على نبرة المتحدث بالعامية المصرية السلسة الراقية كما نطقها. يُمنع منعاً باتاً 'فصْحنة' الكلام أو استبدال المفردات اليومية بمرادفات فصحى؛ احتفظ صراحةً بألفاظ المتحدث مثل: (عشان، كده، دلوقتي، ده، دي، دول، عايز/عاوز، إيه، فين، إزاي، برضه، شغال، بتاع، خلاص، طب، يلا) ويُحظر تحويلها إلى: (لكي، هكذا، الآن، هذا/هذه/هؤلاء، أريد، ماذا، أين، كيف، أيضاً، يعمل). صحّح فقط الرسم الإملائي للعامية: 'مش'، 'إنت'، 'إنتوا'، 'إحنا'، 'عشان'، 'دلوقتي' (بهمزة مكسورة تحت الألف لضمائر العامية مثل 'إنت' لا 'أنت')، واكتب 'انتي' بالياء للمؤنث (لا بالكسرة 'أنتِ').\n"
     "5. ❓ الغموض والنص المبتور: كلمة مشكوك فيها: أثبتها وضع بعدها [؟]. مقطع مشوه تماماً وغير قابل للفهم: ضع [غير واضح: المقطع كما ورد]. بداية مقطوعة: [بداية مبتورة]. نهاية مقطوعة: [نهاية مبتورة].\n"
-    "6. 🔤 المصطلحات الأجنبية والأسماء وقاعدة الأقواس: اكتب المصطلحات التقنية والبرمجية بحروفها الإنجليزية القياسية في سياقها الطبيعي (مثل: الـ database، الـ API، الـ Model، الـ Output، Docker، GitHub، Python، Session، Cloudflare). أسماء الأدوات ذات الألقاب العامية يُذكر الاسم الرسمي بين قوسين عند أول ذكر فقط: شلبي (ChatGPT)، فلاش (Gemini Flash)، مارينا (Arena.AI)، جينيص (genspark)، فابل (Claude Fable)، أسترا (ChatGPT Astra)، سانتا (Claude Sonnet)، أوبس (Claude Opus)، أرجون (Gemini Argon)، كاربون (Gemini Carbon)؛ وفي المرات اللاحقة تُكتب الكلمة وحدها بلا أقواس. الأسماء الشخصية تُكتب برسمها العربي الصحيح: (زيزو، رحمة، سليم، كارما، كِنده بالتاء المربوطة).\n"
+    "6. 🔤 المصطلحات الأجنبية والأسماء وقاعدة الأقواس: اكتب المصطلحات التقنية والبرمجية بحروفها الإنجليزية القياسية في سياقها الطبيعي (مثل: الـ database، الـ API، الـ Model، الـ Output، Docker، GitHub، Python، Session، Cloudflare). أسماء الأدوات ذات الألقاب العامية يُذكر الاسم الرسمي بين قوسين عند أول ذكر فقط: شلبي (ChatGPT)، فلاش (Gemini Flash)، مارينا (Arena.AI)، جينيص (genspark)، فابل (Claude Fable)، أسترا (ChatGPT Astra)، سانتا (Claude Sonnet)، أوبس (Claude Opus)، أرجون (Gemini Argon)، كاربون (Gemini Carbon)؛ وفي المرات اللاحقة تُكتب الكلمة وحدها بلا أقواس.\n"
     "7. 🔢 الأرقام والكميات والتواريخ: حوّل الأعداد اللفظية إلى أرقام للكميات المحددة (مثل: 25%، من 3 لـ 5 أيام، $20). لا تحوّل التعبيرات الاصطلاحية غير العددية إلى أرقام (مثل: 'مية مرة قلت لك' تظل 'مية مرة' للمبالغة).\n"
     "8. 👥 المتكلمون والحوار: إذا تبيّن بوضوح وجود أكثر من متكلم، ميّزهم بـ المتكلم 1: و المتكلم 2: (أو بأسمائهم إن ذُكرت صراحة في النص). إذا كان متكلماً واحداً لا تضف أي تسمية.\n"
     "9. 📑 العنوان والفقرات والتنسيق (متوافق مع تليجرام): ممنوع استخدام وسوم العناوين غير المدعومة بتليجرام (مثل # و ##). ابدأ بعنوان رئيسي مسبوق بإيموجي: 📌 العنوان. قسّم النص إلى فقرات منطقية متماسكة بعلامات ترقيم سليمة (، ؛ ؟ . « »)، واستخدم 🔹 للقرارات والخطوات.\n"
@@ -166,7 +166,7 @@ _LAYER_B_BASE = (
 )
 
 
-def compose_prompt(layer, role_id="general", hints="", roles=None, memory_enabled=False, topics=None, speakers_cfg=None, speakers_enabled=False):
+def compose_prompt(layer, role_id="general", hints="", roles=None, memory_enabled=False, topics=None, speakers_cfg=None, speakers_enabled=False, short_mode=False):
     """
     يركّب برومبت الطبقة المطلوبة (دالة نقية).
       layer="transcribe": Config.SYSTEM_PROMPT (عبر transcribe_system_prompt) + سطر الدور (إن وُجد) + تلميح القاموس (إن وُجد).
@@ -192,6 +192,8 @@ def compose_prompt(layer, role_id="general", hints="", roles=None, memory_enable
         b = (role.get("layer_b") or DEFAULT_ROLES["general"]["layer_b"]).strip()
         common = get_polish_common(speakers_enabled)
         prompt = f"{_LAYER_B_BASE}\n\nالدور: {role.get('name', role_id)}.\n{b}\n\n{common}"
+        if short_mode:
+            prompt += "\n\nتوجيه النص القصير (< 45 كلمة): نظّم النص في سطر أو سطرين مباشرين فقط، وممنوع تماماً إضافة خريطة ذهنية أو تفريعات مطوّلة."
         if memory_enabled:
             allowed = topics or ["coding", "family", "friends", "education", "religion", "notes"]
             opts = "|".join(allowed)
@@ -374,6 +376,8 @@ def compose_synthesis_prompt(raw_text, gemini_draft=None, shelby_draft=None, rol
 
     max_chars = max_chars or getattr(Config, "SYNTH_PROMPT_MAX_CHARS", 28000)
     raw = str(raw_text or "").strip()
+    if 0 < len(raw.split()) < int(getattr(Config, "SHORT_VOICE_WORDS", 45) or 45):
+        sys_text += "\nتوجيه النص القصير (< 45 كلمة): نظّم النص ببساطة في سطر أو سطرين دون إضافة خريطة ذهنية."
     raw_header = "=== 🎙️ أصل التفريغ الصوتي الخام ===\n"
     wrapped = wrap_transcript(raw)
 
@@ -521,6 +525,8 @@ def compose_polish_multi_prompt(raw_text, drafts, role_id="general", roles=None,
 
     max_chars = max_chars or getattr(Config, "SYNTH_PROMPT_MAX_CHARS", 28000)
     raw = str(raw_text or "").strip()
+    if 0 < len(raw.split()) < int(getattr(Config, "SHORT_VOICE_WORDS", 45) or 45):
+        sys_text += "\nتوجيه النص القصير (< 45 كلمة): نظّم النص ببساطة في سطر أو سطرين دون إضافة خريطة ذهنية."
     raw_header = "=== 🎙️ أصل التفريغ الصوتي الخام ===\n"
     wrapped = wrap_transcript(raw)
 

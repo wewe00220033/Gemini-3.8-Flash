@@ -749,6 +749,7 @@ def process_job(job):
         "reply_to_msg_id": job.meta.get("reply_to_msg_id"),
         "reply_to_is_bot": bool(job.meta.get("reply_to_is_bot")),
         "seq": getattr(job, "seq", None),
+        "queue_busy_fn": (lambda: bool(QUEUE and QUEUE.chat_pending_count(chat_id, exclude_job_id=job.job_id) > 0)),
     }
     res = delivery.deliver(text, model, key_name, info, make_sender(token, chat_id, reaction_msg_id=reply_to), reply_to_id=reply_to,
                            footer_html=_footer(model, key_name, info) + _context_footer(info),
@@ -1287,7 +1288,7 @@ def handle_chat_text(token, chat_id, msg, msg_text):
     """نص أثناء وضع /chat (12 §1). الأوامر تمر؛ المفتاح الملصوق يمر؛ غير ذلك = سؤال. يرجع True لو استُهلك."""
     if assistant.chat_expired_and_clear():
         send_telegram_message(token, chat_id, f"⌛ انتهت مهلة وضع المحادثة ({Config.CHAT_TTL_MIN} د بلا رسائل). /chat لبدئه من جديد.", reply_to_id=msg["message_id"])
-        return False
+        return True
     if not assistant.chat_active(chat_id):
         return False
     text = (msg_text or "").strip()
@@ -1353,10 +1354,12 @@ def handle_fsm_text(token, chat_id, msg, msg_text):
     الفويس لا يمر من هنا إطلاقاً (الحالة تنتظر نصاً فقط).
     """
     exp = fsm.expired_and_clear()
+    text = (msg_text or "").strip()
     if exp:
         send_telegram_message(token, chat_id, f"⌛ انتهت مهلة «{fsm.LABELS.get(exp['name'], exp['name'])}» — ابدأ من جديد من /panel.", reply_to_id=msg["message_id"])
+        if not text.startswith("/"):
+            return True
     st = fsm.current()
-    text = (msg_text or "").strip()
     if not st:
         return False
     if text.lower().split("@")[0] in ("/cancel", "إلغاء"):
@@ -1730,12 +1733,13 @@ def handle_text(token, chat_id, msg, msg_text):
         send_telegram_message(token, chat_id, reply, reply_to_id=msg["message_id"])
         return
 
-    # 2) الأوامر
+    # 2) الأوامر (قصر الأوامر العربية بدون '/' على كلمة مفردة فقط كي لا تبتلع الجمل الطبيعية)
     parts = msg_text.strip().split()
     cmd = parts[0].lower().split("@")[0] if parts else ""
     args = parts[1:]
+    is_single_word = (len(parts) == 1)
 
-    if cmd in ("/status", "حالة", "المفاتيح"):
+    if cmd == "/status" or (is_single_word and cmd in ("حالة", "المفاتيح")):
         send_telegram_message(token, chat_id, key_manager.get_status_summary() + "\n" + _models_state_text() + "\n" + _resilience_text() + "\n" + _pipeline_text() + "\n" + _sessions_text(), reply_to_id=msg["message_id"])
 
     elif cmd == "/reset":
@@ -2295,7 +2299,7 @@ def handle_text(token, chat_id, msg, msg_text):
     elif cmd == "/plan":
         _plan_command(token, chat_id, msg, " ".join(args))
 
-    elif cmd in ("/panel", "/settings", "لوحة"):
+    elif cmd in ("/panel", "/settings") or (is_single_word and cmd == "لوحة"):
         send_panel(token, chat_id, panel.home(), reply_to_id=msg["message_id"])
 
     elif cmd == "/cancel":
@@ -2333,11 +2337,110 @@ def handle_text(token, chat_id, msg, msg_text):
         send_telegram_message(token, chat_id, f"🧾 آخر {len(lines)} تغيير إداري (logs/audit.log):\n<pre>{html.escape(chr(10).join(lines))}</pre>",
                               reply_to_id=msg["message_id"], parse_mode="HTML")
 
-    elif cmd in ("/queue", "الطابور"):
+    elif cmd == "/queue" or (is_single_word and cmd == "الطابور"):
         send_telegram_message(token, chat_id, _queue_text(), reply_to_id=msg["message_id"])
 
-    elif cmd in ("/start", "/help", "مساعدة"):
+    elif cmd in ("/start", "/help") or (is_single_word and cmd == "مساعدة"):
         send_telegram_message(token, chat_id, _help_text(), reply_to_id=msg["message_id"])
+
+    elif parts and not cmd.startswith("/"):
+        _route_plain_text(token, chat_id, msg, msg_text)
+
+
+_CODE_LOG_RE = re.compile(r"(Traceback \(most recent|\|\s*(?:INFO|ERROR|WARN(?:ING)?)\s*\||^\s*(?:def |class |import |from )|\{|\</)", re.M)
+_EXPLICIT_ASK_HEAD_PREFIXES = (
+    "لخص", "لخصلي", "اشرح", "اشرحلي", "ترجم", "صلح", "حلل", "قولي", "قل لي",
+    "ايه ده", "إيه ده", "فهمني", "ابحث", "دور", "يا بوت", "يابوت", "هاتلي", "قارن",
+    "اعمل", "هل ", "لماذا", "كيف", "ما هو", "إيه هو", "ايه هو",
+)
+
+
+def _is_paste_or_forward(msg, msg_text):
+    """يميز النص المحوَّل أو المادة الطويلة/الكود/اللوج الملصوقة بلا طلب صريح (0 LLM)."""
+    text = (msg_text or "").strip()
+    if not text:
+        return False
+    is_fwd = bool(
+        msg.get("forward_origin")
+        or msg.get("forward_date")
+        or msg.get("forward_from")
+        or msg.get("forward_from_chat")
+    )
+    if is_fwd:
+        return True
+    head_10 = " ".join(text.split()[:10]).lower().replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي").replace("ة", "ه")
+    if any(head_10.startswith(p.replace("إ", "ا").replace("أ", "ا").replace("ى", "ي").replace("ة", "ه")) for p in _EXPLICIT_ASK_HEAD_PREFIXES):
+        return False
+    lines = text.splitlines()
+    if len(text) >= 600:
+        return True
+    if len(lines) >= 4 and _CODE_LOG_RE.search(text):
+        return True
+    return False
+
+
+def _edit_plain_text(token, chat_id, message_id, new_text):
+    try:
+        r = _tg_post(token, "editMessageText", {"chat_id": chat_id, "message_id": message_id, "text": new_text[:Config.TELEGRAM_MAX_MSG]})
+        if getattr(r, "status_code", None) == 200:
+            return True
+        if "not modified" in (getattr(r, "text", "") or "").lower():
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _route_plain_text(token, chat_id, msg, msg_text):
+    """مسار النص العادي بدون '/': استقبال صامت للملصوق 📎 أو الشات الذكي الحر."""
+    import autothread
+
+    if _is_paste_or_forward(msg, msg_text):
+        res = autothread.append_paste(
+            chat_id,
+            msg_text,
+            msg_id=msg.get("message_id"),
+            msg_ts=msg.get("date"),
+        )
+        ack = f"📎 حفظت النص ده في سياق الخيط ({res['chars']} حرف) — ابعت فويس أو اسألني عنه في أي وقت."
+        if res.get("merged") and res.get("merge_ack_mid"):
+            if _edit_plain_text(token, chat_id, res["merge_ack_mid"], ack):
+                return
+        ack_mid = send_html_get_id(token, chat_id, html.escape(ack), reply_to_id=msg.get("message_id"))
+        if ack_mid:
+            autothread.set_paste_ack_mid(chat_id, res["thread_id"], res["paste_id"], ack_mid)
+        return
+
+    if not getattr(Config, "FREE_CHAT_ENABLED", True):
+        return
+
+    def _work():
+        try:
+            send_chat_action(token, chat_id, "typing")
+            q = QUEUE
+            if q is not None and q.chat_pending_count(chat_id) > 0:
+                q.wait_for_chat_idle(chat_id, timeout_s=25.0, poll_cb=lambda: send_chat_action(token, chat_id, "typing"))
+            reply_from = ((msg.get("reply_to_message") or {}).get("from") or {})
+            is_rep_bot = bool(reply_from.get("is_bot"))
+            ans_res = assistant.free_reply(chat_id, msg_text, is_reply_to_bot=is_rep_bot)
+            if ans_res.get("ok") and ans_res.get("answer"):
+                ans_txt = ans_res["answer"]
+                if len(ans_txt) > Config.ASK_ANSWER_MAX_CHARS:
+                    _send_answer(token, chat_id, msg.get("message_id"), "🧠 رد الشريك الذكي", ans_txt, "chat")
+                else:
+                    icon = "🔎" if ans_res.get("used_search") else "🧠"
+                    send_telegram_message(token, chat_id, f"{icon} {ans_txt}", reply_to_id=msg.get("message_id"))
+            elif ans_res.get("error"):
+                err_s = str(ans_res["error"])
+                if "لا مفتاح متاح" not in err_s and "فارغ" not in err_s:
+                    send_telegram_message(token, chat_id, f"⚠️ {err_s}", reply_to_id=msg.get("message_id"))
+        except Exception as e:
+            STATE["last_error"] = logkit.redact(f"free_chat: {e}")
+
+    if Config.PLAN_SYNC_FOR_TESTS:
+        _work()
+    else:
+        threading.Thread(target=_work, name=f"free-chat-{chat_id}", daemon=True).start()
 
 
 # ======================================================================

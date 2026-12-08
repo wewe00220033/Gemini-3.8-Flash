@@ -178,6 +178,38 @@ class VoiceQueue:
         with self._lock:
             return self._in_flight
 
+    def chat_pending_count(self, chat_id, exclude_job_id=None, running_only=False):
+        """عدد مهام الدردشة المحددة في الطابور أو قيد التنفيذ (لحساب انتظار الشات أو تخطي بطاقة الموجة)."""
+        cid = str(chat_id) if chat_id is not None else None
+        with self._lock:
+            n = 0
+            for j in self._jobs.values():
+                if exclude_job_id and j.job_id == exclude_job_id:
+                    continue
+                if cid is not None and str(j.chat_id) != cid:
+                    continue
+                if running_only and j.state != "running":
+                    continue
+                n += 1
+            return n
+
+    def wait_for_chat_idle(self, chat_id, timeout_s=25.0, poll_cb=None):
+        """ينتظر حتى تهدأ مهام الفويس الجارية لهذه الدردشة بحد أقصى timeout_s (مع نداء poll_cb دوري لـ typing)."""
+        deadline = clock.monotonic() + max(0.0, float(timeout_s))
+        while not self._stop.is_set():
+            if self.chat_pending_count(chat_id) == 0:
+                return True
+            if clock.monotonic() >= deadline:
+                return False
+            if poll_cb is not None:
+                try:
+                    poll_cb()
+                except Exception:
+                    pass
+            with self._cv:
+                self._cv.wait(timeout=min(1.0, max(0.05, deadline - clock.monotonic())))
+        return self.chat_pending_count(chat_id) == 0
+
     def snapshot(self):
         with self._lock:
             items = sorted(self._jobs.values(), key=self._key)

@@ -122,7 +122,7 @@ def test_discourse_continuation_vs_domain_conflict(fresh_env):
         duration_sec=10.0,
     )
     assert r3["action"] == "split"
-    assert r3["reason"] == "domain_conflict"
+    assert r3["reason"] == "topic_shift"
     assert r3["thread_id"] != r1["thread_id"]
     assert r3["count"] == 1
 
@@ -264,7 +264,7 @@ def test_delivery_autothread_integration_and_leak_guard(fresh_env, monkeypatch, 
     assert out2["thread_action"] == "join"
     assert out2["thread_id"] == out1["thread_id"]
     assert seen_ctx[-1] and "autothread.py" in seen_ctx[-1]
-    assert any("سلسلة 2/5" in txt for txt, _ in sender_logs)
+    assert all("سلسلة 2/5" not in txt for txt, _ in sender_logs)
 
     # 2) حارس التسرب يسقط النسخة الذهبية المسربة لـ tail ويمنع الكتابة في memory/daily وcontext/
     mem_dir = tmp_path / "memory"

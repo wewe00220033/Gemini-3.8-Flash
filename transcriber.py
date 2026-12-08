@@ -679,6 +679,13 @@ def transcription_prompt(speakers_cfg=None):
                 hints = (hints + "\n" + th) if hints else th
         except Exception:
             pass
+        try:
+            import memory
+            mh = memory.layer_a_hints(max_chars=180)
+            if mh:
+                hints = (hints + "\n" + mh) if hints else mh
+        except Exception:
+            pass
         return prompts.compose_prompt("transcribe", settings.effective_role(), hints, speakers_cfg=spk_cfg)
     except Exception as e:  # pragma: no cover
         print(f"⚠️ مركّب البرومبت: {e} — استخدام SYSTEM_PROMPT الأساسي")

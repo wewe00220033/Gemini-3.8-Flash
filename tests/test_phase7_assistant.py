@@ -165,6 +165,7 @@ def test_long_answer_goes_as_md_file(bot, monkeypatch):
 
 def test_chat_mode_text_is_question_with_history_and_endchat(bot, monkeypatch):
     tb, sent, _ = bot
+    monkeypatch.setattr(tb.Config, "FREE_CHAT_ENABLED", False)
     import sessions, assistant
     sessions.start("جلسة")
     sessions.append_entry("محتوى الجلسة", model="m")
@@ -200,6 +201,7 @@ def test_chat_mode_text_is_question_with_history_and_endchat(bot, monkeypatch):
 
 def test_chat_ttl_expires_with_single_notice(bot, monkeypatch):
     tb, sent, _ = bot
+    monkeypatch.setattr(tb.Config, "FREE_CHAT_ENABLED", False)
     import clock, assistant, sessions
     sessions.start("x")
     sessions.append_entry("محتوى", model="m")

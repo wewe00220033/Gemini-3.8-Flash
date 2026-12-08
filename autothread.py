@@ -9,6 +9,7 @@ autothread.py — محرك الربط التلقائي للخيوط الصوتي
 4. لا يعتمد أبداً على LLM في قرار الربط أو تصنيف النية — حتمي 100% ومقيد زمنياً وذري الحفظ عبر `store.atomic_write_json`.
 """
 
+import math
 import os
 import re
 import threading
@@ -22,10 +23,13 @@ import store
 SCHEMA_VERSION = 1
 MAX_TOKENS = 400
 RECENT_MAX = 4
+PASTE_MAX_CHARS = 8000
+PASTE_MERGE_GAP_SEC = 3.0
 
 _lock = threading.RLock()
 _cache = None
 _cache_path = None
+_idf_cache = {"sig": None, "idf": {}, "doc_count": 0}
 
 _AR_DIACRITICS_RE = re.compile(r"[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
 _AR_WORD_RE = re.compile(r"[\u0621-\u064A]{2,}")
@@ -40,35 +44,13 @@ _AR_STOP_WORDS = frozenset({
     "بتاعة", "جدا", "خالص", "قوي", "اوي", "هنا", "هناك", "كل", "بعض", "غير", "بين", "تحت", "فوق",
     "قبل", "بعد", "دلوقتي", "النهارده", "امبارح", "بكره", "بص", "شوف", "قول", "اعمل", "نعمل",
     "خلينا", "خليه", "نخلي", "بتعمل", "بيعمل", "الحته", "الموضوع", "النقطه", "دي", "ده",
+    "يشتغل", "تشتغل", "يعطل", "تعطل", "الخلفيه", "خلفيه", "الشغل", "شغل", "بتاع", "واحد", "تاني", "تانيه",
 })
 _LATIN_STOP_WORDS = frozenset({
     "the", "and", "for", "with", "this", "that", "from", "into", "have", "has", "not", "but",
 })
 
-# مجالات عريضة غير متداخلة لمنع الدمج الخاطئ عبر القنوات رغم قصر الفاصل الزمني
-_DOMAIN_KEYWORDS = {
-    "dev": frozenset({
-        "python", "pytest", "git", "github", "docker", "pipeline", "config", "json", "api",
-        "bug", "server", "sre", "telegram", "bot", "vad", "glossary", "autothread",
-        "opencode", "antigravity", "claude", "gemini", "shelby", "flash", "sqlite", "nginx",
-        "webhook", "commit", "push", "test", "code", "script", "delivery", "sessions",
-        "كود", "ملف", "سيرفر", "بايثون", "اختبار", "تيست", "برومبت", "كوميت", "تفريغ",
-        "بوت", "جيت", "استضافه", "ديبلوي", "سكربت", "معماري", "وكيل", "وكلاء", "ايبياي",
-    }),
-    "business_fc": frozenset({
-        "ps5", "ps4", "xbox", "fut", "sbc", "sbcs", "instapay", "vodafone", "telda",
-        "usdt", "psn", "fifa", "ea", "fc", "coin", "coins", "snipe", "rivals",
-        "كوينز", "حساب", "حسابات", "انستاباي", "فودافون", "تيلدا", "بيزنس", "تامين",
-        "تحويل", "بيع", "شراء", "عميل", "عملاء", "اكاونت", "ماركت", "رينك", "تشكيله",
-    }),
-    "family_home": frozenset({
-        "braun", "blender", "airfryer", "grill", "kitchen", "microwave",
-        "خلاط", "مطبخ", "غساله", "تلاجه", "فرن", "بوتاجاز", "اولاد", "عيال",
-        "بيت", "مدرسه", "اسره", "مقارنه", "اجهزه", "ثلاجه", "مكواه", "تكييف",
-    }),
-}
-
-# إشارات الاستكمال الخطابي في الفويسات القصيرة/المتتابعة بالضمائر (عند real_gap <= 90s)
+# إشارات الاستكمال الخطابي في الفويسات القصيرة/المتتابعة بالضمائر (عند real_gap <= 300s)
 _DISCOURSE_PREFIX_PHRASES = (
     "نقطه تانيه", "حاجه تانيه", "نفس الموضوع", "الحته دي", "الجزء ده", "الجزئيه دي",
     "بص بقى", "طب لو", "طيب لو", "طيب بص", "وبالنسبه ل", "بالنسبه ل", "على فكره",
@@ -98,6 +80,8 @@ _ASK_BOT_PHRASES = (
     "قولي رايك", "قول لي رايك", "ايه رايك", "رايك ايه", "تنصحني بايه", "تنصحني ب",
     "فكرني ب", "فكرني ايه", "تعرف ايه عن", "عارف ايه عن", "رد عليا", "جاوبني",
     "اشرحلي", "اشرح لي", "لخصلي", "لخص لي", "قارنلي", "اعمل لي مقارنه", "ساعدني يا بوت",
+    "ابحث عن", "ابحثلي", "ابحث لي", "دور على", "دورلي", "هاتلي من جوجل", "شوف على النت",
+    "معرفش دي ايه", "معرفش ايه الدنيا", "ظهرت لي رساله", "ظهرتلي رساله",
 )
 
 # فلتر حماية أسلوب الإملاء (اللازمات البلاغية وتوجيهات الوكلاء الخارجيين لا تفعل ask_bot وحدها)
@@ -117,6 +101,9 @@ def reset_cache():
     with _lock:
         _cache = None
         _cache_path = None
+        _idf_cache["sig"] = None
+        _idf_cache["idf"] = {}
+        _idf_cache["doc_count"] = 0
 
 
 def _default_state():
@@ -164,10 +151,6 @@ _SOFT_MEMORY_PHRASES = _norm_phrases(_SOFT_MEMORY_PHRASES)
 _ASK_BOT_PHRASES = _norm_phrases(_ASK_BOT_PHRASES)
 _EXTERNAL_DICTATION_PHRASES = _norm_phrases(_EXTERNAL_DICTATION_PHRASES)
 _RHETORICAL_FILLERS = _norm_phrases(_RHETORICAL_FILLERS)
-_DOMAIN_KEYWORDS = {
-    dom: frozenset(_normalize_ar(w).lower() for w in kws)
-    for dom, kws in _DOMAIN_KEYWORDS.items()
-}
 
 
 def _strip_al(word: str) -> str:
@@ -219,25 +202,73 @@ def jaccard_similarity(tokens_a: List[str], tokens_b: List[str]) -> float:
     return inter / union if union else 0.0
 
 
-def _detect_domain(tokens: List[str]) -> Optional[str]:
-    if not tokens:
-        return None
-    tset = set(tokens)
-    scores: Dict[str, int] = {}
-    for dom, kws in _DOMAIN_KEYWORDS.items():
-        cnt = len(tset & kws)
-        if cnt > 0:
-            scores[dom] = cnt
-    if not scores:
-        return None
-    ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-    if len(ranked) >= 2 and ranked[0][1] == ranked[1][1]:
-        return None
-    return ranked[0][0]
+def _get_dynamic_idf() -> Dict[str, float]:
+    """يبني جدول أوزان IDF كسولاً في الذاكرة من آخر مدخلات ALL.md (بلا أي قوائم كلمات ثابتة)."""
+    all_md = os.path.join(getattr(Config, "TRANSCRIPTS_DIR", os.path.join(Config.DATA_DIR, "transcripts")), "ALL.md")
+    try:
+        st = os.stat(all_md)
+        sig = (os.path.abspath(all_md), st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {}
+    if _idf_cache.get("sig") == sig:
+        return _idf_cache["idf"]
+
+    df: Dict[str, int] = {}
+    doc_count = 0
+    try:
+        with open(all_md, "rb") as f:
+            tail_bytes = 40960
+            if st.st_size > tail_bytes:
+                f.seek(st.st_size - tail_bytes)
+            chunk = f.read().decode("utf-8", errors="ignore")
+        blocks = re.split(r"(?m)^## 🎙️ ", chunk)[-100:]
+        for blk in blocks:
+            raw_m = re.search(r"### الخام\s*\n(.*?)(?:\n### |\Z)", blk, re.S)
+            text = raw_m.group(1) if raw_m else blk
+            toks = set(extract_tokens(text, max_tokens=120))
+            if not toks:
+                continue
+            doc_count += 1
+            for t in toks:
+                df[t] = df.get(t, 0) + 1
+    except OSError:
+        return {}
+
+    idf: Dict[str, float] = {}
+    if doc_count >= 3:
+        for t, freq in df.items():
+            idf[t] = math.log((doc_count + 1.0) / (freq + 1.0)) + 0.5
+    _idf_cache["sig"] = sig
+    _idf_cache["idf"] = idf
+    _idf_cache["doc_count"] = doc_count
+    return idf
 
 
-def _domains_conflict(dom_a: Optional[str], dom_b: Optional[str]) -> bool:
-    return bool(dom_a and dom_b and dom_a != dom_b)
+def _is_salient_entity(tok: str, idf: Dict[str, float]) -> bool:
+    if not tok:
+        return False
+    # الكلمات الإنجليزية التقنية أو الأسماء العربية الطويلة المميزة
+    is_latin = ("a" <= tok[0] <= "z") or ("0" <= tok[0] <= "9")
+    if is_latin and len(tok) >= 2:
+        w = idf.get(tok, 1.4)
+        return w >= 0.85
+    if len(tok) >= 4:
+        w = idf.get(tok, 1.1)
+        return w >= 0.85
+    return False
+
+
+def _has_salient_topic_shift(cand_tokens: List[str], new_tokens: List[str], idf: Dict[str, float]) -> bool:
+    """يرصد تحولاً موضوعياً حقيقياً ديناميكياً عند ظهور كيانات جديدة واضحة بلا أي تقاطع مع الخيط."""
+    sal_a = {t for t in (cand_tokens or ()) if _is_salient_entity(t, idf)}
+    sal_b = {t for t in (new_tokens or ()) if _is_salient_entity(t, idf)}
+    if len(sal_a) < 2 or len(sal_b) < 2:
+        return False
+    if sal_a & sal_b:
+        return False
+    # تشديد بسيط: يشترط على الأقل 3 كيانات جديدة أو كيان لاتيني صريح لتجنب كسر فويسات الضمائر
+    has_latin_b = any("a" <= t[0] <= "z" for t in sal_b)
+    return len(sal_b) >= 3 or (has_latin_b and len(sal_b) >= 2)
 
 
 def _has_discourse_continuation(raw_text: str) -> bool:
@@ -272,7 +303,7 @@ def _owns_message(cand: dict, reply_to_msg_id: Any) -> bool:
     if cand.get("wave_card_mid") is not None and str(cand.get("wave_card_mid")) == target:
         return True
     for e in cand.get("entries") or ():
-        for k in ("msg_id", "raw_msg_id", "polished_msg_id"):
+        for k in ("msg_id", "raw_msg_id", "polished_msg_id", "smart_msg_id"):
             if e.get(k) is not None and str(e.get(k)) == target:
                 return True
     return False
@@ -314,22 +345,23 @@ def _sim_score(tokens: List[str], cand: dict) -> float:
 
 
 def _new_thread(now_ts: float, seq: Any, tokens: List[str], tail: str, domain: Optional[str],
-                topic: Optional[str], entry_rec: dict) -> dict:
+                topic: Optional[str], entry_rec: Optional[dict]) -> dict:
     return {
         "id": f"th_{uuid.uuid4().hex[:8]}",
         "status": "auto",
         "created_ts": now_ts,
         "last_ts": now_ts,
         "last_seq": seq,
-        "count": 1,
+        "count": 1 if entry_rec is not None else 0,
         "anchor_tokens": list(tokens[:MAX_TOKENS]),
         "tokens": list(tokens[:MAX_TOKENS]),
         "tail": tail,
         "topic": topic if (topic and topic != "notes") else None,
-        "domain": domain,
-        "entries": [entry_rec],
+        "domain": None,
+        "entries": [entry_rec] if entry_rec is not None else [],
         "pastes": [],
         "wave_card_mid": None,
+        "wave_last_count": 0,
     }
 
 
@@ -354,17 +386,17 @@ def observe(
     dur = max(0.0, float(duration_sec or 0.0))
     voice_start_ts = max(0.0, now_ts - dur)
 
-    gap_sec = float(getattr(Config, "THREAD_GAP_SEC", 180))
-    disc_gap = float(getattr(Config, "THREAD_DISCOURSE_GAP_SEC", 90))
+    gap_sec = float(getattr(Config, "THREAD_GAP_SEC", 900))
+    disc_gap = float(getattr(Config, "THREAD_DISCOURSE_GAP_SEC", 300))
     max_voices = int(getattr(Config, "THREAD_MAX_VOICES", 5))
     tail_chars = int(getattr(Config, "THREAD_TAIL_CHARS", 280))
     join_min = float(getattr(Config, "THREAD_JOIN_MIN", 0.18))
     split_max = float(getattr(Config, "THREAD_SPLIT_MAX", 0.08))
     sticky_margin = float(getattr(Config, "STICKY_MARGIN", 0.06))
-    pending_ttl = float(getattr(Config, "THREAD_PENDING_TTL_SEC", 900))
+    pending_ttl = float(getattr(Config, "THREAD_PENDING_TTL_SEC", 1800))
 
+    idf = _get_dynamic_idf()
     tokens = extract_tokens(raw_text)
-    new_domain = _detect_domain(tokens)
     has_disc = _has_discourse_continuation(raw_text)
     new_tail = _clip_tail(raw_text, tail_chars)
     entry_rec = {
@@ -432,6 +464,11 @@ def observe(
                 active = None
                 recent = list(chat_box.get("recent") or [])
                 reason = "pending_ttl_expired"
+            elif int(active.get("count") or 0) == 0:
+                # حاوية لصق صامت فقط بلا فويس بعد -> أول فويس يرث الملصوقات ويبدأ 1
+                chosen = active
+                action = "fresh"
+                reason = "attach_to_paste_container"
             elif seq_backwards:
                 retired_for_split = True
                 _retire_into_recent(chat_box, active)
@@ -450,7 +487,9 @@ def observe(
                 sim_recent = jaccard_similarity(tokens, active.get("tokens") or [])
                 sim_anchor = jaccard_similarity(tokens, active.get("anchor_tokens") or [])
                 sim = max(sim_recent, sim_anchor)
-                conflict = _domains_conflict(active.get("domain"), new_domain)
+                topic_shift = _has_salient_topic_shift(
+                    active.get("tokens") or active.get("anchor_tokens") or [], tokens, idf
+                )
                 drift_block = (
                     int(active.get("count") or 0) >= 2
                     and sim_anchor == 0.0
@@ -459,8 +498,8 @@ def observe(
                 )
 
                 join_ok = False
-                if conflict:
-                    reason = "domain_conflict"
+                if topic_shift:
+                    reason = "topic_shift"
                 elif drift_block:
                     reason = "anchor_drift"
                 elif real_gap <= disc_gap and has_disc:
@@ -499,12 +538,12 @@ def observe(
         # 3) فحص قائمة recent للعودة بعد فويس عابر (A1 -> A2 -> B -> A3)
         if chosen is None and active is None and reply_target is None:
             for idx_r, rc in enumerate(recent):
-                if int(rc.get("count") or 0) >= max_voices:
+                if int(rc.get("count") or 0) == 0 or int(rc.get("count") or 0) >= max_voices:
                     continue
                 rc_gap = max(0.0, voice_start_ts - float(rc.get("last_ts") or 0.0))
                 if rc_gap > pending_ttl:
                     continue
-                if _domains_conflict(rc.get("domain"), new_domain):
+                if _has_salient_topic_shift(rc.get("tokens") or rc.get("anchor_tokens") or [], tokens, idf):
                     continue
                 if _sim_score(tokens, rc) >= join_min:
                     chosen = rc
@@ -523,10 +562,10 @@ def observe(
             chosen["last_ts"] = max(float(chosen.get("last_ts") or 0.0), now_ts)
             if seq is not None:
                 chosen["last_seq"] = seq
+            if action == "fresh" and not chosen.get("anchor_tokens"):
+                chosen["anchor_tokens"] = list(tokens[:MAX_TOKENS])
             chosen["tokens"] = _merge_tokens(chosen.get("anchor_tokens") or [], chosen.get("tokens") or [], tokens)
             chosen["tail"] = new_tail
-            if not chosen.get("domain") and new_domain:
-                chosen["domain"] = new_domain
             if topic and topic != "notes":
                 chosen["topic"] = topic
             chosen.setdefault("entries", []).append(entry_rec)
@@ -537,7 +576,7 @@ def observe(
             action = "split" if retired_for_split else "fresh"
             if reason == "no_active" and action == "split":
                 reason = "split_new"
-            fresh_th = _new_thread(now_ts, seq, tokens, new_tail, new_domain, topic, entry_rec)
+            fresh_th = _new_thread(now_ts, seq, tokens, new_tail, None, topic, entry_rec)
             chat_box["active"] = fresh_th
             chat_box["recent"] = recent[:RECENT_MAX]
             out_th = fresh_th
@@ -577,6 +616,7 @@ def record_message_ids(
     *,
     raw_msg_id: Any = None,
     polished_msg_id: Any = None,
+    smart_msg_id: Any = None,
     thread_id: Optional[str] = None,
     wave_card_mid: Any = None,
 ) -> bool:
@@ -605,6 +645,8 @@ def record_message_ids(
                             ent["raw_msg_id"] = raw_msg_id
                         if polished_msg_id is not None:
                             ent["polished_msg_id"] = polished_msg_id
+                        if smart_msg_id is not None:
+                            ent["smart_msg_id"] = smart_msg_id
                         updated = True
                         break
             if updated:
@@ -733,3 +775,152 @@ def classify_turn_detail(raw_text: str, is_reply_to_bot: bool = False) -> Dict[s
 def classify_turn_local(raw_text: str, is_reply_to_bot: bool = False) -> str:
     """واجهة مختصرة ترجع التصنيف مباشرة: 'dictate' | 'ask_bot' | 'memory_update'."""
     return classify_turn_detail(raw_text, is_reply_to_bot=is_reply_to_bot)["intent"]
+
+
+# ======================================================================
+# P4-03 / P4-04 — النصوص الملصوقة، سياق الموجة، وبطاقة التعديل في المكان
+# ======================================================================
+def append_paste(chat_id: Any, text: str, msg_id: Any = None, msg_ts: Optional[float] = None) -> Dict[str, Any]:
+    """
+    يحفظ نصاً ملصوقاً أو محوّلاً داخل الخيط النشط (بصفر LLM).
+    لو وصلت رسالتان ملصوقتان خلال <= 3 ثوانٍ (تقسيم رسالة طويلة)، يدمجهما في نفس المدخل ويرجع ack_mid للتعديل.
+    """
+    cid = str(chat_id if chat_id is not None else "default")
+    now_ts = float(msg_ts if msg_ts is not None else time.time())
+    clean = str(text or "").strip()
+    pending_ttl = float(getattr(Config, "THREAD_PENDING_TTL_SEC", 1800))
+
+    with _lock:
+        data = _load_state()
+        chat_box = data["chats"].setdefault(cid, {"active": None, "recent": []})
+        active = chat_box.get("active")
+        if active is not None:
+            gap = max(0.0, now_ts - float(active.get("last_ts") or 0.0))
+            if gap > pending_ttl:
+                _retire_into_recent(chat_box, active)
+                chat_box["active"] = None
+                active = None
+
+        if active is None:
+            toks = extract_tokens(clean)
+            active = _new_thread(now_ts, None, toks, _clip_tail(clean, 280), None, None, None)
+            chat_box["active"] = active
+
+        pastes = active.setdefault("pastes", [])
+        merged = False
+        merge_ack_mid = None
+        if pastes and abs(now_ts - float(pastes[-1].get("ts") or 0.0)) <= PASTE_MERGE_GAP_SEC:
+            prev = pastes[-1]
+            combined = (prev.get("text") or "") + "\n" + clean
+            prev["text"] = combined[:PASTE_MAX_CHARS]
+            prev["ts"] = now_ts
+            if msg_id is not None:
+                prev.setdefault("msg_ids", []).append(msg_id)
+            merged = True
+            merge_ack_mid = prev.get("ack_mid")
+            out_paste = prev
+        else:
+            rec = {
+                "paste_id": f"p_{uuid.uuid4().hex[:6]}",
+                "text": clean[:PASTE_MAX_CHARS],
+                "ts": now_ts,
+                "msg_id": msg_id,
+                "msg_ids": [msg_id] if msg_id is not None else [],
+                "ack_mid": None,
+            }
+            pastes.append(rec)
+            if len(pastes) > 5:
+                del pastes[:-5]
+            out_paste = rec
+
+        active["last_ts"] = max(float(active.get("last_ts") or 0.0), now_ts)
+        _save_state(data)
+        return {
+            "thread_id": active["id"],
+            "paste_id": out_paste["paste_id"],
+            "merged": merged,
+            "merge_ack_mid": merge_ack_mid,
+            "chars": len(out_paste["text"]),
+            "total_pastes": len(pastes),
+        }
+
+
+def set_paste_ack_mid(chat_id: Any, thread_id: str, paste_id: str, ack_mid: Any) -> bool:
+    if ack_mid is None:
+        return False
+    cid = str(chat_id if chat_id is not None else "default")
+    with _lock:
+        data = _load_state()
+        box = (data.get("chats") or {}).get(cid) or {}
+        th = box.get("active")
+        if not th or th.get("id") != thread_id:
+            return False
+        for p in reversed(th.get("pastes") or []):
+            if p.get("paste_id") == paste_id:
+                p["ack_mid"] = ack_mid
+                _save_state(data)
+                return True
+        return False
+
+
+def set_wave_card_mid(chat_id: Any, thread_id: str, wave_mid: Any, entry_count: Optional[int] = None) -> bool:
+    if not thread_id or wave_mid is None:
+        return False
+    cid = str(chat_id if chat_id is not None else "default")
+    with _lock:
+        data = _load_state()
+        box = (data.get("chats") or {}).get(cid) or {}
+        candidates = ([box["active"]] if box.get("active") else []) + list(box.get("recent") or [])
+        for th in candidates:
+            if th.get("id") == thread_id:
+                th["wave_card_mid"] = wave_mid
+                if entry_count is not None:
+                    th["wave_last_count"] = int(entry_count)
+                _save_state(data)
+                return True
+        return False
+
+
+def get_recent_context_block(chat_id: Any, thread_id: Optional[str] = None, max_chars: int = 8000) -> str:
+    """يبني كتلة سياق مرتبة زمنياً من الخيط النشط (أو المحدد) شاملة الفويسات والملصوقات."""
+    cid = str(chat_id if chat_id is not None else "default")
+    with _lock:
+        data = _load_state()
+        box = (data.get("chats") or {}).get(cid) or {}
+        th = None
+        if thread_id:
+            th = get_thread(cid, thread_id)
+        elif box.get("active"):
+            th = box["active"]
+        elif box.get("recent"):
+            th = box["recent"][0]
+        if not th:
+            return ""
+        parts: List[str] = []
+        for idx, p in enumerate(th.get("pastes") or [], 1):
+            txt = (p.get("text") or "").strip()
+            if txt:
+                parts.append(f"[📎 نص ملصوق {idx}]\n{txt[:2500]}")
+        for idx, e in enumerate(th.get("entries") or [], 1):
+            body = (e.get("polished_preview") or e.get("raw_preview") or "").strip()
+            if body:
+                parts.append(f"[🎙️ فويس {idx}]\n{body}")
+        joined = "\n\n".join(parts)
+        return joined[-max_chars:] if len(joined) > max_chars else joined
+
+
+def active_terms_hint(chat_id: Any = None, max_chars: int = 160) -> str:
+    """تلميح مصطلحات مرقّى (فقط للخيوط >= 2 فويس) لحقنه اختيارياً دون تلويث الفويس الأول."""
+    if chat_id is None:
+        return ""
+    cid = str(chat_id)
+    with _lock:
+        data = _load_state()
+        active = ((data.get("chats") or {}).get(cid) or {}).get("active")
+        if not active or int(active.get("count") or 0) < 2:
+            return ""
+        toks = [t for t in (active.get("tokens") or []) if len(t) >= 3][:12]
+        if not toks:
+            return ""
+        line = "مصطلحات الخيط الجاري: " + ", ".join(toks)
+        return line[:max_chars]

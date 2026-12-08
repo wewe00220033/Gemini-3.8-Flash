@@ -103,9 +103,8 @@ class Config:
         "   وكذلك أسماء الملفات والامتدادات والمتغيرات والمناطق الزمنية كما تُكتب في الكود (مثل: .env, keys.json, main.py, config.py, Africa/Cairo, America/Los_Angeles, PORT, SERVER_PORT).\n"
         "2. تفهم العامية المصرية بدقة تامة دون تحريف ودون اختلاق كلمات أو تخمين من عندك؛ انقل الكلام خام كما نُطق تماماً وبلهجته المصرية الحية دون تحويله إلى فصحى.\n"
         "3. اضبط الإملاء وعلامات الترقيم الأساسية دون إسقاط أي حرف أو كلمة، واكتب 'إنت' و'إنتوا' و'إحنا' بهمزة مكسورة تحت الألف في العامية، واكتب 'انتي' بالياء للمؤنث (لا بالكسرة 'أنتِ').\n"
-        "4. أسماء العائلة والأشخاص: الأب (زيزو)، الأم (رحمة)، والأولاد: سليم، كارما (لا تكتبها كرم)، كِنده (تُكتب كنده بالهاء المربوطة وليس كندا بالألف إلا إذا كان السياق الجغرافي دولة كندا).\n"
-        "5. احذر الخلط السمعي: موديل FlashLite لا تكتبه Flashlight (كشاف)، و Antigravity IDE لا تكتبها Antigravity ID، وموديل Claude Sonnet لا تكتبه Sante، وموديل Claude Opus لا تكتبه Oops، وموديلي Gemini Argon و Gemini Carbon اكتبهما بأحرفهما اللاتينية القياسية.\n"
-        "6. أخرج النص المفرغ فقط، بدون أي مقدمات، أو اعتذارات، أو تعليقات جانبية."
+        "4. احذر الخلط السمعي: موديل FlashLite لا تكتبه Flashlight (كشاف)، و Antigravity IDE لا تكتبها Antigravity ID، وموديل Claude Sonnet لا تكتبه Sante، وموديل Claude Opus لا تكتبه Oops، وموديلي Gemini Argon و Gemini Carbon اكتبهما بأحرفهما اللاتينية القياسية.\n"
+        "5. أخرج النص المفرغ فقط، بدون أي مقدمات، أو اعتذارات، أو تعليقات جانبية."
     )
 
     # (اختياري — مُعطّل افتراضياً) إرسال القواعد كـ system_instruction منفصل + temperature.
@@ -191,8 +190,13 @@ class Config:
     ROLES_FILE = os.path.join(DATA_DIR, "roles.json")                 # الأدوار المخصصة (الافتراضية في الكود محمية)
     SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")           # delivery_mode / role / header_target
     PIPELINE_FILE = os.environ.get("PIPELINE_FILE", "").strip() or os.path.join(DATA_DIR, "pipeline.json")           # المرحلة 2: خط التنظيم متعدد المحركات (بلا أسرار خام — مفاتيح البيئة بصيغة ${VAR})
-    MEMORY_DIR = os.path.join(DATA_DIR, "memory")                     # المرحلة 2: MEMORY.md + daily/ + context/ + review/
-    MEMORY_FILE = os.environ.get("MEMORY_FILE", "").strip() or os.path.join(MEMORY_DIR, "MEMORY.md")                   # المرحلة 2: مسار ثوابت المالك (افتراضي أو مخصص عبر البيئة)
+    MEMORY_DIR = os.path.join(DATA_DIR, "memory")                     # المرحلة 2: DYNAMIC_PROFILE.md + daily/ + context/ + review/
+    MEMORY_FILE = os.environ.get("MEMORY_FILE", "").strip() or os.path.join(MEMORY_DIR, "MEMORY.md")                   # اختياري Read-Only إن وضعه المالك
+    DYNAMIC_PROFILE_FILE = os.environ.get("DYNAMIC_PROFILE_FILE", "").strip() or os.path.join(MEMORY_DIR, "DYNAMIC_PROFILE.md")
+    MEMORY_STATE_FILE = os.path.join(MEMORY_DIR, "state.json")
+    MEMORY_ENABLED = os.environ.get("MEMORY_ENABLED", "1") not in ("0", "false", "False", "")
+    SHORT_VOICE_WORDS = int(os.environ.get("SHORT_VOICE_WORDS", "45"))
+    SHORT_VOICE_FAST_PATH = os.environ.get("SHORT_VOICE_FAST_PATH", "1") not in ("0", "false", "False", "")
     DRAFTS_DIR = os.path.join(DATA_DIR, "drafts")                     # المرحلة 2: مسودات المراحل الوسيطة YYYY-MM-DD/<entry_id>.md
     DRAFTS_KEEP_DAYS = int(os.environ.get("DRAFTS_KEEP_DAYS", "30"))
     # البانر (06 §4): يُنسخ مع النص ليفهم الوكيل أنه تفريغ آلي
@@ -252,14 +256,17 @@ class Config:
     # الربط التلقائي للخيوط الصوتية بدون أوامر (Auto-Connect — P4-02): معزول في SESSIONS_DIR/auto_threads.json
     AUTOTHREAD_ENABLED = os.environ.get("AUTOTHREAD_ENABLED", "1") not in ("0", "false", "False", "")
     AUTOTHREAD_FILE = os.path.join(SESSIONS_DIR, "auto_threads.json")
-    THREAD_GAP_SEC = int(os.environ.get("THREAD_GAP_SEC", "180"))
-    THREAD_DISCOURSE_GAP_SEC = int(os.environ.get("THREAD_DISCOURSE_GAP_SEC", "90"))
+    THREAD_GAP_SEC = int(os.environ.get("THREAD_GAP_SEC", "900"))
+    THREAD_DISCOURSE_GAP_SEC = int(os.environ.get("THREAD_DISCOURSE_GAP_SEC", "300"))
     THREAD_MAX_VOICES = int(os.environ.get("THREAD_MAX_VOICES", "5"))
     THREAD_TAIL_CHARS = int(os.environ.get("THREAD_TAIL_CHARS", "280"))
     THREAD_JOIN_MIN = float(os.environ.get("THREAD_JOIN_MIN", "0.18"))
     THREAD_SPLIT_MAX = float(os.environ.get("THREAD_SPLIT_MAX", "0.08"))
     STICKY_MARGIN = float(os.environ.get("STICKY_MARGIN", "0.06"))
-    THREAD_PENDING_TTL_SEC = int(os.environ.get("THREAD_PENDING_TTL_SEC", "900"))
+    THREAD_PENDING_TTL_SEC = int(os.environ.get("THREAD_PENDING_TTL_SEC", "1800"))
+    FREE_CHAT_ENABLED = os.environ.get("FREE_CHAT_ENABLED", "1") not in ("0", "false", "False", "")
+    SMART_PARTNER_ENABLED = os.environ.get("SMART_PARTNER_ENABLED", "1") not in ("0", "false", "False", "")
+    WEB_SEARCH_IN_CHAT = os.environ.get("WEB_SEARCH_IN_CHAT", "1") not in ("0", "false", "False", "")
 
     # لو كل الموديلات وقعت في نفس اللحظة: جولات إضافية محدودة مع انتظار ذكي (min(أقرب فتح, الميزانية))
     TRANSIENT_RETRY_ROUNDS = 2           # إجمالي 3 جولات كحد أقصى

@@ -47,6 +47,8 @@ def _apply_tmp_paths(mp, cfg_cls, base_dir):
         "PIPELINE_FILE": os.path.join(base, "pipeline.json"),
         "MEMORY_DIR": os.path.join(base, "memory"),
         "MEMORY_FILE": os.path.join(base, "memory", "MEMORY.md"),
+        "DYNAMIC_PROFILE_FILE": os.path.join(base, "memory", "DYNAMIC_PROFILE.md"),
+        "MEMORY_STATE_FILE": os.path.join(base, "memory", "state.json"),
         "DRAFTS_DIR": os.path.join(base, "drafts"),
         "SESSIONS_DIR": os.path.join(base, "sessions"),
         "SESSIONS_INDEX_FILE": os.path.join(base, "sessions", "sessions_index.json"),
@@ -87,6 +89,7 @@ ENV_KEYS = [
     "COMPARE_MODE", "DELIVERY_MODE", "TRUST_PROXY", "WEB_ALLOW_OPEN",
     "WEB_POLISH", "LOG_TO_FILE", "DEFAULT_ROLE", "SMART_TITLE_BEFORE_RAW",
     "FEATURE_PLAN", "TEXT_ASSIST_MODEL", "WEB_ENABLED", "DRAFTS_KEEP_DAYS", "AUTOTHREAD_ENABLED",
+    "MEMORY_ENABLED", "SHORT_VOICE_FAST_PATH", "FREE_CHAT_ENABLED", "SMART_PARTNER_ENABLED", "WEB_SEARCH_IN_CHAT",
 ]
 
 
@@ -123,6 +126,9 @@ def fresh_env(monkeypatch, tmp_path):
     eng = sys.modules.get("engines")
     if eng is not None:
         eng.reset_state()
+    mem = sys.modules.get("memory")
+    if mem is not None:
+        mem.reset_state()
     gl = sys.modules.get("glossary")
     if gl is not None:
         gl._singleton = None
@@ -169,6 +175,9 @@ def _runtime_dirs_in_tmp(monkeypatch, tmp_path):
         mod = sys.modules.get(mod_name)
         if mod is not None:
             mod.reset_cache()
+    mem = sys.modules.get("memory")
+    if mem is not None:
+        mem.reset_state()
     gl = sys.modules.get("glossary")
     if gl is not None:
         gl._singleton = None
@@ -178,10 +187,16 @@ def _runtime_dirs_in_tmp(monkeypatch, tmp_path):
     eng = sys.modules.get("engines")
     if eng is not None:
         eng.reset_state()
+    mem = sys.modules.get("memory")
+    if mem is not None:
+        mem.reset_state()
     yield
     eng = sys.modules.get("engines")
     if eng is not None:
         eng.reset_state()
+    mem = sys.modules.get("memory")
+    if mem is not None:
+        mem.reset_state()
     gl = sys.modules.get("glossary")
     if gl is not None:
         gl._singleton = None
@@ -189,6 +204,9 @@ def _runtime_dirs_in_tmp(monkeypatch, tmp_path):
         mod = sys.modules.get(mod_name)
         if mod is not None:
             mod.reset_cache()
+    mem = sys.modules.get("memory")
+    if mem is not None:
+        mem.reset_state()
 
 
 @pytest.fixture(autouse=True)
