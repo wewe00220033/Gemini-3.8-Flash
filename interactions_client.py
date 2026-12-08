@@ -17,6 +17,7 @@ import requests
 
 from config import Config
 from key_manager import key_manager
+import netsession
 
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 AGENT_QUOTA_MODEL = "antigravity"      # اسم داخلي لعدّاد الحصة في key_manager (ليس موديل تفريغ)
@@ -112,7 +113,7 @@ def run(prompt, timeout=None, post_fn=None, agent_name=None, ignore_feature_flag
         return _ret(None, "لا مفتاح متاح لـ Antigravity الآن", "try_next")
     key_entry = keys[0]
     key_str, key_name = key_entry.get("key"), key_entry.get("name", "Project")
-    post = post_fn or requests.post
+    post = post_fn or (lambda u, **kw: netsession.post_compat(u, post_override=requests.post, **kw))
     timeout = timeout or (Config.GEMINI_CONNECT_TIMEOUT, int(Config.AGENT_TIMEOUT))
     with _lock:
         _state["calls"] += 1

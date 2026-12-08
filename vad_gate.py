@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import atexit
 import hashlib
+import io
 import json
 import os
 import pathlib
@@ -28,6 +29,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import wave
 from typing import Any
@@ -172,6 +174,137 @@ def _get_onnx_session(
         return sess, mode
 
 
+class _StreamingVadRunner:
+    """Incremental Silero VAD runner keeping RAM O(1) and enabling early-exit once min_speech_ms is met."""
+
+    def __init__(
+        self,
+        sess: Any,
+        mode: str,
+        *,
+        threshold: float = DEFAULT_SPEECH_THRESHOLD,
+        min_speech_ms: float = DEFAULT_MIN_SPEECH_MS,
+    ):
+        import numpy as np
+
+        self.np = np
+        self.sess = sess
+        self.mode = mode
+        self.threshold = float(threshold)
+        self.min_speech_ms = float(min_speech_ms)
+        self.speech_chunks = 0
+        self.max_prob = 0.0
+        self.n_chunks = 0
+        self.total_samples = 0
+        self.early_exit = False
+        self._buf = np.zeros(0, dtype=np.float32)
+
+        if self.mode == "streaming":
+            self._state = np.zeros((2, 1, 128), dtype=np.float32)
+            self._context = np.zeros((1, CONTEXT_SAMPLES), dtype=np.float32)
+            self._sr_arr = np.array(SAMPLE_RATE, dtype=np.int64)
+            self._out_names = [o.name for o in sess.get_outputs()][:2] or None
+        else:
+            self._prev_ctx = np.zeros(CONTEXT_SAMPLES, dtype=np.float32)
+            self._h = np.zeros((1, 1, 128), dtype=np.float32)
+            self._c = np.zeros((1, 1, 128), dtype=np.float32)
+
+    def _score_frame(self, frame_1d: Any) -> float:
+        np = self.np
+        if self.mode == "streaming":
+            chunk = frame_1d.reshape(1, FRAME_SAMPLES)
+            x = np.concatenate([self._context, chunk], axis=1)
+            outs = self.sess.run(self._out_names, {"input": x, "state": self._state, "sr": self._sr_arr})
+            prob = float(np.asarray(outs[0]).reshape(-1)[0])
+            self._state = np.asarray(outs[1], dtype=np.float32)
+            self._context = x[:, -CONTEXT_SAMPLES:].copy()
+            return prob
+
+        win = np.concatenate([self._prev_ctx, frame_1d]).reshape(1, CONTEXT_SAMPLES + FRAME_SAMPLES).astype(np.float32)
+        self._prev_ctx = win[0, -CONTEXT_SAMPLES:].copy()
+        outs = self.sess.run(None, {"input": win, "h": self._h, "c": self._c})
+        prob = float(np.asarray(outs[0]).reshape(-1)[0])
+        if len(outs) >= 3:
+            self._h = np.asarray(outs[1], dtype=np.float32)
+            self._c = np.asarray(outs[2], dtype=np.float32)
+        return prob
+
+    def _record_prob(self, prob: float) -> bool:
+        self.n_chunks += 1
+        if prob > self.max_prob:
+            self.max_prob = prob
+        if prob >= self.threshold:
+            self.speech_chunks += 1
+        if (self.speech_chunks * FRAME_MS) >= self.min_speech_ms and self.max_prob >= self.threshold:
+            self.early_exit = True
+        return self.early_exit
+
+    def feed(self, samples_1d: Any) -> bool:
+        """Feed mono float32 16kHz samples; returns True immediately if speech threshold reached."""
+        if self.early_exit:
+            return True
+        np = self.np
+        arr = np.ascontiguousarray(samples_1d, dtype=np.float32).reshape(-1)
+        if arr.size == 0:
+            return False
+        self.total_samples += int(arr.size)
+        if self._buf.size:
+            arr = np.concatenate([self._buf, arr])
+        usable = (arr.size // FRAME_SAMPLES) * FRAME_SAMPLES
+        for offset in range(0, usable, FRAME_SAMPLES):
+            prob = self._score_frame(arr[offset : offset + FRAME_SAMPLES])
+            if self._record_prob(prob):
+                self._buf = np.zeros(0, dtype=np.float32)
+                return True
+        self._buf = arr[usable:].copy() if usable < arr.size else np.zeros(0, dtype=np.float32)
+        return False
+
+    def finish(self) -> dict[str, Any]:
+        """Flush trailing partial frame (if not early-exited) and return decision dict."""
+        np = self.np
+        if not self.early_exit and self._buf.size > 0:
+            padded = np.zeros(FRAME_SAMPLES, dtype=np.float32)
+            padded[: self._buf.size] = self._buf
+            self._buf = np.zeros(0, dtype=np.float32)
+            self._record_prob(self._score_frame(padded))
+
+        if self.total_samples == 0:
+            return {
+                "status": "ok",
+                "has_speech": False,
+                "speech_ms": 0.0,
+                "max_prob": 0.0,
+                "n_chunks": 0,
+                "duration_ms": 0.0,
+                "early_exit": False,
+                "reason": "empty_audio_samples",
+            }
+        speech_ms = round(self.speech_chunks * FRAME_MS, 2)
+        max_prob = round(self.max_prob, 4)
+        duration_ms = round((self.total_samples / SAMPLE_RATE) * 1000.0, 2)
+        has_speech = bool(speech_ms >= self.min_speech_ms and max_prob >= self.threshold)
+        reason = "speech_detected" if has_speech else f"no_speech(speech_ms={speech_ms}<{self.min_speech_ms} or max_prob={max_prob}<{self.threshold})"
+        return {
+            "status": "ok",
+            "has_speech": has_speech,
+            "speech_ms": speech_ms,
+            "max_prob": max_prob,
+            "n_chunks": self.n_chunks,
+            "duration_ms": duration_ms,
+            "early_exit": self.early_exit,
+            "reason": reason,
+        }
+
+
+def _resolve_onnx_session(model_path: str | pathlib.Path | None) -> tuple[Any | None, str | None, str | None]:
+    """Load/verify Silero ONNX session before spawning ffmpeg so missing/tampered models fail-open fast."""
+    mp = pathlib.Path(model_path) if model_path else (pathlib.Path(__file__).resolve().parent / "models" / "silero_vad.onnx")
+    if not mp.is_file():
+        return None, None, "model_missing"
+    sess, mode = _get_onnx_session(mp)
+    return sess, mode, None
+
+
 def run_vad_on_samples(
     samples_1d: Any,
     *,
@@ -193,48 +326,40 @@ def run_vad_on_samples(
             "max_prob": 0.0,
             "n_chunks": 0,
             "duration_ms": 0.0,
+            "early_exit": False,
             "reason": "empty_audio_samples",
         }
 
     if session is not None:
         sess, mode = session, _detect_session_mode(session)
     else:
-        mp = pathlib.Path(model_path) if model_path else (pathlib.Path(__file__).resolve().parent / "models" / "silero_vad.onnx")
-        if not mp.is_file():
-            return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "n_chunks": 0, "duration_ms": duration_ms, "reason": "model_missing"}
-        sess, mode = _get_onnx_session(mp)
+        sess, mode, err_reason = _resolve_onnx_session(model_path)
+        if sess is None:
+            return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "n_chunks": 0, "duration_ms": duration_ms, "reason": err_reason}
+
+    if mode == "streaming":
+        runner = _StreamingVadRunner(sess, mode, threshold=threshold, min_speech_ms=min_speech_ms)
+        step = FRAME_SAMPLES * 32
+        for off in range(0, samples.size, step):
+            if runner.feed(samples[off : off + step]):
+                break
+        return runner.finish()
 
     n_chunks = int(np.ceil(samples.size / FRAME_SAMPLES))
     padded = np.zeros(n_chunks * FRAME_SAMPLES, dtype=np.float32)
     padded[: samples.size] = samples
-    probs: list[float] = []
-
-    if mode == "streaming":
-        state = np.zeros((2, 1, 128), dtype=np.float32)
-        context = np.zeros((1, CONTEXT_SAMPLES), dtype=np.float32)
-        sr_arr = np.array(SAMPLE_RATE, dtype=np.int64)
-        out_names = [o.name for o in sess.get_outputs()][:2] or None
-        for idx in range(n_chunks):
-            chunk = padded[idx * FRAME_SAMPLES : (idx + 1) * FRAME_SAMPLES].reshape(1, FRAME_SAMPLES)
-            x = np.concatenate([context, chunk], axis=1)  # shape (1, 576)
-            outs = sess.run(out_names, {"input": x, "state": state, "sr": sr_arr})
-            probs.append(float(np.asarray(outs[0]).reshape(-1)[0]))
-            state = np.asarray(outs[1], dtype=np.float32)
-            context = x[:, -CONTEXT_SAMPLES:].copy()
-    else:
-        windows = []
-        prev_ctx = np.zeros(CONTEXT_SAMPLES, dtype=np.float32)
-        for idx in range(n_chunks):
-            chunk = padded[idx * FRAME_SAMPLES : (idx + 1) * FRAME_SAMPLES]
-            win = np.concatenate([prev_ctx, chunk])
-            windows.append(win)
-            prev_ctx = win[-CONTEXT_SAMPLES:]
-        batch = np.stack(windows, axis=0).astype(np.float32)
-        h0 = np.zeros((1, 1, 128), dtype=np.float32)
-        c0 = np.zeros((1, 1, 128), dtype=np.float32)
-        outs = sess.run(None, {"input": batch, "h": h0, "c": c0})
-        probs = [float(p) for p in np.asarray(outs[0]).reshape(-1)]
-
+    windows = []
+    prev_ctx = np.zeros(CONTEXT_SAMPLES, dtype=np.float32)
+    for idx in range(n_chunks):
+        chunk = padded[idx * FRAME_SAMPLES : (idx + 1) * FRAME_SAMPLES]
+        win = np.concatenate([prev_ctx, chunk])
+        windows.append(win)
+        prev_ctx = win[-CONTEXT_SAMPLES:]
+    batch = np.stack(windows, axis=0).astype(np.float32)
+    h0 = np.zeros((1, 1, 128), dtype=np.float32)
+    c0 = np.zeros((1, 1, 128), dtype=np.float32)
+    outs = sess.run(None, {"input": batch, "h": h0, "c": c0})
+    probs = [float(p) for p in np.asarray(outs[0]).reshape(-1)]
     return evaluate_vad_probabilities(probs, threshold=threshold, min_speech_ms=min_speech_ms, duration_ms=duration_ms)
 
 
@@ -263,6 +388,169 @@ def evaluate_vad_probabilities(
     }
 
 
+def _stream_wav_native(wav_source: str | pathlib.Path | io.BytesIO, runner: _StreamingVadRunner) -> tuple[dict[str, Any] | None, bool]:
+    """Stream native 16kHz mono 16-bit PCM WAV in ~1s slices without loading full file into RAM."""
+    np = runner.np
+    try:
+        src: Any = str(wav_source) if isinstance(wav_source, pathlib.Path) else wav_source
+        with wave.open(src, "rb") as wf:
+            if wf.getnchannels() != 1 or wf.getsampwidth() != 2 or wf.getframerate() != SAMPLE_RATE:
+                return None, False
+            batch_frames = FRAME_SAMPLES * 32
+            while True:
+                raw = wf.readframes(batch_frames)
+                if not raw:
+                    break
+                arr = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+                if runner.feed(arr):
+                    break
+            res = runner.finish()
+            res["decode_status"] = "ok_native_wav_early_exit" if res.get("early_exit") else "ok_native_wav"
+            return res, True
+    except Exception:
+        if isinstance(wav_source, io.BytesIO):
+            wav_source.seek(0)
+        return None, False
+
+
+def _stream_ffmpeg_vad(
+    input_arg: str,
+    *,
+    input_bytes: bytes | None = None,
+    ffmpeg_exe: str | None = None,
+    runner: _StreamingVadRunner,
+    timeout_sec: float = 30.0,
+) -> tuple[dict[str, Any] | None, str]:
+    """Stream PCM chunks from ffmpeg Popen pipe:1 and terminate early once speech is confirmed."""
+    ff = resolve_ffmpeg_exe(ffmpeg_exe)
+    if not ff:
+        return None, "ffmpeg_unavailable"
+
+    np = runner.np
+    cmd = [ff]
+    if input_bytes is None:
+        cmd.append("-nostdin")
+    cmd.extend([
+        "-hide_banner", "-loglevel", "error",
+        "-i", input_arg, "-vn", "-sn", "-dn",
+        "-ac", "1", "-ar", str(SAMPLE_RATE),
+        "-f", "f32le", "-acodec", "pcm_f32le", "pipe:1",
+    ])
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as exc:
+        return None, f"ffmpeg_os_error:{type(exc).__name__}"
+
+    stderr_chunks: list[bytes] = []
+    timed_out = False
+
+    def _on_timeout() -> None:
+        nonlocal timed_out
+        timed_out = True
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+    def _drain_stderr() -> None:
+        total = 0
+        assert proc.stderr is not None
+        while True:
+            chunk = proc.stderr.read(1024)
+            if not chunk:
+                break
+            if total < 2048:
+                stderr_chunks.append(chunk[: 2048 - total])
+                total += len(chunk)
+
+    def _feed_stdin() -> None:
+        assert proc.stdin is not None
+        view = memoryview(input_bytes or b"")
+        try:
+            for pos in range(0, len(view), 65536):
+                if proc.poll() is not None or runner.early_exit or timed_out:
+                    break
+                proc.stdin.write(view[pos : pos + 65536])
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except Exception:
+                pass
+
+    timer = threading.Timer(float(timeout_sec), _on_timeout)
+    timer.daemon = True
+    timer.start()
+    err_t = threading.Thread(target=_drain_stderr, daemon=True)
+    err_t.start()
+    in_t = None
+    if input_bytes is not None:
+        in_t = threading.Thread(target=_feed_stdin, daemon=True)
+        in_t.start()
+
+    leftover = b""
+    read_bytes = FRAME_SAMPLES * 32 * 4  # 65,536 bytes (~1s float32 @ 16kHz)
+    try:
+        assert proc.stdout is not None
+        while True:
+            chunk = proc.stdout.read(read_bytes)
+            if not chunk:
+                break
+            buf = leftover + chunk if leftover else chunk
+            usable = len(buf) - (len(buf) % 4)
+            leftover = buf[usable:]
+            if usable <= 0:
+                continue
+            samples = np.frombuffer(buf[:usable], dtype="<f4").copy()
+            samples = np.nan_to_num(samples, nan=0.0, posinf=1.0, neginf=-1.0)
+            np.clip(samples, -1.0, 1.0, out=samples)
+            if runner.feed(samples):
+                break
+    finally:
+        if runner.early_exit and proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        try:
+            proc.stdout.close()
+        except Exception:
+            pass
+        try:
+            rc = proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                rc = proc.wait(timeout=1.0)
+            except Exception:
+                rc = -1
+        finally:
+            timer.cancel()
+        if in_t is not None:
+            in_t.join(timeout=1.0)
+        err_t.join(timeout=1.0)
+
+    if runner.early_exit:
+        res = runner.finish()
+        res["decode_status"] = "ok_ffmpeg_early_exit"
+        return res, res["decode_status"]
+    if timed_out:
+        return None, "ffmpeg_timeout"
+    if rc != 0:
+        err_txt = b"".join(stderr_chunks).decode("utf-8", errors="replace").strip()[:120]
+        return None, f"ffmpeg_failed:{err_txt}"
+
+    res = runner.finish()
+    res["decode_status"] = "ok_ffmpeg" if runner.total_samples > 0 else "decoded_empty_pcm"
+    return res, res["decode_status"]
+
+
 def check_voice_file(
     audio_path: str | pathlib.Path,
     *,
@@ -272,7 +560,7 @@ def check_voice_file(
     min_speech_ms: float = DEFAULT_MIN_SPEECH_MS,
 ) -> dict[str, Any]:
     """
-    Safe Pre-API VAD gate entry point:
+    Safe Pre-API VAD gate entry point (streams chunks with early-exit to keep RAM O(1)):
       - Returns status='ok', has_speech=False ONLY when audio decodes and VAD confirms silence/noise.
       - Always fails open (status='fail_open', has_speech=True) when runtime libs/ffmpeg/model are absent or tampered.
     """
@@ -281,20 +569,30 @@ def check_voice_file(
         return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": "file_not_found"}
 
     try:
-        samples, dec_status = decode_audio_16k_mono(p, ffmpeg_exe=ffmpeg_exe)
-    except Exception as exc:
-        return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": f"decode_fail_open:{type(exc).__name__}"}
-
-    if samples is None:
-        return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": dec_status}
-
-    try:
-        res = run_vad_on_samples(samples, model_path=model_path, threshold=threshold, min_speech_ms=min_speech_ms)
-        res["decode_status"] = dec_status
-        return res
+        sess, mode, err_reason = _resolve_onnx_session(model_path)
     except Exception as exc:
         msg = str(exc) if "sha256" in str(exc).lower() else f"vad_fail_open:{type(exc).__name__}"
         return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": msg}
+    if sess is None:
+        return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": err_reason}
+
+    if p.stat().st_size == 0:
+        return {"status": "ok", "has_speech": False, "speech_ms": 0.0, "max_prob": 0.0, "n_chunks": 0, "duration_ms": 0.0, "reason": "empty_zero_bytes", "decode_status": "empty_zero_bytes"}
+
+    try:
+        runner = _StreamingVadRunner(sess, mode, threshold=threshold, min_speech_ms=min_speech_ms)
+    except Exception as exc:
+        return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": f"vad_fail_open:{type(exc).__name__}"}
+
+    if p.suffix.lower() == ".wav":
+        wav_res, ok_wav = _stream_wav_native(p, runner)
+        if ok_wav and wav_res is not None:
+            return wav_res
+
+    res, dec_status = _stream_ffmpeg_vad(str(p), ffmpeg_exe=ffmpeg_exe, runner=runner)
+    if res is None:
+        return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": dec_status}
+    return res
 
 
 def _resolve_launcher(launcher: list[str]) -> list[str]:
@@ -573,15 +871,24 @@ _MIME_TO_EXT = {
     "audio/ogg": ".ogg",
     "audio/opus": ".opus",
     "audio/mpeg": ".mp3",
+    "audio/mpeg3": ".mp3",
+    "audio/x-mpeg-3": ".mp3",
     "audio/mp3": ".mp3",
     "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
     "audio/m4a": ".m4a",
     "audio/wav": ".wav",
     "audio/x-wav": ".wav",
     "audio/webm": ".webm",
     "audio/aac": ".aac",
+    "audio/x-aac": ".aac",
+    "audio/amr": ".amr",
+    "audio/3gpp": ".3gp",
     "audio/flac": ".flac",
     "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+    "video/webm": ".webm",
+    "video/x-matroska": ".mkv",
 }
 
 
@@ -590,22 +897,52 @@ def check_voice_bytes(
     mime_type: str = "audio/ogg",
     *,
     model_path: str | pathlib.Path | None = None,
+    ffmpeg_exe: str | None = None,
     threshold: float = DEFAULT_SPEECH_THRESHOLD,
     min_speech_ms: float = DEFAULT_MIN_SPEECH_MS,
 ) -> dict[str, Any]:
-    """Run Silero VAD on in-memory audio bytes (reuses check_voice_file and always fails open on errors)."""
-    import tempfile
+    """Run Silero VAD directly from in-memory bytes via pipe:0, falling back to temp file only if container requires seek."""
+    try:
+        sess, mode, err_reason = _resolve_onnx_session(model_path)
+    except Exception as exc:
+        msg = str(exc) if "sha256" in str(exc).lower() else f"bytes_fail_open:{type(exc).__name__}"
+        return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": msg}
+    if sess is None:
+        return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": err_reason}
+
+    raw_bytes = audio_bytes or b""
+    if not raw_bytes:
+        return {"status": "ok", "has_speech": False, "speech_ms": 0.0, "max_prob": 0.0, "n_chunks": 0, "duration_ms": 0.0, "reason": "empty_zero_bytes", "decode_status": "empty_zero_bytes"}
+
+    try:
+        runner = _StreamingVadRunner(sess, mode, threshold=threshold, min_speech_ms=min_speech_ms)
+    except Exception as exc:
+        return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": f"bytes_fail_open:{type(exc).__name__}"}
 
     base_mime = str(mime_type or "audio/ogg").split(";", 1)[0].strip().lower()
+    if raw_bytes[:4] == b"RIFF" or base_mime in ("audio/wav", "audio/x-wav"):
+        wav_res, ok_wav = _stream_wav_native(io.BytesIO(raw_bytes), runner)
+        if ok_wav and wav_res is not None:
+            return wav_res
+
+    res, dec_status = _stream_ffmpeg_vad("pipe:0", input_bytes=raw_bytes, ffmpeg_exe=ffmpeg_exe, runner=runner)
+    if res is not None:
+        return res
+
+    # Seekable containers (e.g. mov/m4a with trailing moov atom) can fail over pipe:0; fall back safely to temp file.
+    if not dec_status.startswith("ffmpeg_failed"):
+        return {"status": "fail_open", "has_speech": True, "speech_ms": 0.0, "max_prob": 0.0, "reason": dec_status}
+
     suffix = _MIME_TO_EXT.get(base_mime, ".ogg")
     tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
-            tf.write(audio_bytes or b"")
+            tf.write(raw_bytes)
             tmp_path = pathlib.Path(tf.name)
         return check_voice_file(
             tmp_path,
             model_path=model_path,
+            ffmpeg_exe=ffmpeg_exe,
             threshold=threshold,
             min_speech_ms=min_speech_ms,
         )
@@ -617,6 +954,28 @@ def check_voice_bytes(
                 tmp_path.unlink(missing_ok=True)
             except Exception:
                 pass
+
+
+def should_skip_silence_bytes(audio_bytes: bytes, mime_type: str = "audio/ogg", *, config: Any = None) -> tuple[bool, dict[str, Any] | None]:
+    """Shared Pre-API VAD guard for Telegram and Web paths; respects test isolation and fails open on errors."""
+    cfg = config
+    if cfg is None:
+        from config import Config as cfg
+    if not getattr(cfg, "VAD_GATE_ENABLED", True):
+        return False, None
+    if ("PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules) and not getattr(cfg, "VAD_ALLOW_IN_TESTS", False):
+        return False, None
+    try:
+        res = check_voice_bytes(
+            audio_bytes,
+            mime_type=mime_type,
+            model_path=getattr(cfg, "VAD_MODEL_FILE", None),
+            threshold=float(getattr(cfg, "VAD_THRESHOLD", DEFAULT_SPEECH_THRESHOLD)),
+            min_speech_ms=float(getattr(cfg, "VAD_MIN_SPEECH_MS", DEFAULT_MIN_SPEECH_MS)),
+        )
+        return bool(res.get("status") == "ok" and not res.get("has_speech", True)), res
+    except Exception:
+        return False, None
 
 
 def _json_default(val: Any) -> Any:

@@ -38,7 +38,7 @@ def _audit(action, **fields):
         pass
 
 SCHEMA_VERSION = 1
-PREFIXES = ("وال", "بال", "لل", "ال", "و", "ف", "ب", "ل")
+PREFIXES = ("وبال", "فبال", "وكال", "فكال", "ولل", "فلل", "وال", "بال", "لل", "كال", "ال", "و", "ف", "ب", "ل")
 _PREFIX_RE = "(?:" + "|".join(sorted(PREFIXES, key=len, reverse=True)) + ")"
 # حدود الكلمة: حروف عربية (الأحرف فقط — لا علامات الترقيم العربية مثل ، ؛ ؟) + \w
 _AR_LETTER = r"\u0621-\u064A\u066E-\u06D3"
@@ -103,6 +103,29 @@ def normalize(s):
 def normalize_keep_len(text):
     """تطبيع حرف-بحرف يحافظ على الطول (للمطابقة بمواضع صحيحة على النص الأصلي). التشكيل → مسافة."""
     return _DIACRITICS.sub(" ", text.translate(_NORM_TABLE).lower())
+
+
+def _normalize_with_map(text):
+    """تطبيع يحذف التشكيل والتطويل ويعيد (norm_str, norm_to_text_idx) للمطابقة الدقيقة رغم التشكيل."""
+    norm_chars = []
+    idx_map = []
+    for i, ch in enumerate(text):
+        if _DIACRITICS.match(ch):
+            continue
+        norm_chars.append(ch.translate(_NORM_TABLE).lower())
+        idx_map.append(i)
+    return "".join(norm_chars), idx_map
+
+
+def _raw_span(text, idx_map, ns, ne):
+    """يحوّل نطاق مطابقة على النص المطبّع [ns, ne) إلى [rs, re) في النص الأصلي شاملاً أي تشكيل بنهايته."""
+    if ns >= ne or not idx_map:
+        return 0, 0
+    rs = idx_map[ns]
+    re_idx = idx_map[ne - 1] + 1
+    while re_idx < len(text) and _DIACRITICS.match(text[re_idx]):
+        re_idx += 1
+    return rs, re_idx
 
 
 def _now():
@@ -324,8 +347,15 @@ class Glossary:
             compiled = list(self._compiled)
         total = 0
         hit_entries = []
-        orig_norm = normalize_keep_len(text)
-        pos_map = list(range(len(text))) if len(orig_norm) == len(text) else None
+        orig_norm, _ = _normalize_with_map(text)
+        pos_map = []
+        norm_idx = 0
+        for ch in text:
+            if _DIACRITICS.match(ch):
+                pos_map.append(max(0, norm_idx - 1))
+            else:
+                pos_map.append(norm_idx)
+                norm_idx += 1
         for entry, rx in compiled:
             if entry.get("status", "confirmed") != "confirmed":
                 continue
@@ -346,61 +376,73 @@ class Glossary:
         return text, total
 
     def _apply_entry(self, text, entry, rx):
-        """نطابق على النسخة المطبَّعة (نفس الطول حرفاً بحرف) ونستبدل في النص الأصلي مع حفظ السابقة."""
+        """نطابق على النسخة المطبَّعة (مع خريطة فهارس النص الأصلي) ونستبدل مع حفظ السابقة والتشكيل."""
         new_text, n, _ = self._apply_entry_mapped(text, entry, rx)
         return new_text, n
 
     def _apply_entry_mapped(self, text, entry, rx, *, orig_norm=None, pos_map=None):
-        """تطبيق مدخل واحد مع تتبع مواضع النص الأصلي لحماية سياق القواعد اللاحقة دون تسرب عبر الجمل."""
-        norm = normalize_keep_len(text)
-        if pos_map is not None and len(norm) != len(pos_map):
+        """تطبيق مدخل واحد مع تتبع مواضع النص الأصلي لحماية التشكيل وسياق القواعد اللاحقة دون تسرب."""
+        norm, idx_map = _normalize_with_map(text)
+        if pos_map is not None and len(text) != len(pos_map):
             pos_map = None
         rules = entry.get("context_rules") or []
         replacement = entry.get("replacement") or ""
         rep_norm = normalize(replacement)
         rep_parts = replacement.split()
         prev_word_norm = normalize(rep_parts[0]) if len(rep_parts) > 1 else None
+        is_latin_rep = bool(re.match(r"[A-Za-z]", replacement))
 
         out, new_map, last, n = [], ([] if pos_map is not None else None), 0, 0
         for m in rx.finditer(norm):
+            rs, re_idx = _raw_span(text, idx_map, m.start(), m.end())
             o_start = o_end = None
-            if orig_norm is not None and pos_map is not None and m.end() > m.start() and m.end() <= len(pos_map):
-                o_start = pos_map[m.start()]
-                o_end = max(o_start, pos_map[m.end() - 1] + 1)
+            if orig_norm is not None and pos_map is not None and re_idx > rs and re_idx <= len(pos_map):
+                o_start = pos_map[rs]
+                o_end = max(o_start, pos_map[re_idx - 1] + 1)
             if rules and self._skip_by_context(
                 norm, m.start(), m.end(), rules,
                 orig_norm=orig_norm, orig_start=o_start, orig_end=o_end,
             ):
                 continue
             # صمام 1: اللفظ متبوع أصلاً بالمصطلح بين قوسين (قاعدة الأقواس): شلبي (ChatGPT) أو سانتا (Claude Sonnet)
-            after = text[m.end():].lstrip()
+            after = text[re_idx:].lstrip()
             if after.startswith("(") and ")" in after:
                 bracket_content = normalize(after[1:after.find(")")]).strip()
                 if bracket_content and (rep_norm in bracket_content or bracket_content in rep_norm):
                     continue
             # صمام 2: اللفظ مسبوق بالبادئة الإنجليزية من المصطلح المركب: Gemini Carbon أو Claude Sonnet
             if prev_word_norm:
-                before = text[:m.start()].rstrip()
+                before = text[:rs].rstrip()
                 if normalize(before).endswith(prev_word_norm):
                     continue
-            prefix = text[m.start(1):m.end(1)] if m.group(1) is not None else ""
-            gap = text[m.start(2):m.end(2)] if m.group(2) is not None else ""
-            if prefix and re.match(r"[A-Za-z]", replacement):
+            prefix = ""
+            if m.group(1) is not None and m.end(1) > m.start(1):
+                ps, pe = _raw_span(text, idx_map, m.start(1), m.end(1))
+                prefix = _DIACRITICS.sub("", text[ps:pe])
+            gap = " " if m.group(2) else ""
+            # صمام 3: منع ابتلاع «ال» التعريف في الأنماط المبدوءة بـ «ال» فقط (دون همزات أل/إل/آل)
+            if is_latin_rep and m.group(3) is not None and m.end(3) > m.start(3) and not prefix.endswith("ال"):
+                core_start = idx_map[m.start(3)]
+                core_head = _DIACRITICS.sub("", text[core_start : core_start + 5])
+                if core_head.startswith("ال"):
+                    prefix = prefix + "ال"
+                    gap = ""
+            if prefix and is_latin_rep:
                 separator = " " if prefix in ("و", "ف") else "ـ "
             else:
                 separator = gap
             rep_chunk = prefix + separator + replacement
-            out.append(text[last:m.start()])
+            out.append(text[last:rs])
             out.append(rep_chunk)
             if new_map is not None:
-                new_map.extend(pos_map[last:m.start()])
+                new_map.extend(pos_map[last:rs])
                 if rep_chunk:
                     o_hi = max(o_start, (o_end or (o_start + 1)) - 1)
                     new_map.extend(
                         [o_start] if len(rep_chunk) == 1
                         else [o_start] * (len(rep_chunk) - 1) + [o_hi]
                     )
-            last = m.end()
+            last = re_idx
             n += 1
         if not n:
             return text, 0, pos_map
@@ -453,12 +495,15 @@ class Glossary:
         return False
 
     def hints_for_prompt(self, limit=20):
-        """تلميح إملائي قصير لطبقة A (05 §5): الأسماء الإنجليزية المؤكدة من نوع spelling فقط."""
+        """تلميح إملائي قصير لطبقة A (05 §5): الأسماء الإنجليزية المؤكدة من نوع spelling مرتبة حسب الأكثر استخداماً."""
         with self._lock:
-            names = [e["replacement"] for e in self.doc.get("entries", [])
-                     if e.get("status") == "confirmed" and e.get("kind") == "spelling"
-                     and re.search(r"[A-Za-z]", e.get("replacement", ""))]
-        names = list(dict.fromkeys(names))[:limit]
+            matched = [
+                e for e in self.doc.get("entries", [])
+                if e.get("status") == "confirmed" and e.get("kind") == "spelling"
+                and re.search(r"[A-Za-z]", e.get("replacement", ""))
+            ]
+        matched.sort(key=lambda e: -int(e.get("hits", 0) or 0))
+        names = list(dict.fromkeys(e["replacement"] for e in matched))[:limit]
         return ("أسماء تقنية قد تُنطق بالعامية، اكتبها بالإنجليزية: " + ", ".join(names)) if names else ""
 
     # ------------------------------------------------------------------
@@ -560,7 +605,10 @@ class Glossary:
     @staticmethod
     def parse_add_args(text):
         """'شلبي = ChatGPT' أو 'شلبي -> ChatGPT' أو 'شلبي: ChatGPT' → (lhs, rhs) أو None."""
-        m = re.match(r"^\s*(.+?)\s*(?:=|->|→|:)\s*(.+?)\s*$", text or "")
+        raw = text or ""
+        m = re.match(r"^\s*(.+?)\s*(?:=|->|→)\s*(.+?)\s*$", raw)
+        if not m:
+            m = re.match(r"^\s*(.+?)\s*:\s*(.+?)\s*$", raw)
         return (m.group(1), m.group(2)) if m else None
 
 

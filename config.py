@@ -140,8 +140,8 @@ class Config:
     # 13 S5: لا نثق بـ X-Forwarded-For (قابل للتزوير) إلا خلف reverse proxy موثوق: TRUST_PROXY=1
     TRUST_PROXY = os.environ.get("TRUST_PROXY", "0") in ("1", "true", "True")
 
-    # الحد الأقصى لحجم الملف الصوتي المرفوع (Gemini inline_data حدها ~20MB)
-    MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "25"))
+    # الحد الأقصى لحجم الملف الصوتي المرفوع (Gemini inline_data حدها ~20MB؛ يتضاعف ≈4× في الرام لحاوية 512MB)
+    MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "20"))
 
     # ------------------------------------------------------------------
     # مهلات Gemini (حادثة 01): المهلة الديناميكية تتناسب مع حجم الملف

@@ -27,6 +27,7 @@ import logging
 from config import Config
 from key_manager import key_manager
 from model_state import model_circuit
+import netsession
 
 logger = logging.getLogger("transcriber")
 
@@ -347,7 +348,7 @@ def _attempt(model, key_str, payload, timeout):
     headers = {"x-goog-api-key": key_str, "Content-Type": "application/json"}
     t0 = time.time()
     try:
-        resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
+        resp = netsession.post_compat(url, post_override=requests.post, json=payload, headers=headers, timeout=timeout)
     except requests.exceptions.ReadTimeout:
         return Attempt(MODEL_SLOW, detail="read timeout", elapsed=time.time() - t0)
     except requests.exceptions.Timeout:
@@ -486,7 +487,7 @@ def _attempt_interactions(model, key_str, payload, timeout):
     headers = {"x-goog-api-key": key_str, "Content-Type": "application/json"}
     t0 = time.time()
     try:
-        resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
+        resp = netsession.post_compat(url, post_override=requests.post, json=payload, headers=headers, timeout=timeout)
     except requests.exceptions.ReadTimeout:
         return Attempt(MODEL_SLOW, detail="read timeout", elapsed=time.time() - t0)
     except requests.exceptions.Timeout:

@@ -132,6 +132,14 @@ def post(url, **kw):
     return request("POST", url, **kw)
 
 
+def post_compat(url, post_override=None, **kw):
+    """يمرّر الطلب عبر netsession (Session + keepalive) إلا إذا حُقن/عُدِّل requests.post في الاختبارات."""
+    cand = post_override if post_override is not None else requests.post
+    if getattr(cand, "__module__", "") == "requests.api" and getattr(cand, "__name__", "") == "post":
+        return post(url, **kw)
+    return cand(url, **kw)
+
+
 # ----------------------------------------------------------------------
 # وضع الحذر + backoff شبكي
 # ----------------------------------------------------------------------

@@ -50,6 +50,21 @@ def _transcribe(audio_bytes, mime_type):
         return telegram_bot.transcribe_via_queue(audio_bytes, mime_type, label="web",
                                                  transcribe_fn=transcribe_audio_bytes_ex)
     except ImportError:
+        import vad_gate
+        vad_skip, vad_res = vad_gate.should_skip_silence_bytes(audio_bytes, mime_type=mime_type, config=Config)
+        if vad_skip:
+            return (
+                "",
+                "vad-gate",
+                "local",
+                {
+                    "elapsed": 0.0,
+                    "skipped": ["vad_silence"],
+                    "skipped_silence": True,
+                    "vad": vad_res,
+                    "polish_error": "🔇 التسجيل صامت أو بدون كلام مسموع — اتلغى قبل إرساله لـ Gemini حفاظاً على الكوتة.",
+                },
+            )
         return transcribe_audio_bytes_ex(audio_bytes, mime_type)
 
 
@@ -112,15 +127,19 @@ class WebRequestHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
     # أدوات مساعدة
     # ------------------------------------------------------------------
+    def _cookie_header_value(self):
+        # Secure إلزامي على HTTPS؛ على HTTP محلي لا يُضاف وإلا رفض المتصفح الكعكة
+        secure = "; Secure" if _is_https(self) else ""
+        return (
+            f"{Config.WEB_COOKIE_NAME}={Config.WEB_ACCESS_TOKEN}; "
+            f"HttpOnly; SameSite=Strict; Path=/{secure}"
+        )
+
     def _send_json(self, status, payload):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         if getattr(self, "_set_cookie", False) and Config.WEB_ACCESS_TOKEN:
-            # Secure إلزامي على HTTPS؛ على HTTP محلي لا يُضاف وإلا رفض المتصفح الكعكة
-            secure = "; Secure" if _is_https(self) else ""
-            self.send_header("Set-Cookie",
-                             f"{Config.WEB_COOKIE_NAME}={Config.WEB_ACCESS_TOKEN}; "
-                             f"HttpOnly; SameSite=Strict; Path=/{secure}")
+            self.send_header("Set-Cookie", self._cookie_header_value())
             self._set_cookie = False
         self.end_headers()
         self.wfile.write(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
@@ -230,27 +249,44 @@ class WebRequestHandler(BaseHTTPRequestHandler):
         if not boundary:
             return None, None
         delim = b"--" + boundary.encode()
-        for part in body.split(delim):
-            if b"filename=" not in part:
-                continue
-            header_end = part.find(b"\r\n\r\n")
+        step = len(delim)
+        pos = body.find(delim)
+        while pos != -1:
+            hdr_start = pos + step
+            next_pos = body.find(delim, hdr_start)
+            part_end = next_pos if next_pos != -1 else len(body)
+            pos = next_pos
+            if body[hdr_start : hdr_start + 2] == b"--":
+                break
+            header_end = body.find(b"\r\n\r\n", hdr_start, part_end)
             if header_end == -1:
                 continue
-            headers_part = part[:header_end].decode("latin-1")
+            raw_headers = body[hdr_start:header_end]
+            if b"filename=" not in raw_headers:
+                continue
+            headers_part = raw_headers.decode("latin-1")
             mime_type = "application/octet-stream"
             for line in headers_part.split("\r\n"):
                 if line.lower().startswith("content-type:"):
                     mime_type = line.split(":", 1)[1].strip()
-            data = part[header_end + 4:]
-            if data.endswith(b"\r\n"):
-                data = data[:-2]
-            return data, mime_type
+            data_start = header_end + 4
+            data_end = part_end - 2 if (part_end - data_start >= 2 and body[part_end - 2 : part_end] == b"\r\n") else part_end
+            return body[data_start:data_end], mime_type
         return None, None
 
     # ------------------------------------------------------------------
     def do_GET(self):
         path = self._route()
         if path in ("/", "/index.html"):
+            qs = parse_qs(urlparse(self.path).query)
+            if "token" in qs:
+                supplied = (qs.get("token") or [""])[0]
+                self.send_response(302)
+                self.send_header("Location", path)
+                if Config.WEB_ACCESS_TOKEN and supplied and hmac.compare_digest(supplied, Config.WEB_ACCESS_TOKEN):
+                    self.send_header("Set-Cookie", self._cookie_header_value())
+                self.end_headers()
+                return
             # الصفحة نفسها تُخدَم دائماً؛ الحماية على الـ API فقط (الواجهة تطلب التوكن عند 401)
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -351,6 +387,13 @@ class WebRequestHandler(BaseHTTPRequestHandler):
                     audio_bytes, mime_type = body, (self.headers.get("Content-Type") or "audio/webm")
 
                 text, model, key_name, info = _transcribe(audio_bytes, mime_type)
+                if info.get("skipped_silence"):
+                    return self._send_json(422, {
+                        "ok": False,
+                        "skipped_silence": True,
+                        "vad": info.get("vad"),
+                        "error": info.get("polish_error") or "🔇 التسجيل صامت أو بدون كلام مسموع — اتلغى قبل إرساله لـ Gemini حفاظاً على الكوتة.",
+                    })
                 # 13 §3: {raw, polished, session} + الحقول القديمة (text = الخام) للتوافق مع الواجهة
                 raw_perr = info.get("polish_error")
                 self._send_json(200, {"ok": True, "text": text, "raw": text, "polished": info.get("polished"),

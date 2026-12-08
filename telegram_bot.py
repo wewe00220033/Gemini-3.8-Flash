@@ -654,14 +654,14 @@ _quota_prompts = {}          # job_id -> (chat_id, prompt_message_id) لرسال
 
 
 def set_reaction(token, chat_id, message_id, emoji=None):
-    """👀 فوري على الفويس (Bot API 7.0+). فشله صامت — ليس جزءاً من المسار الحرج."""
+    """👀 فوري على الفويس (Bot API 7.0+). تمرير '' يمسح التفاعل. فشله صامت — ليس جزءاً من المسار الحرج."""
     if not Config.REACTION_ENABLED:
         return False
-    emoji = emoji or Config.REACTION_RECEIVED
+    reaction = [] if emoji == "" else [{"type": "emoji", "emoji": emoji or Config.REACTION_RECEIVED}]
     try:
         resp = _tg_post(token, "setMessageReaction",
                         {"chat_id": chat_id, "message_id": message_id,
-                         "reaction": [{"type": "emoji", "emoji": emoji}]}, timeout=10)
+                         "reaction": reaction}, timeout=10)
         return resp.status_code == 200
     except Exception:
         return False
@@ -767,20 +767,9 @@ def _make_delivery_tracker(job_id, base_meta):
 
 def _vad_silence_check(audio_bytes, mime_type):
     """فحص صمت محلي قبل استهلاك حصة Gemini؛ يرجع (True, res) فقط عند التيقن من خلو الصوت من الكلام."""
-    if not getattr(Config, "VAD_GATE_ENABLED", True):
-        return False, None
-    if ("PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules) and not getattr(Config, "VAD_ALLOW_IN_TESTS", False):
-        return False, None
     try:
         import vad_gate
-        res = vad_gate.check_voice_bytes(
-            audio_bytes,
-            mime_type=mime_type,
-            model_path=getattr(Config, "VAD_MODEL_FILE", None),
-            threshold=float(getattr(Config, "VAD_THRESHOLD", 0.35)),
-            min_speech_ms=float(getattr(Config, "VAD_MIN_SPEECH_MS", 450.0)),
-        )
-        return bool(res.get("status") == "ok" and not res.get("has_speech", True)), res
+        return vad_gate.should_skip_silence_bytes(audio_bytes, mime_type=mime_type, config=Config)
     except Exception:
         return False, None
 
@@ -794,6 +783,29 @@ def process_job(job):
     heartbeat.beat("worker", note=f"job start {job.job_id}")
     if job.source == "web":
         audio_bytes = job.meta.get("audio_bytes") or b""
+        vad_skip, vad_res = _vad_silence_check(audio_bytes, job.mime_type)
+        if vad_skip:
+            jobs.record(
+                job.job_id,
+                "skipped",
+                reason=str((vad_res or {}).get("reason") or "vad_no_speech"),
+                speech_ms=(vad_res or {}).get("speech_ms"),
+                source="web",
+            )
+            STATE["processed"] += 1
+            return {
+                "text": "",
+                "model": "vad-gate",
+                "key_name": "local",
+                "info": {"elapsed": 0.0, "skipped": ["vad_silence"], "skipped_silence": True, "vad": vad_res},
+                "archived": False,
+                "polished": None,
+                "role": None,
+                "session": None,
+                "polish_error": "🔇 التسجيل صامت أو بدون كلام مسموع — اتلغى قبل إرساله لـ Gemini حفاظاً على الكوتة.",
+                "skipped_silence": True,
+                "vad": vad_res,
+            }
         fn = job.meta.get("transcribe_fn") or transcribe_audio_bytes_ex
         text, model, key_name, info = fn(audio_bytes, job.mime_type)
         # مرحلة 3: الويب يمر بالقاموس (هدف الخام) ويُؤرشف في ALL.md مثل تليجرام — بلا تنظيم (توفير حصة flash-lite)
@@ -845,6 +857,8 @@ def process_job(job):
                 reason=str((vad_res or {}).get("reason") or "vad_no_speech"),
                 speech_ms=(vad_res or {}).get("speech_ms"),
             )
+            if reply_to:
+                set_reaction(token, chat_id, reply_to, emoji="")
             send_telegram_message(
                 token,
                 chat_id,
@@ -1581,7 +1595,8 @@ def transcribe_via_queue(audio_bytes, mime_type, label="web", timeout=None, tran
         info = dict(r["info"] or {})
         # 13 §3: نتائج خط الإنتاج تعود للويب عبر info (التوقيع القديم (text, model, key, info) محفوظ)
         info.update(polished=r.get("polished"), role=r.get("role"), session=r.get("session"),
-                    polish_error=r.get("polish_error"), archived=r.get("archived"))
+                    polish_error=r.get("polish_error"), archived=r.get("archived"),
+                    skipped_silence=r.get("skipped_silence"), vad=r.get("vad"))
         return r["text"], r["model"], r["key_name"], info
     if job.state == "failed":
         raise RuntimeError(job.error or "فشل التفريغ")
@@ -2093,7 +2108,7 @@ def handle_text(token, chat_id, msg, msg_text):
         lhs, rhs = parsed
         kind = "alias"
         rhs_parts = rhs.split()
-        if rhs_parts and rhs_parts[-1].lower() in ("spelling", "إملائي", "تصحيح"):
+        if len(rhs_parts) > 1 and rhs_parts[-1].lower() in ("spelling", "إملائي", "تصحيح"):
             kind, rhs = "spelling", " ".join(rhs_parts[:-1])
         try:
             e, created = glossary_mod.get_glossary().add(lhs, rhs, kind=kind)

@@ -416,6 +416,16 @@ def wait_background_threads(timeout=15.0):
             t.join(timeout=r)
 
 
+def _apply_glossary(gl, text, *, target="polished", count_hits=True):
+    """يستدعي gl.apply مع تمرير count_hits فقط إن دعمتها الوحدة (حماية لبدائل الاختبارات البسيطة)."""
+    try:
+        return gl.apply(text, target=target, count_hits=count_hits)
+    except TypeError as exc:
+        if "count_hits" not in str(exc):
+            raise
+        return gl.apply(text, target=target)
+
+
 def prepare_texts(raw_text, glossary=None):
     """يرجع (raw_after_glossary, polished_base_for_glossary_fn). القاموس scope=both/raw_only على الخام فقط.
     مع تجريد وسوم المتكلم الواحد حتمياً قبل القاموس والأرشيف (T9 — DEC-P2-01)."""
@@ -1339,7 +1349,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                             discovered_topic = found_top
                         out_text = clean_out
                         if gl:
-                            out_text, _ = gl.apply(out_text, target="polished")
+                            out_text, _ = _apply_glossary(gl, out_text, target="polished", count_hits=False)
 
                         # فحص صمام منع تكرار المسودات (dedupe_ratio) لاستبعاد المسودات المتطابقة من العرض والمراحل اللاحقة (T9-fix2)
                         existing_stage_texts = [vc.text for vc in valid_stage_calls if vc.text]

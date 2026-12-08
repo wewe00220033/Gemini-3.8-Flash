@@ -217,3 +217,151 @@ def test_telegram_process_job_skips_confirmed_silence_without_calling_gemini(fre
     assert out["skipped_silence"] is True
     assert any("صامت" in m for m in sent)
     assert not any(j["job_id"] == "vad_sil_01" for j in jobs.pending_jobs())
+
+
+def test_vad_early_exit_stops_chunks_and_clears_reaction_and_covers_web(fresh_env, monkeypatch):
+    """التحقق من Early-Exit على 15 إطار (480ms) ومسح ريأكشن 👀 ودعم صيغ الموبايل ومسار الويب."""
+    import importlib
+    import numpy as np
+    import telegram_bot
+    import vad_gate
+    import voice_queue
+    from config import Config
+
+    class _FakeInput:
+        def __init__(self, name):
+            self.name = name
+
+    class _MockStreamingSession:
+        def __init__(self):
+            self.calls = 0
+
+        def get_inputs(self):
+            return [_FakeInput("input"), _FakeInput("state"), _FakeInput("sr")]
+
+        def get_outputs(self):
+            return [_FakeInput("output"), _FakeInput("stateN")]
+
+        def run(self, out_names, feeds):
+            self.calls += 1
+            return [np.array([[0.95]], dtype=np.float32), feeds["state"]]
+
+    sess = _MockStreamingSession()
+    long_samples = np.zeros(vad_gate.FRAME_SAMPLES * 50, dtype=np.float32)
+    res = vad_gate.run_vad_on_samples(long_samples, session=sess, threshold=0.35, min_speech_ms=450.0)
+    assert res["has_speech"] is True and res["early_exit"] is True
+    assert sess.calls == 15  # 15 * 32ms = 480ms >= 450ms؛ لم يكمل 50 إطاراً
+
+    for mime in ("video/quicktime", "audio/x-m4a", "audio/amr", "video/webm"):
+        assert mime in vad_gate._MIME_TO_EXT
+
+    # التحقق من مسح ريأكشن 👀 عند رفض فويس تليجرام + تخطي مسار الويب عند الصمت
+    importlib.reload(telegram_bot)
+    telegram_bot.key_manager = fresh_env.key_manager
+    monkeypatch.setattr(Config, "VAD_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(Config, "REACTION_ENABLED", True)
+    reactions = []
+    monkeypatch.setattr(
+        telegram_bot,
+        "set_reaction",
+        lambda token, cid, mid, emoji=None: reactions.append(emoji) or True,
+    )
+    monkeypatch.setattr(telegram_bot, "_download_with_retry", lambda *a, **kw: b"dummy-audio")
+    monkeypatch.setattr(telegram_bot, "send_telegram_message", lambda *a, **kw: True)
+    monkeypatch.setattr(
+        vad_gate,
+        "check_voice_bytes",
+        lambda *a, **kw: {"status": "ok", "has_speech": False, "speech_ms": 0.0, "reason": "no_speech"},
+    )
+
+    tg_job = voice_queue.Job(
+        source="telegram", file_id="F2", mime_type="audio/ogg", label="voice",
+        chat_id="1", message_id=88, file_unique_id="U2", meta={"token": "TOK"}, job_id="vad_react_1",
+    )
+    out_tg = telegram_bot.process_job(tg_job)
+    assert out_tg["skipped_silence"] is True and reactions == [""]
+
+    web_job = voice_queue.Job(
+        source="web", file_id=None, mime_type="audio/webm", label="web",
+        chat_id=None, message_id=None, meta={"audio_bytes": b"silent", "transcribe_fn": lambda *a: (_ for _ in ()).throw(AssertionError("called"))},
+        job_id="vad_web_1",
+    )
+    out_web = telegram_bot.process_job(web_job)
+    assert out_web["skipped_silence"] is True
+
+
+def test_glossary_diacritics_al_prefix_hints_order_and_parse_args(tmp_path):
+    """التشكيل + السوابق المركبة + حفظ الـ التعريف دون همزات + ترتيب التلميحات بالـ hits + أسبقية = على :."""
+    import shutil
+    import glossary
+
+    p = tmp_path / "glossary.json"
+    shutil.copy2(ROOT / "glossary.json", p)
+    g = glossary.Glossary(str(p))
+
+    out1, n1 = g.apply("جَرَّبْتُ مُودِيلٌ وشَلَبِيً وَفُوتْشَامْبِلْ وبالموديل وكالموديل", target="polished", count_hits=False)
+    assert n1 == 5
+    assert "Model" in out1 and "ChatGPT" in out1 and "FUT Champions" in out1
+    assert "وبالـ Model" in out1 and "وكالـ Model" in out1
+    assert "ٌ" not in out1 and "ً" not in out1
+
+    # منع ابتلاع «ال» في g_112 دون تحريف كلمات مجردة أو كلمات تبدأ بهمزة أ/إ
+    out_fut, _ = g.apply("لعبت الفوت والفوتشامبل ووالفوت وفوت علينا", target="polished", count_hits=False)
+    assert "الـ FUT" in out_fut and "والـ FUT" in out_fut and "فوت علينا" in out_fut
+
+    g.add("أليكسا", "Alexa", kind="spelling")
+    out_alexa, _ = g.apply("شغّل أليكسا", target="raw", count_hits=False)
+    assert out_alexa == "شغّل Alexa"
+
+    # parse_add_args يفضّل = و -> على :
+    assert glossary.Glossary.parse_add_args("127.0.0.1:8000 = LocalServer") == ("127.0.0.1:8000", "LocalServer")
+    assert glossary.Glossary.parse_add_args("موضوع: test -> TopicTag") == ("موضوع: test", "TopicTag")
+
+    # ترتيب hints_for_prompt يقدّم الأعلى hits
+    e_zero = g.find("g_008")
+    e_high = g.find("g_017")
+    e_zero["hits"] = 0
+    e_high["hits"] = 99
+    top_hints = g.hints_for_prompt(limit=3)
+    assert "JSON" in top_hints
+
+
+def test_web_root_token_redirects_sets_cookie_and_netsession_compat(fresh_env, monkeypatch):
+    """redirect ?token= من / وإخفاؤه في cookie + احترام netsession.post_compat للنداء الحقيقي والموك."""
+    import http.client
+    import importlib
+    import threading
+    from http.server import HTTPServer
+    import requests
+    import netsession
+    import web_service
+    from config import Config
+
+    assert Config.MAX_UPLOAD_MB == 20
+    importlib.reload(web_service)
+    monkeypatch.setattr(web_service.Config, "WEB_ACCESS_TOKEN", "s3cret")
+    monkeypatch.setattr(web_service.WebRequestHandler, "_is_local", lambda self: False)
+
+    httpd = HTTPServer(("127.0.0.1", 0), web_service.WebRequestHandler)
+    port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", "/?token=s3cret")
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 302
+        assert resp.getheader("Location") == "/"
+        assert "HttpOnly" in (resp.getheader("Set-Cookie") or "")
+        conn.close()
+    finally:
+        httpd.shutdown()
+
+    import requests.api as req_api
+    called = []
+    monkeypatch.setattr(netsession, "post", lambda url, **kw: called.append(("netsession", url)) or "ns_ok")
+    assert netsession.post_compat("https://x.test", post_override=req_api.post) == "ns_ok"
+    with pytest.raises(AssertionError, match="forbidden"):
+        netsession.post_compat("https://x.test", post_override=requests.post)
+    assert netsession.post_compat("https://x.test", post_override=lambda url, **kw: "mock_ok") == "mock_ok"
+    assert called == [("netsession", "https://x.test")]
