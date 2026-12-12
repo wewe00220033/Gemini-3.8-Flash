@@ -26,7 +26,7 @@ def ok_transcription(text):
     return FakeResp(200, {"candidates": [{"content": {"parts": [{"audioTranscription": {"text": text}}]}}]})
 
 
-M1, M2 = "gemini-3.6-flash", "gemini-3.5-transcribe"   # الأساسي، الاحتياطي
+M1, M2, M3 = "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"   # الأساسي، الاحتياطي السريع، الثالث
 
 
 @pytest.fixture
@@ -273,12 +273,7 @@ def test_all_models_down_bounded_rounds_then_clear_message(engine, monkeypatch):
     calls = _install_post(monkeypatch, engine, lambda c: _err(503, "busy", "UNAVAILABLE"))
     with pytest.raises(RuntimeError) as ei:
         engine.transcribe_audio_bytes(b"abc")
-    # الجولة الأولى: موديلان × مفتاح = طلبان. بعدها القواطع مقفولة 20ث (أول درجة في السلم)
-    # Failover v2 (04 §2.3): انتظار ذكي = أقرب فتح قاطع (20) لا backoff أعمى (2)، ثم جولة ثانية تضرب الشبكة
-    # لأن sleep وهمي (القاطع لا يزال مقفولاً فعلياً → تُتخطّى كل الموديلات بلا طلبات) والميزانية تمنع المزيد
-    assert len(calls) == 2
-    # remaining() = int(until - now) + 1 بساعة حقيقية: على لينكس يمر كسر ثانية → 20، وعلى ويندوز (دقة ~15ms)
-    # القراءتان في نفس التكة → 21. الاختبار يقبل كليهما (test_failover_v2 يستخدم ساعة وهمية ويثبّت 21).
+    assert len(calls) == 3
     ladder0 = engine.Config.MODEL_PAUSE_LADDER_5XX[0]
     assert len(sleeps) == 1 and ladder0 <= sleeps[0] <= ladder0 + 1, sleeps
     assert isinstance(ei.value, engine.DeferredError) and ei.value.kind == "model"
@@ -293,7 +288,7 @@ def test_transient_retry_round_succeeds_when_circuit_cleared(engine, monkeypatch
 
     def handler(c):
         state["n"] += 1
-        return _err(503, "busy", "UNAVAILABLE") if state["n"] <= 2 else ok_text("late ok")
+        return _err(503, "busy", "UNAVAILABLE") if state["n"] <= 3 else ok_text("late ok")
 
     def fake_sleep(s):
         engine.model_circuit.reset()   # نحاكي انتهاء القفل أثناء الانتظار
@@ -301,7 +296,7 @@ def test_transient_retry_round_succeeds_when_circuit_cleared(engine, monkeypatch
     monkeypatch.setattr(engine.time, "sleep", fake_sleep)
     _install_post(monkeypatch, engine, handler)
     text, model, _ = engine.transcribe_audio_bytes(b"abc")
-    assert text == "late ok" and model == M1 and state["n"] == 3
+    assert text == "late ok" and model == M1 and state["n"] == 4
 
 
 def test_invalid_key_marked_and_next_key_used(engine, monkeypatch):
@@ -373,7 +368,7 @@ def test_blocked_response_falls_to_next_model_then_clear_message(engine, monkeyp
     calls = _install_post(monkeypatch, engine, lambda c: blocked)
     with pytest.raises(RuntimeError) as ei:
         engine.transcribe_audio_bytes(b"abc")
-    assert len(calls) == 2            # موديل واحد لكل محاولة، بدون حرق المفتاح الثاني
+    assert len(calls) == 3            # موديل واحد لكل محاولة، بدون حرق المفتاح الثاني
     assert "SAFETY" in str(ei.value)
 
 
@@ -401,8 +396,10 @@ def test_thinking_level_sent_only_for_configured_model(engine, monkeypatch):
     monkeypatch.setattr(engine.Config, "MODEL_THINKING_LEVEL", {M1: "minimal"})
     p1 = engine._build_payload("QUJD", "audio/ogg", M1)
     p2 = engine._build_payload("QUJD", "audio/ogg", M2)
+    p_other = engine._build_payload("QUJD", "audio/ogg", "gemini-3.8-flash")
     assert p1["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "MINIMAL"}
-    assert "generationConfig" not in p2
+    assert "thinkingConfig" not in p2.get("generationConfig", {})
+    assert "generationConfig" not in p_other
 
 
 def test_thinking_level_default_empty(engine):
@@ -484,8 +481,14 @@ def test_long_audio_duration_skips_small_context_models(engine, monkeypatch):
     assert text == "تم التفريغ بنجاح"
     assert "gemini-3.5-transcribe" not in called_models
 
-    # 2. عندما يصل الدور إلى 3.5-transcribe (مثلاً 3.6-flash مقفول مؤقتاً):
+    # 2. عند تعليق 3.6-flash: ينجح gemini-transcribe-1 (يدعم 1M توكن) مع استمرار تخطّي 3.5-transcribe
     engine.model_circuit.pause("gemini-3.6-flash", 60, "busy")
+    text2, model2, _k2, _i2 = engine.transcribe_audio_bytes_ex(b"audio", duration_sec=4126)
+    assert model2 == "gemini-transcribe-1"
+    assert "gemini-3.5-transcribe" not in called_models
+
+    # 3. عند تعليق 3.6-flash و transcribe-1 معاً: يُتخطّى 3.5-transcribe مسبقاً بلا طلب شبكة
+    engine.model_circuit.pause("gemini-transcribe-1", 60, "busy")
     with pytest.raises(Exception):
         engine.transcribe_audio_bytes_ex(b"audio", duration_sec=4126)
 

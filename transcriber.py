@@ -218,7 +218,11 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
                         raise RuntimeError(_NETWORK_MSG)
                     # لو الإعادة رجّعت نوع تاني من الخطأ نكمّل بالتصنيف الجديد أدناه
 
-                if ctx["text"] and att.outcome in (SUCCESS, BAD_REQUEST, BLOCKED):
+                uses_ctx = bool(ctx["text"]) and (
+                    (getattr(Config, "MODEL_TRANSPORT", {}) or {}).get(model, "generateContent") != "transcribe_config"
+                    or bool(getattr(Config, "TRANSCRIBE_1_SEND_PROMPT", False))
+                )
+                if uses_ctx and att.outcome in (SUCCESS, BAD_REQUEST, BLOCKED):
                     att = _context_retry(model, key_str, key_name, att)
                     last = last_holder[0] or att
 
@@ -553,19 +557,84 @@ def _is_speakers_enabled(speakers_cfg=None):
         return False
 
 
+def _custom_vocabulary_for_transcribe(max_terms=None):
+    """يجمع أهم المصطلحات المعتمدة لـ audioTranscriptionConfig.customVocabulary (حد Google 1000 مصطلح)."""
+    cap = int(max_terms or getattr(Config, "TRANSCRIBE_1_VOCAB_MAX", 400) or 400)
+    cap = max(0, min(1000, cap))
+    if cap <= 0:
+        return []
+    out = []
+    seen = set()
+
+    def _add(term):
+        t = str(term or "").strip()
+        if len(t) < 2 or len(t) > 64:
+            return
+        low = t.lower()
+        if low in seen or len(out) >= cap:
+            return
+        seen.add(low)
+        out.append(t)
+
+    try:
+        import glossary
+        gl = glossary.get_glossary()
+        entries = gl.entries() if callable(getattr(gl, "entries", None)) else (getattr(gl, "entries", []) or [])
+        for ent in entries:
+            if not isinstance(ent, dict) or ent.get("status", "confirmed") != "confirmed":
+                continue
+            _add(ent.get("replacement"))
+    except Exception:
+        pass
+    try:
+        import memory
+        hints = memory.layer_a_hints(max_chars=300)
+        if hints:
+            for m in re.findall(r"\b[A-Za-z][A-Za-z0-9+.#_\-]{2,28}\b", hints):
+                _add(m)
+    except Exception:
+        pass
+    return out
+
+
 def _build_payload(b64_data, mime_type, model=None, context_text=""):
     """
     الوضع الافتراضي (المجرَّب): القواعد كجزء نصي بجانب الصوت.
     الوضع الاختياري (Config.USE_SYSTEM_INSTRUCTION): القواعد في system_instruction.
     thinkingConfig يُرسل فقط لو الموديل مذكور في Config.MODEL_THINKING_LEVEL (قرار المالك: فاضي).
     context_text (المرحلة 4، 10 §2): L1 سياق الجلسة — يُلحق بطبقة A عند وجوده فقط؛ "" = الوضع البسيط.
+    transcribe_config (gemini-transcribe-1): generateContent + audioTranscriptionConfig بلا برومبت مهمل.
     Interactions API (T9-A): إذا كان مسار النقل للموديل هو interactions، يُبنى البايلود المناسب له شاملاً القواعد والصوت وفصل المتحدثين.
     """
+    transport = getattr(Config, "MODEL_TRANSPORT", {}).get(model, "generateContent")
+    if transport == "transcribe_config":
+        audio_part = {"inline_data": {"mime_type": mime_type, "data": b64_data}}
+        parts = [audio_part]
+        if getattr(Config, "TRANSCRIBE_1_SEND_PROMPT", False):
+            prompt = transcription_prompt()
+            if context_text:
+                prompt = prompt + "\n\n" + context_text
+            parts.append({"text": prompt})
+        t_mode = str(getattr(Config, "TRANSCRIBE_1_MODE", "VERBATIM") or "VERBATIM").strip().upper()
+        if t_mode not in ("VERBATIM", "SMART"):
+            t_mode = "VERBATIM"
+        at_cfg = {"mode": t_mode}
+        if t_mode == "VERBATIM":
+            if _is_speakers_enabled():
+                at_cfg["diarization"] = True
+            elif getattr(Config, "TRANSCRIBE_1_CUSTOM_VOCAB", True):
+                vocab = _custom_vocabulary_for_transcribe()
+                if vocab:
+                    at_cfg["customVocabulary"] = vocab
+        return {
+            "contents": [{"parts": parts}],
+            "generationConfig": {"audioTranscriptionConfig": at_cfg},
+        }
+
     prompt = transcription_prompt()
     if context_text:
         prompt = prompt + "\n\n" + context_text
 
-    transport = getattr(Config, "MODEL_TRANSPORT", {}).get(model, "generateContent")
     if transport == "interactions":
         mode_dict = {"type": "verbatim"}
         if _is_speakers_enabled():
@@ -720,16 +789,50 @@ def _safe_json(resp):
 
 
 def _extract_text(data):
-    """يستخرج النص من رد Gemini (حقل text أو audioTranscription)."""
+    """يستخرج النص من رد Gemini بتجميع كل الـ parts (text أو audioTranscription) لمنع بتر التسجيلات الطويلة."""
     try:
-        part = data["candidates"][0]["content"]["parts"][0]
+        parts = data["candidates"][0]["content"]["parts"]
     except (KeyError, IndexError, TypeError):
         return ""
-    if "text" in part:
-        return (part.get("text") or "").strip()
-    if "audioTranscription" in part:
-        return (part["audioTranscription"].get("text") or "").strip()
-    return ""
+    if not isinstance(parts, list):
+        return ""
+
+    chunks = []
+    labeled = []
+    has_speaker = False
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        txt = (part.get("text") or "").strip()
+        at = part.get("audioTranscription") if isinstance(part.get("audioTranscription"), dict) else None
+        if not txt and at:
+            txt = (at.get("text") or "").strip()
+        if not txt:
+            continue
+        chunks.append(txt)
+        spk = at.get("speakerLabel") if at else None
+        if spk:
+            has_speaker = True
+            labeled.append((str(spk), txt))
+        else:
+            labeled.append((None, txt))
+
+    if not chunks:
+        return ""
+    if has_speaker:
+        distinct = {s for s, _ in labeled if s}
+        if len(distinct) >= 2:
+            spk_map = {}
+            lines = []
+            for spk, txt in labeled:
+                if spk:
+                    if spk not in spk_map:
+                        spk_map[spk] = len(spk_map) + 1
+                    lines.append(f"🗣️{spk_map[spk]}: {txt}")
+                else:
+                    lines.append(txt)
+            return "\n".join(lines).strip()
+    return " ".join(chunks).strip()
 
 
 def _block_reason(data):

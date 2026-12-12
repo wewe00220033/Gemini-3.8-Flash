@@ -37,6 +37,10 @@ SET_WHITELIST = {
     "notify_on_start":          ("bool", None, "إشعار عند الإقلاع"),
     "progress_after_seconds":   ("int", (0, 120), "رسالة «جارٍ» بعد (ث)"),
     "local_polish_timeout":     ("float", (1.0, 300.0), "مهلة المنظم المحلي (ث)"),
+    "models_order":             ("models_order", None, "ترتيب الموديلات"),
+    "transcribe_mode":          ("choice", ("verbatim", "smart"), "وضع Transcribe-1"),
+    "transcribe_vocab":         ("bool", None, "قاموس Transcribe-1"),
+    "transcribe_prompt":        ("bool", None, "برومبت Transcribe-1"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -45,6 +49,9 @@ SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "dat
 SET_CONFIG_ATTR = {
     "compare_mode": "COMPARE_MODE",
     "local_polish_timeout": "LOCAL_POLISH_TIMEOUT",
+    "transcribe_mode": "TRANSCRIBE_1_MODE",
+    "transcribe_vocab": "TRANSCRIBE_1_CUSTOM_VOCAB",
+    "transcribe_prompt": "TRANSCRIBE_1_SEND_PROMPT",
     "log_retention_days": "LOG_RETENTION_DAYS", "panel_page_size": "PANEL_PAGE_SIZE",
     "retry_budget_seconds": "RETRY_BUDGET_SECONDS", "model_503_key_hops": "MODEL_503_KEY_HOPS",
     "backup_weekly_day": "BACKUP_WEEKLY_DAY", "notify_on_start": "NOTIFY_ON_START",
@@ -352,6 +359,16 @@ def setting_view(key):
     elif typ == "role":
         text += "اختَر الدور من قسم 🎭 الدور."
         rows.append([btn("🎭 الأدوار", "r:l")])
+    elif typ == "models_order":
+        text += "اختر ترتيباً جاهزاً أو اكتب ترتيبك (مثل: 1,3.6,3.5):"
+        rows.append([
+            btn("3.6 > 1 > 3.5", "S:s:models_order=3.6,1,3.5"),
+            btn("⚡ 1 > 3.6 > 3.5", "S:s:models_order=1,3.6,3.5"),
+        ])
+        rows.append([
+            btn("⚡ 1 > 3.5 > 3.6", "S:s:models_order=1,3.5,3.6"),
+            btn("✏️ ترتيب مخصص", "S:e:models_order"),
+        ])
     rows.append([btn("⬅️ الإعدادات", "S:l"), btn("🏠", "p:home")])
     return text, kb(rows)
 
@@ -372,6 +389,10 @@ def current_setting(key):
     if key == "context_mode":
         import sessions
         return "simple" if sessions.context_mode() in ("simple", "off") else "auto"
+    if key == "models_order":
+        return ",".join(m.replace("gemini-", "") for m in Config.MODELS)
+    if key == "transcribe_mode":
+        return str(getattr(Config, "TRANSCRIBE_1_MODE", "VERBATIM")).lower()
     attr = SET_CONFIG_ATTR.get(key)
     return getattr(Config, attr, None) if attr else None
 
@@ -426,6 +447,14 @@ def validate_setting(key, raw):
         if prompts.get_role(v.lower()) is None:
             return False, "دور غير معروف. /roles للقائمة."
         return True, v.lower()
+    if typ == "models_order":
+        toks = [t.strip() for t in v.replace(",", " ").split() if t.strip()]
+        valid_known = set(getattr(Config, "_ALL_MODELS", [])) | set(getattr(Config, "MODEL_ALIASES", {}).keys())
+        matched = [t for t in toks if t in valid_known or t.lower() in valid_known]
+        if not matched:
+            return False, "لم يتم التعرف على أي موديل. المسموح: 3.6 | 1 | 3.5 (مثل: 1,3.6,3.5)"
+        resolved = Config.resolve_models_order(toks)
+        return True, ",".join(resolved)
     return False, "نوع غير مدعوم."  # pragma: no cover
 
 
@@ -447,6 +476,13 @@ def apply_setting(key, value):
         import sessions
         sessions.set_context_enabled(value == "auto")
         settings.set_value("context_mode", value)
+    elif k == "models_order":
+        Config.apply_models_order(value)
+        settings.set_value("models_order", value)
+    elif k == "transcribe_mode":
+        mode_val = str(value).strip().upper()
+        Config.TRANSCRIBE_1_MODE = mode_val
+        settings.set_value("transcribe_mode", mode_val)
     else:
         settings.set_value(k, value)
         setattr(Config, SET_CONFIG_ATTR[k], value)
@@ -457,13 +493,19 @@ def apply_persisted_overrides():
     """عند الإقلاع: تجاوزات settings.json → Config (الطبقتان — 11 §4). يرجع عدد المطبَّق."""
     import settings
     n = 0
+    saved_order = settings.get("models_order")
+    if saved_order:
+        ok, val = validate_setting("models_order", str(saved_order))
+        if ok:
+            Config.apply_models_order(val)
+            n += 1
     for k, attr in SET_CONFIG_ATTR.items():
         v = settings.get(k)
         if v is None:
             continue
         ok, val = validate_setting(k, ("1" if v else "0") if isinstance(v, bool) else str(v))
         if ok:
-            setattr(Config, attr, val)
+            setattr(Config, attr, str(val).upper() if k == "transcribe_mode" else val)
             n += 1
     return n
 

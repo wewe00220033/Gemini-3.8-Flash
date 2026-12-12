@@ -9,7 +9,7 @@ import os
 import pytest
 
 VALID_A = "AIzaSy" + "A" * 33
-M1, M2 = "gemini-3.6-flash", "gemini-3.5-transcribe"
+M1, M2, M3 = "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"
 LONG_RAW = "فتحت Docker و Nginx على السيرفر النهارده وضبطت الإعدادات كلها بعد ما شغلت الحاوية"
 
 
@@ -355,6 +355,7 @@ def test_engine_echo_counts_as_strike_and_retries(engine, S, monkeypatch):
 
 
 def test_engine_503_is_not_a_strike(engine, S, monkeypatch):
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_1_SEND_PROMPT", True)
     S.start("س")
     S.append_entry(LONG_RAW, model="m")
     calls = _install_post(monkeypatch, engine,

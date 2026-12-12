@@ -47,31 +47,88 @@ class Config:
     # ==============================================================
     # الترتيب = أولوية التجربة. القائمة الكاملة المسموح بها (بدون Lite نهائياً):
     _ALL_MODELS = [
-        "gemini-3.6-flash",       # الأساسي — الأثبت في الاختبار الميداني (6–8 ث، 200 OK) (20 طلب/مشروع)
-        "gemini-3.5-transcribe",  # محرك جوجل التخصصي للصوت، الأسرع (3–4 ث) ويدعم فصل المتحدثين عبر Interactions (25 طلب/مشروع)
+        "gemini-3.6-flash",       # #1 الأساسي — 100% لاتيني للمصطلحات الإنجليزية وفهم سياقي مصري عميق (20 طلب/مشروع)
+        "gemini-transcribe-1",    # #2 الاحتياطي السريع — جيل ASR الحديث عبر generateContent، أسرع 2x-28x (300 طلب/مشروع)
+        "gemini-3.5-transcribe",  # #3 الاحتياطي الثالث — محرك Interactions API التخصصي (25 طلب/مشروع)
         "gemini-3.8-flash",       # معطّل (انظر DISABLED_MODELS) — 503/Timeout متكرر مع الصوت بتاريخ 2026-10-23
     ]
 
-    # المرحلة 3: إعادة ترتيب أولوية الموديلات من البيئة دون لمس القائمة (قرار المالك — PHASE2-CLOSE §ج-4)
-    # MODELS_ORDER=gemini-3.5-transcribe,gemini-3.6-flash → المذكورون أولاً بترتيبهم، ثم الباقي بترتيبه الأصلي
-    # (حلقة عادية بدل comprehension لأن Python لا يرى متغيرات الكلاس داخل comprehension)
-    _order_env = [m.strip() for m in os.environ.get("MODELS_ORDER", "").split(",") if m.strip()]
+    # أسماء مختصرة لتسهيل التبديل المرن في MODELS_ORDER و/set models_order بدون حفظ أسماء طويلة
+    MODEL_ALIASES = {
+        "3.6": "gemini-3.6-flash",
+        "3.6-flash": "gemini-3.6-flash",
+        "flash": "gemini-3.6-flash",
+        "1": "gemini-transcribe-1",
+        "t1": "gemini-transcribe-1",
+        "transcribe-1": "gemini-transcribe-1",
+        "transcribe1": "gemini-transcribe-1",
+        "3.5": "gemini-3.5-transcribe",
+        "3.5-transcribe": "gemini-3.5-transcribe",
+        "3.8": "gemini-3.8-flash",
+        "3.8-flash": "gemini-3.8-flash",
+    }
+
+    # موديلات معطّلة مؤقتاً: لن تُجرَّب أبداً. يمكن تجاوزها عبر DISABLED_MODELS في البيئة، أو إعادة 3.8 بحذفه هنا فقط.
+    _disabled_env = os.environ.get("DISABLED_MODELS")
+    if _disabled_env is not None:
+        _dis_tokens = [x.strip().lower() for x in _disabled_env.replace(",", " ").split() if x.strip()]
+        if _dis_tokens in ([], ["none"], ["-"]):
+            DISABLED_MODELS = set()
+        else:
+            DISABLED_MODELS = {MODEL_ALIASES.get(t, t) for t in _dis_tokens}
+        del _dis_tokens
+    else:
+        DISABLED_MODELS = {"gemini-3.8-flash"}
+    del _disabled_env
+
+    @classmethod
+    def resolve_models_order(cls, order_spec=None, disabled=None):
+        """يفك اختصارات الموديلات (مثل 3.6,1,3.5 أو الأسماء الكاملة)، يتجاهل المجهول، ويكمل الباقي مع استبعاد المعطّل."""
+        all_models = list(cls._ALL_MODELS)
+        alias_map = dict(cls.MODEL_ALIASES)
+        dis_set = set(cls.DISABLED_MODELS if disabled is None else disabled)
+        if isinstance(order_spec, (list, tuple)):
+            raw_tokens = [str(x).strip() for x in order_spec if str(x).strip()]
+        else:
+            raw_tokens = [x.strip() for x in str(order_spec or "").replace(",", " ").split() if x.strip()]
+        reordered = []
+        for tok in raw_tokens:
+            canon = alias_map.get(tok.lower(), tok)
+            if canon in all_models and canon not in reordered:
+                reordered.append(canon)
+        for m in all_models:
+            if m not in reordered:
+                reordered.append(m)
+        return [m for m in reordered if m not in dis_set]
+
+    @classmethod
+    def apply_models_order(cls, order_spec):
+        """يبدّل ترتيب Config.MODELS لحظياً أثناء التشغيل دون إعادة تشغيل البوت."""
+        new_models = cls.resolve_models_order(order_spec)
+        cls.MODELS = new_models
+        return new_models
+
+    # المرحلة 3: إعادة ترتيب أولوية الموديلات من البيئة دون لمس القائمة (يدعم الأسماء الكاملة والاختصارات 3.6,1,3.5)
+    _order_env = [m.strip() for m in os.environ.get("MODELS_ORDER", "").replace(",", " ").split() if m.strip()]
     if _order_env:
         _reordered = []
-        for _m in _order_env:
+        for _tok in _order_env:
+            _m = MODEL_ALIASES.get(_tok.lower(), _tok)
             if _m in _ALL_MODELS and _m not in _reordered:
                 _reordered.append(_m)
         for _m in _ALL_MODELS:
             if _m not in _reordered:
                 _reordered.append(_m)
         _ALL_MODELS = _reordered
-        del _reordered, _m
+        del _reordered, _m, _tok
     del _order_env
-    # موديلات معطّلة مؤقتاً: لن تُجرَّب أبداً. لإعادة 3.8 احذفه من هنا فقط (سطر واحد).
-    DISABLED_MODELS = {"gemini-3.8-flash"}
 
-    # بروتوكول النقل للموديلات (generateContent الافتراضي، أو interactions للـ transcribe) (T9-A)
+    # بروتوكول النقل للموديلات:
+    # - generateContent الافتراضي (multimodal مثل 3.6-flash)
+    # - transcribe_config (generateContent + audioTranscriptionConfig مثل gemini-transcribe-1)
+    # - interactions (Interactions API مثل gemini-3.5-transcribe)
     MODEL_TRANSPORT = {
+        "gemini-transcribe-1": "transcribe_config",
         "gemini-3.5-transcribe": "interactions",
     }
 
@@ -82,13 +139,20 @@ class Config:
             MODELS.append(_m)
     del _m
 
-    # الكوتا اليومية المجانية لكل موديل لكل مشروع Google (من الاختبار الميداني — عدّلها لو غيّرت Google)
+    # الكوتا اليومية المجانية لكل موديل لكل مشروع Google (من الاختبار الميداني ووثائق AI Studio — عدّلها لو غيّرت Google)
     # ملاحظة: Google تحسب الكوتا لكل *مشروع* وليس لكل مفتاح — مفتاحان من نفس المشروع لا يضاعفان الرصيد.
     MODEL_DAILY_QUOTA = {
         "gemini-3.6-flash": 20,
+        "gemini-transcribe-1": int(os.environ.get("TRANSCRIBE_1_DAILY_QUOTA", "300") or 300),
         "gemini-3.5-transcribe": 25,
         "gemini-3.8-flash": 20,
     }
+    TRANSCRIBE_1_MODE = (os.environ.get("TRANSCRIBE_1_MODE", "VERBATIM").strip().upper() or "VERBATIM")
+    if TRANSCRIBE_1_MODE not in ("VERBATIM", "SMART"):
+        TRANSCRIBE_1_MODE = "VERBATIM"
+    TRANSCRIBE_1_SEND_PROMPT = os.environ.get("TRANSCRIBE_1_SEND_PROMPT", "0") in ("1", "true", "True")
+    TRANSCRIBE_1_CUSTOM_VOCAB = os.environ.get("TRANSCRIBE_1_CUSTOM_VOCAB", "1") in ("1", "true", "True")
+    TRANSCRIBE_1_VOCAB_MAX = int(os.environ.get("TRANSCRIBE_1_VOCAB_MAX", "400") or 400)
     # متى تتصفّر كوتا Google اليومية (منتصف الليل بتوقيت المحيط الهادئ) وبأي توقيت تُعرض الأوقات لك
     DAILY_RESET_TZ = os.environ.get("DAILY_RESET_TZ", "America/Los_Angeles")
     DISPLAY_TZ = os.environ.get("DISPLAY_TZ", "Africa/Cairo")

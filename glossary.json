@@ -375,7 +375,8 @@
       "patterns": [
         "جيت هاب",
         "جت هاب",
-        "جيتهاب"
+        "جيتهاب",
+        "جيتاب"
       ],
       "replacement": "GitHub",
       "kind": "spelling",
@@ -490,7 +491,8 @@
     {
       "patterns": [
         "برومبتات",
-        "برومتات"
+        "برومتات",
+        "برومطات"
       ],
       "replacement": "Prompts",
       "kind": "spelling",
@@ -2663,6 +2665,173 @@
       "note": "تصحيح وانك المفردة إلى Rank في المنظم فقط داخل سياق FUT/Rank/PS5 (شامل FUT/Champions بعد تطبيق القواعد الأطول)",
       "hits": 0,
       "created": "2026-12-07T09:50:00Z"
+    },
+    {
+      "id": "g_142",
+      "patterns": [
+        "ريستارت"
+      ],
+      "replacement": "restart",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تغطية تعريب الموديلات الصوتية (T1 و3.5) لكلمة restart",
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_143",
+      "patterns": [
+        "توبيك",
+        "توبك"
+      ],
+      "replacement": "topic",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تغطية تعريب الموديلات الصوتية لكلمة topic",
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_144",
+      "patterns": [
+        "تنكيح"
+      ],
+      "replacement": "تنقيح",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تصحيح إملائي: التنكيح ← التنقيح المرصود في 3.5-transcribe",
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_145",
+      "patterns": [
+        "فلاش لايت",
+        "فلاشلايت",
+        "Flashlight"
+      ],
+      "replacement": "Flash-Lite",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "كشاف",
+            "نور",
+            "بطارية",
+            "موبايل",
+            "تلفون"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "حماية موديل Flash-Lite من الخلط السمعي مع Flashlight",
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_146",
+      "patterns": [
+        "كلود كود",
+        "كلاود كود"
+      ],
+      "replacement": "Claude Code",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_147",
+      "patterns": [
+        "كيرسر",
+        "كورسور",
+        "كيرسور"
+      ],
+      "replacement": "Cursor",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "ماوس",
+            "مؤشر",
+            "شاشة"
+          ],
+          "then": "skip"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_148",
+      "patterns": [
+        "ان ايت ان",
+        "إن إيت إن",
+        "ان ثمانية ان",
+        "ان 8 ان"
+      ],
+      "replacement": "n8n",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_149",
+      "patterns": [
+        "فايب كودينج",
+        "فايب كودنج"
+      ],
+      "replacement": "Vibe Coding",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_150",
+      "patterns": [
+        "واتساب",
+        "واتس اب"
+      ],
+      "replacement": "WhatsApp",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_151",
+      "patterns": [
+        "جينيص",
+        "جين سبارك",
+        "جينسبارك"
+      ],
+      "replacement": "genspark",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-13T01:30:00Z"
     }
   ]
 }
