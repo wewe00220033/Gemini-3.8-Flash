@@ -425,6 +425,15 @@ def main():
     except Exception as e:
         print(f"⚠️ تجاوزات الإعدادات: {e}")
 
+    try:
+        import settings as _s
+        _env_ord = os.environ.get("MODELS_ORDER", "").strip()
+        _set_ord = _s.get("models_order")
+        _src = f"تجاوز settings.json" if _set_ord else (f"env MODELS_ORDER={_env_ord}" if _env_ord else "الافتراضي")
+        print(f"🛡️ سلسلة التفريغ النشطة: {key_manager.models_chain_text()} (المصدر: {_src})")
+    except Exception:
+        pass
+
     # التحقق من وجود واجهة فعالة واحدة على الأقل قبل بدء أي خدمة أو نبض
     if not bot_token and not getattr(Config, "WEB_ENABLED", False):
         print("❌ خطأ إعداد قاتل: TELEGRAM_BOT_TOKEN مفقود وخادم الويب معطّل (WEB_ENABLED=0) — توقف فوري بكود 2.")
