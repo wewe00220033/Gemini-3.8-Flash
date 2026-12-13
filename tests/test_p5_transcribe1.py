@@ -22,6 +22,7 @@ def test_default_model_order_and_short_aliases(fresh_env, monkeypatch):
     monkeypatch.delenv("HYDROGEN_THINKING_LEVEL", raising=False)
     monkeypatch.delenv("GEMINI_CONNECT_TIMEOUT", raising=False)
     importlib.reload(config)
+    importlib.reload(panel)
     assert config.Config.MODELS == [
         "gemini-4-hydrogen",
         "gemini-3.6-flash",
@@ -33,8 +34,8 @@ def test_default_model_order_and_short_aliases(fresh_env, monkeypatch):
     assert config.Config.MODEL_TRANSPORT["gemini-transcribe-1"] == "transcribe_config"
     assert config.Config.GEMINI_CONNECT_TIMEOUT == 30
     assert config.Config.MODEL_THINKING_LEVEL == {}
-    assert config.Config.HYDROGEN_THINKING_MODE == "auto"
-    assert panel.current_setting("hydrogen_thinking") == "auto"
+    assert config.Config.HYDROGEN_THINKING_MODE == "medium"
+    assert panel.current_setting("hydrogen_thinking") == "medium"
 
     # اختصارات MODELS_ORDER (بما فيها 4h) ومستوى تفكير Hydrogen تعمل فوراً
     monkeypatch.setenv("MODELS_ORDER", "1,4h,3.6,3.5")
@@ -60,6 +61,9 @@ def test_dynamic_hybrid_hydrogen_thinking_levels(fresh_env, monkeypatch):
     transcriber.key_manager = fresh_env.key_manager
     transcriber.model_circuit = model_state.model_circuit
     transcriber.clear_hydrogen_slowdown()
+    # الوضع الافتراضي الجديد يثبت MEDIUM للكل
+    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15) == "MEDIUM"
+    assert transcriber.select_hydrogen_thinking(2 * 1024 * 1024, duration_sec=240) == "MEDIUM"
     config.Config.apply_hydrogen_thinking("auto")
 
     # 1) قصير → HIGH · متوسط → MEDIUM · طويل → LOW
