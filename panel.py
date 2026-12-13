@@ -33,6 +33,8 @@ SET_WHITELIST = {
     "panel_page_size":          ("int", (3, 10), "عناصر الصفحة في اللوحة"),
     "retry_budget_seconds":     ("int", (10, 300), "ميزانية إعادة المحاولة (ث)"),
     "model_503_key_hops":       ("int", (0, 10), "قفزات المفاتيح عند 503"),
+    "hedge_enabled":            ("bool", None, "سباق احتياطي"),
+    "hedge_after_seconds":      ("int", (3, 120), "السباق بعد (ث)"),
     "backup_weekly_day":        ("choice", ("mon", "tue", "wed", "thu", "fri", "sat", "sun"), "يوم النسخة الأسبوعية"),
     "notify_on_start":          ("bool", None, "إشعار عند الإقلاع"),
     "progress_after_seconds":   ("int", (0, 120), "رسالة «جارٍ» بعد (ث)"),
@@ -55,6 +57,7 @@ SET_CONFIG_ATTR = {
     "transcribe_prompt": "TRANSCRIBE_1_SEND_PROMPT",
     "log_retention_days": "LOG_RETENTION_DAYS", "panel_page_size": "PANEL_PAGE_SIZE",
     "retry_budget_seconds": "RETRY_BUDGET_SECONDS", "model_503_key_hops": "MODEL_503_KEY_HOPS",
+    "hedge_enabled": "HEDGE_ENABLED", "hedge_after_seconds": "HEDGE_AFTER_SEC",
     "backup_weekly_day": "BACKUP_WEEKLY_DAY", "notify_on_start": "NOTIFY_ON_START",
     "progress_after_seconds": "PROGRESS_AFTER_SECONDS",
 }

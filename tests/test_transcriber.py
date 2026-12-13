@@ -455,6 +455,77 @@ def test_dynamic_hybrid_e2e_tiers_and_slowdown_heal(engine, monkeypatch):
     assert m_back == M1 and i_back["thinking_level"] == "HIGH"
 
 
+def test_hedge_wins_when_primary_slow(engine, monkeypatch):
+    import threading
+    import time as _t
+
+    engine.key_manager.add_key(VALID_A, "A")
+    monkeypatch.setattr(engine.Config, "HEDGE_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(engine.Config, "HEDGE_AFTER_SEC", 0.2)
+    monkeypatch.setattr(engine.Config, "HEDGE_PER_MIN_SEC", 0.0)
+    gate = threading.Event()
+
+    def handler(c):
+        if M1 in c["url"]:
+            gate.wait(3.0)
+            return ok_text("بطيء")
+        if M3 in c["url"]:
+            return ok_transcription("سباق")
+        return ok_text("أخرى")
+
+    _install_post(monkeypatch, engine, handler)
+    t0 = _t.monotonic()
+    try:
+        text, model, _k, info = engine.transcribe_audio_bytes_ex(b"abc")
+    finally:
+        gate.set()
+    dt = _t.monotonic() - t0
+    assert text == "سباق"
+    assert model == M3
+    assert info.get("hedge") == "won"
+    assert dt < 2.5
+    assert engine._is_hydrogen_slow() is True
+
+
+def test_hedge_not_fired_when_primary_fast(engine, monkeypatch):
+    engine.key_manager.add_key(VALID_A, "A")
+    monkeypatch.setattr(engine.Config, "HEDGE_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(engine.Config, "HEDGE_AFTER_SEC", 0.5)
+    monkeypatch.setattr(engine.Config, "HEDGE_PER_MIN_SEC", 0.0)
+    calls = _install_post(monkeypatch, engine, lambda c: ok_text("سريع"))
+    text, model, _k, info = engine.transcribe_audio_bytes_ex(b"abc")
+    assert text == "سريع" and model == M1
+    assert len(calls) == 1
+    assert "hedge" not in info
+
+
+def test_hedge_failure_falls_back_to_primary_result(engine, monkeypatch):
+    import threading
+
+    engine.key_manager.add_key(VALID_A, "A")
+    monkeypatch.setattr(engine.Config, "HEDGE_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(engine.Config, "HEDGE_AFTER_SEC", 0.15)
+    monkeypatch.setattr(engine.Config, "HEDGE_PER_MIN_SEC", 0.0)
+    gate = threading.Event()
+
+    def handler(c):
+        if M1 in c["url"]:
+            gate.wait(0.6)
+            return ok_text("نجح الأساسي")
+        if M3 in c["url"]:
+            return _err(503, "busy", "UNAVAILABLE")
+        return ok_text("أخرى")
+
+    _install_post(monkeypatch, engine, handler)
+    try:
+        text, model, _k, info = engine.transcribe_audio_bytes_ex(b"abc")
+    finally:
+        gate.set()
+    assert text == "نجح الأساسي"
+    assert model == M1
+    assert info.get("hedge") == "lost"
+
+
 # ---------- الشفافية ----------
 def test_ex_returns_elapsed_and_attempts(engine, monkeypatch):
     engine.key_manager.add_key(VALID_A, "A")

@@ -19,6 +19,7 @@ Failover v2 (مرحلة 2 — مواصفة 04 §2):
 
 import os
 import re
+import sys
 import threading
 import time
 import base64
@@ -89,7 +90,24 @@ def transcribe_audio_bytes(audio_bytes, mime_type="audio/mp4", duration_sec=None
 
 
 def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=None):
-    """نفس transcribe_audio_bytes + قاموس info: {elapsed, skipped:[...], attempts:n}."""
+    """نفس transcribe_audio_bytes + قاموس info: {elapsed, skipped:[...], attempts:n, hedge?}."""
+    try:
+        return _transcribe_ex_impl(audio_bytes, mime_type, duration_sec=duration_sec)
+    except _HedgeWin as hw:
+        key_manager.record_success(hw.key_str, model=hw.model)
+        model_circuit.mark_success(hw.model)
+        if hw.primary_model == "gemini-4-hydrogen":
+            record_hydrogen_slowdown()          # الفويس الجاي يبدأ بمستوى تفكير أخف
+        hw.info["elapsed"] = round(time.time() - hw.started, 1)
+        hw.info["thinking_level"] = None
+        hw.info["hedge"] = "won"
+        _session_record_success(used_context=hw.used_ctx)
+        print(f"🏁 [hedge] {_short(hw.model)} سبق [{_short(hw.primary_model or '?')}] — {hw.info['elapsed']} ث إجمالي")
+        return hw.att.text, hw.model, hw.key_name, hw.info
+
+
+def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
+    """التنفيذ الداخلي لـ transcribe_audio_bytes_ex مع السباق الاحتياطي."""
     if not audio_bytes:
         raise ValueError("بيانات الصوت فارغة!")
     if not key_manager.data.get("keys"):
@@ -111,6 +129,76 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
     max_hops = max(0, int(getattr(Config, "MODEL_503_KEY_HOPS", 2)))
     ladder = getattr(Config, "MODEL_PAUSE_LADDER_5XX", None) or (Config.MODEL_PAUSE_ON_5XX,)
 
+    hedge_model = str(getattr(Config, "HEDGE_MODEL", "gemini-transcribe-1") or "")
+    hs = {"call": None, "key": None, "at": None, "tried": False, "logged": False, "primary": None}
+    if hedge_enabled() and hedge_model in Config.MODELS and Config.MODELS and Config.MODELS[0] != hedge_model:
+        hs["at"] = started + hedge_delay_sec(len(audio_bytes), duration_sec)
+    wake = threading.Event()
+    job_id = getattr(_current_job, "job_id", None)
+    hedge_timeout = (Config.GEMINI_CONNECT_TIMEOUT, dynamic_read_timeout(len(audio_bytes), duration_sec=duration_sec))
+
+    def _hedge_start():
+        hs["tried"] = True
+        if model_circuit.remaining(hedge_model):
+            return
+        max_dur = effective_max_audio_duration_sec(hedge_model)
+        if duration_sec and max_dur and duration_sec > max_dur:
+            return
+        keys_h = key_manager.get_active_keys(model=hedge_model)
+        if not keys_h:
+            return
+        k_str, k_name = keys_h[0].get("key"), keys_h[0].get("name", "Project")
+        p_h = _build_payload(b64_data, mime_type, hedge_model, context_text=ctx["text"])
+        hs["key"] = (k_str, k_name)
+        info["hedge"] = "fired"
+        print(f"🏁 [hedge] الأساسي متأخر {int(time.time() - started)} ث — سباق موازٍ على [{_short(hedge_model)}] [{k_name}]")
+        hs["call"] = _BgCall(lambda: _attempt(hedge_model, k_str, p_h, hedge_timeout), wake, job_id)
+
+    def _hedge_check():
+        c = hs["call"]
+        if c is None or hs["logged"] or not c.done.is_set():
+            return
+        hs["logged"] = True
+        att_h = c.result
+        k_str, k_name = hs["key"]
+        info["attempts"] += 1
+        model_circuit.record_attempt(hedge_model, k_name, att_h.outcome, att_h.elapsed)
+        _log_attempt(hedge_model, k_name, att_h, thinking_level="HEDGE")
+        if att_h.outcome == SUCCESS and (att_h.text or "").strip():
+            raise _HedgeWin(att_h, hedge_model, k_str, k_name, info, started, bool(ctx["text"]), hs["primary"])
+        info["hedge"] = "lost"
+
+    def _call(model, key_str, payload, req_timeout):
+        """_attempt مع السباق الاحتياطي: الأساسي في الخلفية، ولو اتأخر يبدأ HEDGE_MODEL موازياً — أول نجاح يكسب."""
+        _hedge_check()
+        if hs["at"] is None:
+            return _attempt(model, key_str, payload, req_timeout)
+        if model == hedge_model:
+            c = hs["call"]
+            if c is not None and not c.done.is_set():
+                c.done.wait(timeout=float(hedge_timeout[0]) + float(hedge_timeout[1]) + 5)
+            _hedge_check()
+            return _attempt(model, key_str, payload, req_timeout)
+        hs["primary"] = model
+        primary = _BgCall(lambda: _attempt(model, key_str, payload, req_timeout), wake, job_id)
+        while True:
+            _hedge_check()
+            if primary.done.is_set():
+                return primary.result
+            now = time.time()
+            if not hs["tried"] and now >= hs["at"]:
+                _hedge_start()
+                continue
+            w = 0.25 if hs["tried"] else max(0.05, min(0.25, hs["at"] - now))
+            wake.wait(w)
+            wake.clear()
+
+    def _hedge_final_wait():
+        c = hs["call"]
+        if c is not None and not c.done.is_set():
+            c.done.wait(timeout=float(hedge_timeout[0]) + float(hedge_timeout[1]) + 5)
+        _hedge_check()
+
     def _done(att, model, key_str, key_name, thinking_level=None):
         key_manager.record_success(key_str, model=model)
         model_circuit.mark_success(model)          # يصفّر عداد ضربات 5xx للموديل
@@ -122,7 +210,7 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
         return att.text, model, key_name, info
 
     def _try(model, key_str, key_name, payload, req_timeout, thinking_level=None):
-        att = _attempt(model, key_str, payload, req_timeout)
+        att = _call(model, key_str, payload, req_timeout)
         info["attempts"] += 1
         model_circuit.record_attempt(model, key_name, att.outcome, att.elapsed)
         _log_attempt(model, key_name, att, thinking_level=thinking_level)
@@ -223,7 +311,7 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
                 if down_groups and group in down_groups:
                     continue         # شقيق في مشروع رجّع 503 الآن — بلا فايدة (نفس الحمل)
 
-                att = _attempt(model, key_str, payload, req_timeout)
+                att = _call(model, key_str, payload, req_timeout)
                 info["attempts"] += 1
                 model_circuit.record_attempt(model, key_name, att.outcome, att.elapsed)
                 _log_attempt(model, key_name, att, thinking_level=model_thinking)
@@ -235,7 +323,7 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
                         raise RuntimeError(_NETWORK_MSG)
                     network_retries += 1
                     time.sleep(1)
-                    att = _attempt(model, key_str, payload, req_timeout)
+                    att = _call(model, key_str, payload, req_timeout)
                     info["attempts"] += 1
                     model_circuit.record_attempt(model, key_name, att.outcome, att.elapsed)
                     _log_attempt(model, key_name, att, thinking_level=model_thinking)
@@ -279,14 +367,17 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
                 elif att.outcome == MODEL_DOWN:
                     saw_transient = True
                     down_groups.add(group)
-                    # 04 §2.1: قبل قفل الموديل جرّب مفتاحاً من مشروع مختلف (حتى MODEL_503_KEY_HOPS)
+                    # 04 §2.1: قبل قفل الموديل جرّب مفتاحاً من مشروع مختلف فقط إذا كان 503 سريعاً (≤ MODEL_503_FAST_HOP_SEC)
                     has_alt = any(_group_of(k) not in down_groups for k in keys[idx + 1:])
-                    if hops_used < max_hops and has_alt:
+                    fast_503 = float(att.elapsed or 0.0) <= float(getattr(Config, "MODEL_503_FAST_HOP_SEC", 3.0))
+                    if hops_used < max_hops and has_alt and fast_503:
                         hops_used += 1
                         info["hops"] += 1
                         reasons[model] = f"Google مزدحمة ({att.status}) — جرّبنا مشروعاً آخر"
                         print(f"↪️ [{_short(model)}] 503 على [{key_name}] — قفزة {hops_used}/{max_hops} لمفتاح من مشروع آخر")
                         continue
+                    if has_alt and not fast_503:
+                        print(f"⏭️ [{_short(model)}] 503 بطيء ({att.elapsed:.1f} ث) — ضغط على الموديل نفسه، بلا قفز مفاتيح")
                     # 04 §2.2: كل المشاريع المتاحة (حتى الحد) 503 → قفل متدرج 20/45/90/180
                     locked = model_circuit.strike_5xx(model, ladder, str(att.status or "5xx"))
                     reasons[model] = f"Google مزدحمة ({att.status}) — مقفول {_fmt_wait(locked)}"
@@ -307,9 +398,14 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
             print(f"⏳ ميزانية المحاولة ({int(budget)} ث) لا تكفي لانتظار فتح القاطع — تأجيل للطابور.")
             break
         print(f"⏳ كل الموديلات مزدحمة مؤقتاً — جولة {rnd + 2}/{rounds} بعد {wait} ث (أقرب فتح قاطع)...")
-        time.sleep(wait)
+        if hs["call"] is not None and not hs["call"].done.is_set():
+            hs["call"].done.wait(timeout=wait)
+            _hedge_check()
+        else:
+            time.sleep(wait)
         info["waited"] += wait
 
+    _hedge_final_wait()
     info["elapsed"] = round(time.time() - started, 1)
     msg = _final_message(reasons, last, tried_any=info["attempts"] > 0)
     wait_s, kind = _deferral(reasons, tried_any=info["attempts"] > 0)
@@ -715,6 +811,54 @@ def select_hydrogen_thinking(size_bytes, duration_sec=None, *, has_context=False
 
     idx = min(2, idx + pressure)
     return _HYBRID_THINKING_LEVELS[idx]
+
+
+class _HedgeWin(Exception):
+    """يُرفع داخلياً عند فوز السباق الاحتياطي — يلتقطه transcribe_audio_bytes_ex فقط."""
+    def __init__(self, att, model, key_str, key_name, info, started, used_ctx, primary_model):
+        super().__init__("hedge won")
+        self.att, self.model, self.key_str, self.key_name = att, model, key_str, key_name
+        self.info, self.started, self.used_ctx, self.primary_model = info, started, used_ctx, primary_model
+
+
+class _BgCall:
+    """نداء خلفي daemon (لا يعطّل إيقاف العملية) + Event اكتمال + إيقاظ مشترك."""
+    def __init__(self, fn, wake, job_id=None):
+        self.done = threading.Event()
+        self.result = None
+        def _run():
+            set_current_job(job_id)
+            try:
+                self.result = fn()
+            except Exception as e:  # pragma: no cover
+                self.result = Attempt(NETWORK, detail=f"bg: {e}"[:100])
+            finally:
+                self.done.set()
+                wake.set()
+        threading.Thread(target=_run, daemon=True, name="tx-bg").start()
+
+
+def hedge_enabled():
+    if not getattr(Config, "HEDGE_ENABLED", True):
+        return False
+    if ("PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules) and not getattr(Config, "HEDGE_ALLOW_IN_TESTS", False):
+        return False
+    return True
+
+
+def hedge_delay_sec(size_bytes, duration_sec=None):
+    base = float(getattr(Config, "HEDGE_AFTER_SEC", 12))
+    per_min = float(getattr(Config, "HEDGE_PER_MIN_SEC", 2))
+    cap = float(getattr(Config, "HEDGE_MAX_AFTER_SEC", 40))
+    minutes = None
+    try:
+        if duration_sec and float(duration_sec) > 0:
+            minutes = float(duration_sec) / 60.0
+    except (TypeError, ValueError):
+        minutes = None
+    if minutes is None:
+        minutes = max(0, int(size_bytes or 0)) / (480 * 1024)
+    return max(0.0, min(cap, base + per_min * minutes))
 
 
 def _build_payload(b64_data, mime_type, model=None, context_text="", thinking_level=None):

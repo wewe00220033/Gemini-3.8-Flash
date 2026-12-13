@@ -131,6 +131,24 @@ def test_503_hops_bounded_by_config_then_graded_lock(engine, monkeypatch):
     assert engine.model_circuit.strikes(M1) == 1
 
 
+def test_slow_503_skips_key_hops_and_moves_to_next_model(engine, monkeypatch):
+    km = engine.key_manager
+    km.add_key(VALID_A, "A")
+    km.add_key(VALID_B, "B")
+
+    def handler(c):
+        if c["model"] == M1:
+            engine._ft.now += 6.0   # 503 بطيء (> MODEL_503_FAST_HOP_SEC=3ث) → ضغط على الموديل نفسه
+            return R503
+        return ok("ok")
+
+    calls = _install_post(monkeypatch, engine, handler)
+    text, model, _ = engine.transcribe_audio_bytes(b"abc")
+    assert text == "ok" and model == M2
+    assert len([c for c in calls if c["model"] == M1]) == 1, "لا قفز مفاتيح بعد 503 بطيء"
+    assert engine.model_circuit.strikes(M1) == 1
+
+
 # ----------------------------------------------------------------------
 # 2. السلم المتدرج 20/45/90/180 + تصفير عند النجاح
 # ----------------------------------------------------------------------

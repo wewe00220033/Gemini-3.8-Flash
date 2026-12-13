@@ -244,6 +244,17 @@ class Config:
     MODEL_503_KEY_HOPS = int(os.environ.get("MODEL_503_KEY_HOPS", "2"))
     # ميزانية زمنية كلية للمحاولة الواحدة؛ بعدها → تأجيل في الطابور (DeferredError) بدل الدوران
     RETRY_BUDGET_SECONDS = int(os.environ.get("RETRY_BUDGET_SECONDS", "45"))
+    # 503 «بطيء» (> هذه الثواني) = ضغط على الموديل نفسه في كل المشاريع → لا قفز بين المفاتيح، قفل متدرج فوراً
+    MODEL_503_FAST_HOP_SEC = float(os.environ.get("MODEL_503_FAST_HOP_SEC", "3"))
+    # السباق الاحتياطي (Hedged Request): لو الأساسي اتأخر، نشغّل HEDGE_MODEL بالتوازي وأول نجاح يكسب
+    HEDGE_ENABLED = os.environ.get("HEDGE_ENABLED", "1") not in ("0", "false", "False", "")
+    _hm = os.environ.get("HEDGE_MODEL", "gemini-transcribe-1").strip() or "gemini-transcribe-1"
+    HEDGE_MODEL = MODEL_ALIASES.get(_hm.lower(), _hm)
+    del _hm
+    HEDGE_AFTER_SEC = float(os.environ.get("HEDGE_AFTER_SEC", "12"))
+    HEDGE_PER_MIN_SEC = float(os.environ.get("HEDGE_PER_MIN_SEC", "2"))
+    HEDGE_MAX_AFTER_SEC = float(os.environ.get("HEDGE_MAX_AFTER_SEC", "40"))
+    HEDGE_ALLOW_IN_TESTS = False              # الاختبارات فقط (مثل VAD_ALLOW_IN_TESTS)
     # حفظ القاطع على القرص حتى لا نضرب موديلاً نعلم أنه مقفول بعد إعادة التشغيل (04 §2.5)
     CIRCUIT_FILE = os.path.join(DATA_DIR, "state", "circuit.json")
     # مجموعات المشاريع: project_group صريح → وسم project → كل مفتاح مجموعة مستقلة؛ دمج تلقائي عند 429 يومي متزامن
