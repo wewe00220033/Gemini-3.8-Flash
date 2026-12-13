@@ -19,36 +19,46 @@ import transcriber
 
 def test_default_model_order_and_short_aliases(fresh_env, monkeypatch):
     monkeypatch.delenv("MODELS_ORDER", raising=False)
+    monkeypatch.delenv("HYDROGEN_THINKING_LEVEL", raising=False)
+    monkeypatch.delenv("GEMINI_CONNECT_TIMEOUT", raising=False)
     importlib.reload(config)
     assert config.Config.MODELS == [
+        "gemini-4-hydrogen",
         "gemini-3.6-flash",
         "gemini-transcribe-1",
         "gemini-3.5-transcribe",
     ]
+    assert config.Config.MODEL_DAILY_QUOTA["gemini-4-hydrogen"] == 20
     assert config.Config.MODEL_DAILY_QUOTA["gemini-transcribe-1"] == 300
     assert config.Config.MODEL_TRANSPORT["gemini-transcribe-1"] == "transcribe_config"
+    assert config.Config.GEMINI_CONNECT_TIMEOUT == 30
+    assert config.Config.MODEL_THINKING_LEVEL == {}
 
-    # اختصارات MODELS_ORDER تعمل فوراً
-    monkeypatch.setenv("MODELS_ORDER", "1,3.6,3.5")
+    # اختصارات MODELS_ORDER (بما فيها 4h) ومستوى تفكير Hydrogen تعمل فوراً
+    monkeypatch.setenv("MODELS_ORDER", "1,4h,3.6,3.5")
+    monkeypatch.setenv("HYDROGEN_THINKING_LEVEL", "low")
     importlib.reload(config)
     assert config.Config.MODELS == [
         "gemini-transcribe-1",
+        "gemini-4-hydrogen",
         "gemini-3.6-flash",
         "gemini-3.5-transcribe",
     ]
+    assert config.Config.MODEL_THINKING_LEVEL == {"gemini-4-hydrogen": "LOW"}
 
 
 def test_runtime_hot_swap_models_order_and_t1_settings_persist(fresh_env):
     settings.reset_cache()
     ok, val = panel.validate_setting("models_order", "1,3.5,3.6")
     assert ok is True
-    assert val == "gemini-transcribe-1,gemini-3.5-transcribe,gemini-3.6-flash"
+    assert val == "gemini-transcribe-1,gemini-3.5-transcribe,gemini-3.6-flash,gemini-4-hydrogen"
     _old, new = panel.apply_setting("models_order", val)
-    assert "transcribe-1,3.5-transcribe,3.6-flash" == new
+    assert "transcribe-1,3.5-transcribe,3.6-flash,4-hydrogen" == new
     assert config.Config.MODELS == [
         "gemini-transcribe-1",
         "gemini-3.5-transcribe",
         "gemini-3.6-flash",
+        "gemini-4-hydrogen",
     ]
 
     ok_bad, _msg = panel.validate_setting("models_order", "unknown_x,fake_y")
@@ -59,14 +69,27 @@ def test_runtime_hot_swap_models_order_and_t1_settings_persist(fresh_env):
     panel.apply_setting("transcribe_mode", m_val)
     assert config.Config.TRANSCRIBE_1_MODE == "SMART"
 
-    # محاكاة إعادة إقلاع: settings.json يعيد الترتيب والوضع تلقائياً
-    config.Config.MODELS = ["gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"]
+    ok_h, h_val = panel.validate_setting("hydrogen_thinking", "LOW")
+    assert ok_h and h_val == "low"
+    panel.apply_setting("hydrogen_thinking", h_val)
+    assert config.Config.MODEL_THINKING_LEVEL.get("gemini-4-hydrogen") == "LOW"
+
+    # محاكاة إعادة إقلاع: settings.json يعيد الترتيب والوضع والتفكير تلقائياً
+    config.Config.MODELS = ["gemini-4-hydrogen", "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"]
     config.Config.TRANSCRIBE_1_MODE = "VERBATIM"
+    config.Config.MODEL_THINKING_LEVEL = {}
     settings.reset_cache()
     applied = panel.apply_persisted_overrides()
-    assert applied >= 2
+    assert applied >= 3
     assert config.Config.MODELS[0] == "gemini-transcribe-1"
     assert config.Config.TRANSCRIBE_1_MODE == "SMART"
+    assert config.Config.MODEL_THINKING_LEVEL.get("gemini-4-hydrogen") == "LOW"
+
+    # العودة إلى default تُزيل التجاوز من MODEL_THINKING_LEVEL
+    ok_d, d_val = panel.validate_setting("hydrogen_thinking", "default")
+    assert ok_d and d_val == "default"
+    panel.apply_setting("hydrogen_thinking", d_val)
+    assert "gemini-4-hydrogen" not in config.Config.MODEL_THINKING_LEVEL
 
 
 def test_transcriber_multipart_extract_and_diarization(fresh_env):

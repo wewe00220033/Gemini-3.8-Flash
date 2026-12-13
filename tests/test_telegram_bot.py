@@ -264,7 +264,7 @@ def test_status_shows_circuit_state_and_recent_attempts(bot):
 def test_help_mentions_reset_and_generated_models(bot):
     tb, _ = bot
     h = tb._help_text()
-    assert "/reset" in h and "3.6 Flash ➔" in h and ("transcribe-1" in h or "Transcribe 1" in h) and "3.5 Transcribe" in h and "3.8 Flash ➔" not in h
+    assert "/reset" in h and "4-hydrogen ➔ 3.6 Flash ➔" in h and ("transcribe-1" in h or "Transcribe 1" in h) and "3.5 Transcribe" in h and "3.8 Flash ➔" not in h
 
 
 def test_progress_keeper_sends_and_deletes_progress_message(bot, monkeypatch):

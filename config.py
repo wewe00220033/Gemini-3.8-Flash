@@ -47,14 +47,20 @@ class Config:
     # ==============================================================
     # الترتيب = أولوية التجربة. القائمة الكاملة المسموح بها (بدون Lite نهائياً):
     _ALL_MODELS = [
-        "gemini-3.6-flash",       # #1 الأساسي — 100% لاتيني للمصطلحات الإنجليزية وفهم سياقي مصري عميق (20 طلب/مشروع)
-        "gemini-transcribe-1",    # #2 الاحتياطي السريع — جيل ASR الحديث عبر generateContent، أسرع 2x-28x (300 طلب/مشروع)
-        "gemini-3.5-transcribe",  # #3 الاحتياطي الثالث — محرك Interactions API التخصصي (25 طلب/مشروع)
-        "gemini-3.8-flash",       # معطّل (انظر DISABLED_MODELS) — 503/Timeout متكرر مع الصوت بتاريخ 2026-10-23
+        "gemini-4-hydrogen",      # #1 الأذكى والأسرع دلالياً (2.35ث–28.3ث) ويدعم low للسرعة الفائقة (8.7ث/6د)
+        "gemini-3.6-flash",       # #2 ثابت في المصطلحات الإنجليزية خاصة Shalaby (20 طلب/مشروع)
+        "gemini-transcribe-1",    # #3 الاحتياطي السريع — 0.8ث–11.6ث عبر generateContent (300 طلب/مشروع)
+        "gemini-3.5-transcribe",  # #4 الاحتياطي القديم — عبر Interactions API (25 طلب/مشروع)
+        "gemini-3.8-flash",       # معطّل (انظر DISABLED_MODELS) — 503/Timeout متكرر مع الصوت (40ث على 5ث + Timeout 90ث)
     ]
 
     # أسماء مختصرة لتسهيل التبديل المرن في MODELS_ORDER و/set models_order بدون حفظ أسماء طويلة
     MODEL_ALIASES = {
+        "4h": "gemini-4-hydrogen",
+        "4-hydrogen": "gemini-4-hydrogen",
+        "hydrogen": "gemini-4-hydrogen",
+        "h": "gemini-4-hydrogen",
+        "4": "gemini-4-hydrogen",
         "3.6": "gemini-3.6-flash",
         "3.6-flash": "gemini-3.6-flash",
         "flash": "gemini-3.6-flash",
@@ -142,6 +148,7 @@ class Config:
     # الكوتا اليومية المجانية لكل موديل لكل مشروع Google (من الاختبار الميداني ووثائق AI Studio — عدّلها لو غيّرت Google)
     # ملاحظة: Google تحسب الكوتا لكل *مشروع* وليس لكل مفتاح — مفتاحان من نفس المشروع لا يضاعفان الرصيد.
     MODEL_DAILY_QUOTA = {
+        "gemini-4-hydrogen": int(os.environ.get("HYDROGEN_DAILY_QUOTA", "20") or 20),
         "gemini-3.6-flash": 20,
         "gemini-transcribe-1": int(os.environ.get("TRANSCRIBE_1_DAILY_QUOTA", "300") or 300),
         "gemini-3.5-transcribe": 25,
@@ -211,7 +218,7 @@ class Config:
     #   read_timeout = min(MAX, BASE + PER_MB × حجم_الملف_بالميجا)
     #   مثال: 770KB → ~21 ث ؛ 5MB → ~55 ث ؛ 20MB → 90 ث (السقف)
     # ------------------------------------------------------------------
-    GEMINI_CONNECT_TIMEOUT = int(os.environ.get("GEMINI_CONNECT_TIMEOUT", "10"))          # فتح الاتصال — لو فشل = مشكلة شبكة من السيرفر
+    GEMINI_CONNECT_TIMEOUT = int(os.environ.get("GEMINI_CONNECT_TIMEOUT", "30"))          # فتح الاتصال والرفع — 30ث تحمي ملفات ≥3MB من WriteTimeout عند تذبذب الشبكة
     GEMINI_READ_TIMEOUT_BASE = int(os.environ.get("GEMINI_READ_TIMEOUT_BASE", "30"))
     GEMINI_READ_TIMEOUT_PER_MB = int(os.environ.get("GEMINI_READ_TIMEOUT_PER_MB", "8"))
     GEMINI_READ_TIMEOUT_MAX = int(os.environ.get("GEMINI_READ_TIMEOUT_MAX", "90"))         # (توافق) = سقف الملفات الصغيرة
@@ -336,9 +343,25 @@ class Config:
     TRANSIENT_RETRY_ROUNDS = 2           # إجمالي 3 جولات كحد أقصى
     TRANSIENT_RETRY_BACKOFF = (2, 4)     # حد أدنى للانتظار بين الجولات
 
-    # (اختياري — فاضي افتراضياً) مستوى التفكير لكل موديل: MINIMAL | LOW | MEDIUM | HIGH
-    # يُرسل فقط للموديلات المذكورة هنا. قرار المالك: نسيبه على الافتراضي (MEDIUM) لأعلى دقة في العامية.
+    # (اختياري — فاضي افتراضياً) مستوى التفكير لكل موديل: LOW | MEDIUM | HIGH | XHIGH
+    # يُرسل فقط للموديلات المذكورة هنا (أو عند ضبط HYDROGEN_THINKING_LEVEL / /set hydrogen_thinking).
     MODEL_THINKING_LEVEL = {}
+    _h_lvl = os.environ.get("HYDROGEN_THINKING_LEVEL", "").strip().upper()
+    if _h_lvl in ("LOW", "MEDIUM", "HIGH", "XHIGH"):
+        MODEL_THINKING_LEVEL["gemini-4-hydrogen"] = _h_lvl
+    del _h_lvl
+
+    @classmethod
+    def apply_hydrogen_thinking(cls, level):
+        """يضبط مستوى تفكير gemini-4-hydrogen لحظياً ('default' يعيده للافتراضي)."""
+        v = str(level or "").strip().upper()
+        updated = dict(getattr(cls, "MODEL_THINKING_LEVEL", {}) or {})
+        if v in ("LOW", "MEDIUM", "HIGH", "XHIGH"):
+            updated["gemini-4-hydrogen"] = v
+        else:
+            updated.pop("gemini-4-hydrogen", None)
+        cls.MODEL_THINKING_LEVEL = updated
+        return updated.get("gemini-4-hydrogen", "default").lower()
 
     # مهلات تليجرام: طلبات قصيرة / تنزيل الملف الصوتي
     TELEGRAM_TIMEOUT = 30

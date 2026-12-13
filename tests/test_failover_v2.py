@@ -17,7 +17,7 @@ import pytest
 VALID_A = "AIzaSy" + "A" * 33
 VALID_B = "AIzaSy" + "B" * 33
 VALID_C = "AIzaSy" + "C" * 33
-M1, M2, M3 = "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"
+M1, M2, M3, M4 = "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"
 LADDER = (20, 45, 90, 180)
 
 
@@ -186,11 +186,11 @@ def test_waits_for_circuit_within_budget_then_succeeds(engine, monkeypatch):
 
     def handler(c):
         state["n"] += 1
-        return R503 if state["n"] <= 3 else ok("late ok")
+        return R503 if state["n"] <= 4 else ok("late ok")
 
     _install_post(monkeypatch, engine, handler)
     text, model, _ = engine.transcribe_audio_bytes(b"abc")
-    assert text == "late ok" and model == M1 and state["n"] == 4
+    assert text == "late ok" and model == M1 and state["n"] == 5
     # remaining() ترجع int(left)+1 → 21: ننام حتى يكون القاطع مفتوحاً فعلاً — لا 2ث عمياء
     assert engine._ft.sleeps == [21], "انتظر حتى أقرب فتح قاطع (~20ث) لا 2ث عمياء"
     assert engine.model_circuit.strikes(M1) == 0
@@ -202,6 +202,7 @@ def test_budget_exhausted_raises_deferred_without_spinning(engine, monkeypatch):
     engine.model_circuit.pause(M1, 200, "503")
     engine.model_circuit.pause(M2, 200, "503")
     engine.model_circuit.pause(M3, 200, "503")
+    engine.model_circuit.pause(M4, 200, "503")
     calls = _install_post(monkeypatch, engine, lambda c: ok("never"))
     with pytest.raises(engine.DeferredError) as ei:
         engine.transcribe_audio_bytes(b"abc")
@@ -217,7 +218,7 @@ def test_budget_shorter_than_ladder_defers_after_first_round(engine, monkeypatch
     calls = _install_post(monkeypatch, engine, lambda c: R503)
     with pytest.raises(engine.DeferredError) as ei:
         engine.transcribe_audio_bytes(b"abc")
-    assert len(calls) == 3 and engine._ft.sleeps == []
+    assert len(calls) == 4 and engine._ft.sleeps == []
     assert ei.value.kind == "model" and 19 <= ei.value.wait_s <= 21
 
 
@@ -228,8 +229,8 @@ def test_default_budget_45_allows_one_smart_retry_then_defers(engine, monkeypatc
     calls = _install_post(monkeypatch, engine, lambda c: R503)
     with pytest.raises(engine.DeferredError) as ei:
         engine.transcribe_audio_bytes(b"abc")
-    assert len(calls) == 6 and engine._ft.sleeps == [21]
-    assert engine.model_circuit.strikes(M1) == 2 and engine.model_circuit.strikes(M2) == 2 and engine.model_circuit.strikes(M3) == 2
+    assert len(calls) == 8 and engine._ft.sleeps == [21]
+    assert engine.model_circuit.strikes(M1) == 2 and engine.model_circuit.strikes(M2) == 2 and engine.model_circuit.strikes(M3) == 2 and engine.model_circuit.strikes(M4) == 2
     assert ei.value.kind == "model" and 44 <= ei.value.wait_s <= 46
     assert engine._ft.now - 1_000_000.0 == 21, "الطلب كله داخل الميزانية"
 

@@ -9,7 +9,7 @@ import os
 import pytest
 
 VALID_A = "AIzaSy" + "A" * 33
-M1, M2, M3 = "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"
+M1, M2, M3, M4 = "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"
 LONG_RAW = "فتحت Docker و Nginx على السيرفر النهارده وضبطت الإعدادات كلها بعد ما شغلت الحاوية"
 
 
@@ -62,7 +62,7 @@ def test_dual_write_entry_polished_title_and_count(S):
     assert S.current()["count"] == 1
     e = S.entries(s["id"])
     assert len(e) == 1 and e[0]["raw"] == "خام أول" and e[0]["polished"] == "منظم أول" and e[0]["title"] == "عنوان أول"
-    assert "جلسة: «إعداد Nginx»" in e[0]["meta"] and "3.6-flash" in e[0]["meta"]
+    assert "جلسة: «إعداد Nginx»" in e[0]["meta"] and "4-hydrogen" in e[0]["meta"]
     archive.append("خام أول", model=M1, session_name="إعداد Nginx")
     assert "جلسة: «إعداد Nginx»" in archive.last()["meta"]                 # نفس الصيغة في ALL.md
 

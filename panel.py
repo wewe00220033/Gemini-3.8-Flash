@@ -38,6 +38,7 @@ SET_WHITELIST = {
     "progress_after_seconds":   ("int", (0, 120), "رسالة «جارٍ» بعد (ث)"),
     "local_polish_timeout":     ("float", (1.0, 300.0), "مهلة المنظم المحلي (ث)"),
     "models_order":             ("models_order", None, "ترتيب الموديلات"),
+    "hydrogen_thinking":        ("choice", ("default", "low", "medium", "high", "xhigh"), "تفكير Hydrogen"),
     "transcribe_mode":          ("choice", ("verbatim", "smart"), "وضع Transcribe-1"),
     "transcribe_vocab":         ("bool", None, "قاموس Transcribe-1"),
     "transcribe_prompt":        ("bool", None, "برومبت Transcribe-1"),
@@ -360,13 +361,13 @@ def setting_view(key):
         text += "اختَر الدور من قسم 🎭 الدور."
         rows.append([btn("🎭 الأدوار", "r:l")])
     elif typ == "models_order":
-        text += "اختر ترتيباً جاهزاً أو اكتب ترتيبك (مثل: 1,3.6,3.5):"
+        text += "اختر ترتيباً جاهزاً أو اكتب ترتيبك (مثل: 4h,3.6,1,3.5):"
         rows.append([
-            btn("3.6 > 1 > 3.5", "S:s:models_order=3.6,1,3.5"),
-            btn("⚡ 1 > 3.6 > 3.5", "S:s:models_order=1,3.6,3.5"),
+            btn("🚀 4H>3.6>1>3.5", "S:s:models_order=4h,3.6,1,3.5"),
+            btn("3.6>4H>1>3.5", "S:s:models_order=3.6,4h,1,3.5"),
         ])
         rows.append([
-            btn("⚡ 1 > 3.5 > 3.6", "S:s:models_order=1,3.5,3.6"),
+            btn("⚡ 1>4H>3.6>3.5", "S:s:models_order=1,4h,3.6,3.5"),
             btn("✏️ ترتيب مخصص", "S:e:models_order"),
         ])
     rows.append([btn("⬅️ الإعدادات", "S:l"), btn("🏠", "p:home")])
@@ -391,6 +392,8 @@ def current_setting(key):
         return "simple" if sessions.context_mode() in ("simple", "off") else "auto"
     if key == "models_order":
         return ",".join(m.replace("gemini-", "") for m in Config.MODELS)
+    if key == "hydrogen_thinking":
+        return str((getattr(Config, "MODEL_THINKING_LEVEL", {}) or {}).get("gemini-4-hydrogen", "default")).lower()
     if key == "transcribe_mode":
         return str(getattr(Config, "TRANSCRIBE_1_MODE", "VERBATIM")).lower()
     attr = SET_CONFIG_ATTR.get(key)
@@ -452,7 +455,7 @@ def validate_setting(key, raw):
         valid_known = set(getattr(Config, "_ALL_MODELS", [])) | set(getattr(Config, "MODEL_ALIASES", {}).keys())
         matched = [t for t in toks if t in valid_known or t.lower() in valid_known]
         if not matched:
-            return False, "لم يتم التعرف على أي موديل. المسموح: 3.6 | 1 | 3.5 (مثل: 1,3.6,3.5)"
+            return False, "لم يتم التعرف على أي موديل. المسموح: 4h | 3.6 | 1 | 3.5 (مثل: 4h,3.6,1,3.5)"
         resolved = Config.resolve_models_order(toks)
         return True, ",".join(resolved)
     return False, "نوع غير مدعوم."  # pragma: no cover
@@ -479,6 +482,9 @@ def apply_setting(key, value):
     elif k == "models_order":
         Config.apply_models_order(value)
         settings.set_value("models_order", value)
+    elif k == "hydrogen_thinking":
+        Config.apply_hydrogen_thinking(value)
+        settings.set_value("hydrogen_thinking", str(value).lower())
     elif k == "transcribe_mode":
         mode_val = str(value).strip().upper()
         Config.TRANSCRIBE_1_MODE = mode_val
@@ -498,6 +504,12 @@ def apply_persisted_overrides():
         ok, val = validate_setting("models_order", str(saved_order))
         if ok:
             Config.apply_models_order(val)
+            n += 1
+    saved_ht = settings.get("hydrogen_thinking")
+    if saved_ht is not None:
+        ok, val = validate_setting("hydrogen_thinking", str(saved_ht))
+        if ok:
+            Config.apply_hydrogen_thinking(val)
             n += 1
     for k, attr in SET_CONFIG_ATTR.items():
         v = settings.get(k)

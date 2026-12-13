@@ -230,9 +230,9 @@ def test_transcribe_response_includes_elapsed_and_skipped(web):
 
 def test_status_and_health_expose_models_state_and_reset(web):
     import web_service
-    web_service.model_circuit.pause("gemini-3.6-flash", 120, "503")
+    web_service.model_circuit.pause("gemini-4-hydrogen", 120, "503")
     st = json.loads(urllib.request.urlopen(web + "/api/status").read())
-    assert st["models"] == ["gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"]
+    assert st["models"] == ["gemini-4-hydrogen", "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe"]
     assert st["models_state"][0]["paused"] and st["models_state"][0]["reason"] == "503"
     assert st["models_state"][1]["paused"] is False
     h = json.loads(urllib.request.urlopen(web + "/health").read())
@@ -242,7 +242,7 @@ def test_status_and_health_expose_models_state_and_reset(web):
     assert status == 405
     status, r = _post_json(web + "/api/reset", {})
     assert status == 200 and r == {"ok": True, "reset": 1}
-    assert not web_service.model_circuit.is_open("gemini-3.6-flash")
+    assert not web_service.model_circuit.is_open("gemini-4-hydrogen")
 
 
 # ---------- المرحلة 0 (v2): /health العميق — G26 ----------

@@ -8,11 +8,13 @@ import importlib
 
 
 def test_models_order_default_without_env_var(fresh_env, monkeypatch):
-    """P3-02: test isolation — (أ) في حال عدم ضبط المتغير: الترتيب الافتراضي يبقى gemini-3.6-flash أولاً بنسبة 100%."""
+    """P3-02: test isolation — (أ) في حال عدم ضبط المتغير: الترتيب الافتراضي يبدأ بـ gemini-4-hydrogen ثم gemini-3.6-flash."""
     monkeypatch.delenv("MODELS_ORDER", raising=False)
     import config
     importlib.reload(config)
-    assert config.Config.MODELS[0] == "gemini-3.6-flash"
+    assert config.Config.MODELS[0] == "gemini-4-hydrogen"
+    assert config.Config.MODELS[1] == "gemini-3.6-flash"
+    assert "gemini-transcribe-1" in config.Config.MODELS
     assert "gemini-3.5-transcribe" in config.Config.MODELS
 
 
