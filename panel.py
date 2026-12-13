@@ -38,7 +38,7 @@ SET_WHITELIST = {
     "progress_after_seconds":   ("int", (0, 120), "رسالة «جارٍ» بعد (ث)"),
     "local_polish_timeout":     ("float", (1.0, 300.0), "مهلة المنظم المحلي (ث)"),
     "models_order":             ("models_order", None, "ترتيب الموديلات"),
-    "hydrogen_thinking":        ("choice", ("default", "low", "medium", "high", "xhigh"), "تفكير Hydrogen"),
+    "hydrogen_thinking":        ("choice", ("auto", "low", "medium", "high", "xhigh", "default"), "تفكير Hydrogen"),
     "transcribe_mode":          ("choice", ("verbatim", "smart"), "وضع Transcribe-1"),
     "transcribe_vocab":         ("bool", None, "قاموس Transcribe-1"),
     "transcribe_prompt":        ("bool", None, "برومبت Transcribe-1"),
@@ -393,7 +393,10 @@ def current_setting(key):
     if key == "models_order":
         return ",".join(m.replace("gemini-", "") for m in Config.MODELS)
     if key == "hydrogen_thinking":
-        return str((getattr(Config, "MODEL_THINKING_LEVEL", {}) or {}).get("gemini-4-hydrogen", "default")).lower()
+        fixed = (getattr(Config, "MODEL_THINKING_LEVEL", {}) or {}).get("gemini-4-hydrogen")
+        if fixed:
+            return str(fixed).lower()
+        return str(getattr(Config, "HYDROGEN_THINKING_MODE", "auto") or "auto").lower()
     if key == "transcribe_mode":
         return str(getattr(Config, "TRANSCRIBE_1_MODE", "VERBATIM")).lower()
     attr = SET_CONFIG_ATTR.get(key)
@@ -416,6 +419,12 @@ def validate_setting(key, raw):
             v = settings._MODE_ALIASES.get(v, v)
         elif k == "transcript_header_target":
             v = {"raw": "raw_only", "polished": "polished_only"}.get(v, v)
+        elif k == "hydrogen_thinking":
+            v = {
+                "هجين": "auto", "ديناميكي": "auto", "تلقائي": "auto", "hybrid": "auto",
+                "قوي": "high", "عالي": "high", "وسط": "medium", "متوسط": "medium",
+                "منخفض": "low", "سريع": "low", "افتراضي": "default", "عادي": "default",
+            }.get(v, v)
         elif k == "backup_weekly_day" and v not in rng:
             import backup
             if v in backup._DAY_ALIASES or v.isdigit():

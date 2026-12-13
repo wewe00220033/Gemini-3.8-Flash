@@ -97,10 +97,9 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
 
     started = time.time()
     b64_data = base64.b64encode(audio_bytes).decode("utf-8")
-    timeout = (Config.GEMINI_CONNECT_TIMEOUT, dynamic_read_timeout(len(audio_bytes), duration_sec=duration_sec))
 
     info = {"skipped": [], "attempts": 0, "elapsed": 0.0, "hops": 0, "waited": 0, "rounds": 0,
-            "context": "off", "strikes": 0}
+            "context": "off", "strikes": 0, "thinking_level": None}
     last = None              # آخر Attempt
     # المرحلة 4 (10 §2-3): L1 من الجلسة النشطة داخل طبقة A؛ الضربات بسبب السياق فقط (BLOCKED/400/فارغ/صدى)
     ctx = {"text": _session_context_text(), "strikes": 0}
@@ -112,18 +111,21 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
     max_hops = max(0, int(getattr(Config, "MODEL_503_KEY_HOPS", 2)))
     ladder = getattr(Config, "MODEL_PAUSE_LADDER_5XX", None) or (Config.MODEL_PAUSE_ON_5XX,)
 
-    def _done(att, model, key_str, key_name):
+    def _done(att, model, key_str, key_name, thinking_level=None):
         key_manager.record_success(key_str, model=model)
         model_circuit.mark_success(model)          # يصفّر عداد ضربات 5xx للموديل
+        if model == "gemini-4-hydrogen" and att.elapsed < 15.0:
+            clear_hydrogen_slowdown()
         info["elapsed"] = round(time.time() - started, 1)
+        info["thinking_level"] = thinking_level
         _session_record_success(used_context=bool(ctx["text"]))
         return att.text, model, key_name, info
 
-    def _try(model, key_str, key_name, payload):
-        att = _attempt(model, key_str, payload, timeout)
+    def _try(model, key_str, key_name, payload, req_timeout, thinking_level=None):
+        att = _attempt(model, key_str, payload, req_timeout)
         info["attempts"] += 1
         model_circuit.record_attempt(model, key_name, att.outcome, att.elapsed)
-        _log_attempt(model, key_name, att)
+        _log_attempt(model, key_name, att, thinking_level=thinking_level)
         return att
 
     def _context_strike(reason):
@@ -136,7 +138,7 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
             info["context"] = "simple"
             print(f"⚙️ ضربتا سياق ({reason}) — الوضع البسيط: إعادة بلا سياق الجلسة")
 
-    def _context_retry(model, key_str, key_name, att):
+    def _context_retry(model, key_str, key_name, att, req_timeout, thinking_level=None):
         """
         10 §3: فشل قد يسببه السياق (BLOCKED/BAD_REQUEST/صدى) بينما L1 محقون →
         ضربة، ثم إعادة فورية بنفس المفتاح (بالسياق لو ضربة واحدة، بسيطة لو بلغنا الحد).
@@ -153,7 +155,11 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
             if att.outcome == BAD_REQUEST and _is_token_limit_error(att.detail):
                 return att                                   # عيب سعة في الموديل وليس سياق جلسة نصي
             _context_strike("echo" if is_echo else att.outcome)
-            att = _try(model, key_str, key_name, _build_payload(b64_data, mime_type, model, context_text=ctx["text"]))
+            att = _try(
+                model, key_str, key_name,
+                _build_payload(b64_data, mime_type, model, context_text=ctx["text"], thinking_level=thinking_level),
+                req_timeout, thinking_level=thinking_level,
+            )
             last_holder[0] = att
             if att.outcome == SUCCESS and not (ctx["text"] and _is_echo(att.text, ctx["text"])):
                 return att
@@ -182,7 +188,27 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
                 reasons[model] = f"مدة الصوت تتجاوز سقف الموديل ({max_dur // 60} دقيقة)"
                 continue
 
-            payload = _build_payload(b64_data, mime_type, model, context_text=ctx["text"])
+            model_thinking = (
+                select_hydrogen_thinking(
+                    len(audio_bytes),
+                    duration_sec=duration_sec,
+                    has_context=bool(ctx["text"]),
+                    retry_round=rnd,
+                )
+                if model == "gemini-4-hydrogen"
+                else (getattr(Config, "MODEL_THINKING_LEVEL", {}) or {}).get(model)
+            )
+            if model_thinking:
+                model_thinking = str(model_thinking).upper()
+            req_timeout = (
+                Config.GEMINI_CONNECT_TIMEOUT,
+                dynamic_read_timeout(len(audio_bytes), duration_sec=duration_sec, thinking_level=model_thinking),
+            )
+            payload = _build_payload(
+                b64_data, mime_type, model,
+                context_text=ctx["text"],
+                thinking_level=model_thinking,
+            )
             keys = key_manager.get_active_keys(model=model)
             if not keys:
                 reasons.setdefault(model, "كل المفاتيح مقفولة/نفدت كوتاها لهذا الموديل")
@@ -197,10 +223,10 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
                 if down_groups and group in down_groups:
                     continue         # شقيق في مشروع رجّع 503 الآن — بلا فايدة (نفس الحمل)
 
-                att = _attempt(model, key_str, payload, timeout)
+                att = _attempt(model, key_str, payload, req_timeout)
                 info["attempts"] += 1
                 model_circuit.record_attempt(model, key_name, att.outcome, att.elapsed)
-                _log_attempt(model, key_name, att)
+                _log_attempt(model, key_name, att, thinking_level=model_thinking)
                 last = att
 
                 # ---- مشكلة شبكة من عندنا: لا تلمس أي حالة، أعد مرة واحدة ثم ارفع ----
@@ -209,10 +235,10 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
                         raise RuntimeError(_NETWORK_MSG)
                     network_retries += 1
                     time.sleep(1)
-                    att = _attempt(model, key_str, payload, timeout)
+                    att = _attempt(model, key_str, payload, req_timeout)
                     info["attempts"] += 1
                     model_circuit.record_attempt(model, key_name, att.outcome, att.elapsed)
-                    _log_attempt(model, key_name, att)
+                    _log_attempt(model, key_name, att, thinking_level=model_thinking)
                     last = att
                     if att.outcome == NETWORK:
                         raise RuntimeError(_NETWORK_MSG)
@@ -223,11 +249,11 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
                     or bool(getattr(Config, "TRANSCRIBE_1_SEND_PROMPT", False))
                 )
                 if uses_ctx and att.outcome in (SUCCESS, BAD_REQUEST, BLOCKED):
-                    att = _context_retry(model, key_str, key_name, att)
+                    att = _context_retry(model, key_str, key_name, att, req_timeout, thinking_level=model_thinking)
                     last = last_holder[0] or att
 
                 if att.outcome == SUCCESS:
-                    return _done(att, model, key_str, key_name)
+                    return _done(att, model, key_str, key_name, thinking_level=model_thinking)
 
                 # ---- مشكلة مفتاح: جرّب المفتاح التالي لنفس الموديل ----
                 if att.outcome == KEY_EXHAUSTED_DAILY:
@@ -245,6 +271,8 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
 
                 # ---- مشكلة موديل أو طلب: اخرج من حلقة المفاتيح فوراً → الموديل التالي ----
                 if att.outcome == MODEL_SLOW:
+                    if model == "gemini-4-hydrogen":
+                        record_hydrogen_slowdown()
                     model_circuit.pause(model, Config.MODEL_PAUSE_ON_TIMEOUT, "timeout")
                     reasons[model] = f"بطيء (Timeout بعد {int(att.elapsed)} ث)"
                     saw_transient = True
@@ -597,7 +625,99 @@ def _custom_vocabulary_for_transcribe(max_terms=None):
     return out
 
 
-def _build_payload(b64_data, mime_type, model=None, context_text=""):
+_HYBRID_THINKING_LEVELS = ("HIGH", "MEDIUM", "LOW")
+_hydrogen_slow_lock = threading.Lock()
+_hydrogen_slow_until = 0.0
+
+
+def record_hydrogen_slowdown(seconds=None):
+    """يسجّل حدوث بطء/Timeout حديث على gemini-4-hydrogen لخفض مستوى التفكير تلقائياً مؤقتاً."""
+    global _hydrogen_slow_until
+    cd = float(seconds if seconds is not None else getattr(Config, "HYDROGEN_SLOWDOWN_COOLDOWN_SEC", 600))
+    until = time.time() + max(0.0, cd)
+    with _hydrogen_slow_lock:
+        if until > _hydrogen_slow_until:
+            _hydrogen_slow_until = until
+
+
+def clear_hydrogen_slowdown():
+    """يعيد تصفير حالة بطء Hydrogen بعد نجاح سريع ومستقر."""
+    global _hydrogen_slow_until
+    with _hydrogen_slow_lock:
+        _hydrogen_slow_until = 0.0
+
+
+def _is_hydrogen_slow(now=None):
+    with _hydrogen_slow_lock:
+        return (time.time() if now is None else float(now)) < _hydrogen_slow_until
+
+
+def select_hydrogen_thinking(size_bytes, duration_sec=None, *, has_context=False,
+                             retry_round=0, quota_mode=None, now=None):
+    """
+    اختيار هجين ديناميكي لمستوى تفكير gemini-4-hydrogen:
+      • إذا حدّد المالك مستوى ثابتاً (MODEL_THINKING_LEVEL) → يلتزم به حرفياً.
+      • إذا الوضع 'default' → None (بلا thinkingConfig).
+      • إذا الوضع 'auto' (الافتراضي الهجين):
+        - قصير (≤ 45ث و ≤ 400KB) → HIGH
+        - متوسط (45–180ث أو 400KB–1.5MB) → MEDIUM
+        - طويل/تقيل (> 180ث أو > 1.5MB) → LOW
+        - ينزل تلقائياً خطوة عند وضع saver أو ضربة circuit أو بطء حديث، ولـ LOW عند إعادة الجولة.
+    """
+    fixed = (getattr(Config, "MODEL_THINKING_LEVEL", {}) or {}).get("gemini-4-hydrogen")
+    if fixed:
+        return str(fixed).strip().upper()
+
+    mode = str(getattr(Config, "HYDROGEN_THINKING_MODE", "auto") or "auto").strip().lower()
+    if mode in ("default", "off", "none"):
+        return None
+    if mode.upper() in ("LOW", "MEDIUM", "HIGH", "XHIGH"):
+        return mode.upper()
+
+    dur = None
+    if duration_sec is not None:
+        try:
+            d = float(duration_sec)
+            if d > 0:
+                dur = d
+        except (TypeError, ValueError):
+            dur = None
+
+    high_s = float(getattr(Config, "HYDROGEN_HIGH_MAX_SEC", 45))
+    high_b = int(getattr(Config, "HYDROGEN_HIGH_MAX_BYTES", 400 * 1024))
+    med_s = float(getattr(Config, "HYDROGEN_MEDIUM_MAX_SEC", 180))
+    med_b = int(getattr(Config, "HYDROGEN_MEDIUM_MAX_BYTES", 1536 * 1024))
+
+    sz = max(0, int(size_bytes or 0))
+    if (dur is not None and dur > med_s) or sz > med_b:
+        idx = 2   # LOW
+    elif (dur is not None and dur > high_s) or sz > high_b:
+        idx = 1   # MEDIUM
+    else:
+        idx = 0   # HIGH
+
+    qmode = quota_mode if quota_mode is not None else key_manager.quota_mode()
+    strikes = model_circuit.strikes("gemini-4-hydrogen")
+    slow = _is_hydrogen_slow(now=now)
+
+    pressure = 0
+    if retry_round and int(retry_round) > 0:
+        pressure = 2
+    elif strikes >= 2:
+        pressure = 2
+    else:
+        if strikes >= 1:
+            pressure += 1
+        if slow:
+            pressure += 1
+        if qmode == "saver":
+            pressure += 1
+
+    idx = min(2, idx + pressure)
+    return _HYBRID_THINKING_LEVELS[idx]
+
+
+def _build_payload(b64_data, mime_type, model=None, context_text="", thinking_level=None):
     """
     الوضع الافتراضي (المجرَّب): القواعد كجزء نصي بجانب الصوت.
     الوضع الاختياري (Config.USE_SYSTEM_INSTRUCTION): القواعد في system_instruction.
@@ -664,7 +784,7 @@ def _build_payload(b64_data, mime_type, model=None, context_text=""):
     gen = {}
     if Config.TEMPERATURE is not None:
         gen["temperature"] = Config.TEMPERATURE
-    level = (getattr(Config, "MODEL_THINKING_LEVEL", {}) or {}).get(model)
+    level = thinking_level if thinking_level is not None else (getattr(Config, "MODEL_THINKING_LEVEL", {}) or {}).get(model)
     if level:
         gen["thinkingConfig"] = {"thinkingLevel": str(level).upper()}
     if gen:
@@ -761,12 +881,13 @@ def transcription_prompt(speakers_cfg=None):
         return Config.SYSTEM_PROMPT
 
 
-def dynamic_read_timeout(size_bytes, duration_sec=None):
+def dynamic_read_timeout(size_bytes, duration_sec=None, thinking_level=None):
     """
     مهلة القراءة تتناسب مع حجم الملف: min(cap, BASE + PER_MB × MB).
     سقفان (04 §2.5b، 22 U3): ≤ 8MB → MAX_SMALL=90 (اكتشاف تعليق سريع للفويسات العادية)؛
     > 8MB → MAX_LARGE=180 (ملف 15MB يحتاج 135ث فعلاً — كان يُقصّ إلى 90 → timeout زائف).
     إذا كانت المدة الزمنية معلومة (duration_sec >= 1800ث = نصف ساعة فأكثر)، يُمنح سقف المهلة الطويلة (180ث).
+    وعند تفعيل تفكير MEDIUM/HIGH يمنح حداً أدنى مريحاً (45ث / 55ث) لتفادي Timeout كاذب أثناء التفكير.
     """
     mb = max(0.0, float(size_bytes)) / (1024 * 1024)
     t = Config.GEMINI_READ_TIMEOUT_BASE + Config.GEMINI_READ_TIMEOUT_PER_MB * mb
@@ -774,7 +895,13 @@ def dynamic_read_timeout(size_bytes, duration_sec=None):
     if duration_sec and duration_sec >= 1800:
         cap = max(cap, Config.GEMINI_READ_TIMEOUT_MAX_LARGE)
         t = max(t, Config.GEMINI_READ_TIMEOUT_MAX_LARGE)
-    return int(min(cap, max(Config.GEMINI_READ_TIMEOUT_BASE, t)))
+    floor = Config.GEMINI_READ_TIMEOUT_BASE
+    lvl = str(thinking_level or "").strip().upper()
+    if lvl in ("HIGH", "XHIGH"):
+        floor = max(floor, 55)
+    elif lvl == "MEDIUM":
+        floor = max(floor, 45)
+    return int(min(cap, max(floor, t)))
 
 
 # ======================================================================
@@ -899,10 +1026,11 @@ def set_current_job(job_id):
     _current_job.job_id = job_id
 
 
-def _log_attempt(model, key_name, att):
+def _log_attempt(model, key_name, att, thinking_level=None):
     icon = "✅" if att.outcome == SUCCESS else "⚠️"
     extra = f" — {att.detail}" if att.detail and att.outcome != SUCCESS else ""
-    print(f"{icon} [{_short(model)}] [{key_name}] {att.outcome} في {att.elapsed:.1f} ث{extra}")
+    m_tag = f"{_short(model)}:{thinking_level}" if thinking_level else _short(model)
+    print(f"{icon} [{m_tag}] [{key_name}] {att.outcome} في {att.elapsed:.1f} ث{extra}")
     jid = getattr(_current_job, "job_id", None)
     if jid:
         try:

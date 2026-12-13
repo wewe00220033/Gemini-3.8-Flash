@@ -726,7 +726,8 @@ def process_job(job):
         finally:
             transcriber.set_current_job(None)
     jobs.record(job.job_id, "transcribed", model=model, key=str(key_name), elapsed=info.get("elapsed"))
-    print(f"✅ تم التفريغ عبر [{model}] بالمفتاح [{key_name}] في {info.get('elapsed')} ث: {text[:40]}...")
+    _tl = f" ({info.get('thinking_level')})" if info.get("thinking_level") else ""
+    print(f"✅ تم التفريغ عبر [{model}{_tl}] بالمفتاح [{key_name}] في {info.get('elapsed')} ث: {text[:40]}...")
     # المرحلة 4 (08 §2 قرار المالك أ): فويس جديد دون رد على الاقتراح = قبول صامت لاسم الجلسة المقترح
     accepted = sessions.accept_pending_title()
     if accepted:

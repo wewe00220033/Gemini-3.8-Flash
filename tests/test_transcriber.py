@@ -37,6 +37,7 @@ def engine(fresh_env, monkeypatch):
     importlib.reload(transcriber)
     transcriber.key_manager = fresh_env.key_manager
     transcriber.model_circuit = model_state.model_circuit
+    transcriber.clear_hydrogen_slowdown()
     monkeypatch.setattr(transcriber.time, "sleep", lambda s: None)   # لا انتظار حقيقي في الاختبارات
     return transcriber
 
@@ -388,7 +389,14 @@ def test_request_uses_connect_and_dynamic_read_timeout(engine, monkeypatch):
     engine.key_manager.add_key(VALID_A, "A")
     calls = _install_post(monkeypatch, engine, lambda c: ok_text("ok"))
     engine.transcribe_audio_bytes(b"x" * (770 * 1024))
-    assert calls[0]["timeout"] == (engine.Config.GEMINI_CONNECT_TIMEOUT, 36)
+    # 770KB في الوضع الهجين (auto) تختار MEDIUM → حد أدنى 45ث لمنع Timeout كاذب
+    assert calls[0]["timeout"] == (engine.Config.GEMINI_CONNECT_TIMEOUT, 45)
+    assert calls[0]["json"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "MEDIUM"}
+
+    # وفي LOW (أو بدون thinking) ترجع للمعادلة الأصلية (36ث لـ 770KB)
+    engine.Config.apply_hydrogen_thinking("low")
+    engine.transcribe_audio_bytes(b"x" * (770 * 1024))
+    assert calls[1]["timeout"] == (engine.Config.GEMINI_CONNECT_TIMEOUT, 36)
 
 
 # ---------- thinkingConfig: فقط للموديل المذكور ----------
@@ -405,6 +413,46 @@ def test_thinking_level_sent_only_for_configured_model(engine, monkeypatch):
 def test_thinking_level_default_empty(engine):
     assert engine.Config.MODEL_THINKING_LEVEL == {}
     assert "generationConfig" not in engine._build_payload("QUJD", "audio/ogg", M1)
+
+
+def test_dynamic_hybrid_e2e_tiers_and_slowdown_heal(engine, monkeypatch):
+    import requests as _rq
+    engine.key_manager.add_key(VALID_A, "A")
+    engine.Config.apply_hydrogen_thinking("auto")
+
+    # 1) قصير → HIGH + مهلة ≥ 55ث · متوسط → MEDIUM · طويل → LOW
+    calls = _install_post(monkeypatch, engine, lambda c: ok_text("تم"))
+    _, m1, _, i1 = engine.transcribe_audio_bytes_ex(b"a" * 50_000, duration_sec=15)
+    _, m2, _, i2 = engine.transcribe_audio_bytes_ex(b"a" * 50_000, duration_sec=90)
+    _, m3, _, i3 = engine.transcribe_audio_bytes_ex(b"a" * 50_000, duration_sec=240)
+    assert m1 == m2 == m3 == M1
+    assert i1["thinking_level"] == "HIGH" and calls[0]["timeout"][1] >= 55
+    assert i2["thinking_level"] == "MEDIUM" and calls[1]["timeout"][1] >= 45
+    assert i3["thinking_level"] == "LOW" and calls[2]["timeout"][1] == 30
+    assert calls[0]["json"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "HIGH"}
+    assert calls[1]["json"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "MEDIUM"}
+    assert calls[2]["json"]["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "LOW"}
+
+    # 2) عند ReadTimeout على 4-hydrogen: يتسجّل البطء ويُكمل على 3.6-flash بلا thinkingConfig
+    def slow_then_flash(c):
+        if M1 in c["url"]:
+            return _rq.exceptions.ReadTimeout("slow")
+        return ok_text("من 3.6")
+
+    calls2 = _install_post(monkeypatch, engine, slow_then_flash)
+    _t, fb_model, _, _fb_info = engine.transcribe_audio_bytes_ex(b"a" * 50_000, duration_sec=15)
+    assert fb_model == M2
+    assert "generationConfig" not in calls2[1]["json"]
+    assert engine._is_hydrogen_slow() is True
+
+    # عند فتح القاطع لاحقاً: المحاولة الجديدة تنزل تلقائياً لـ MEDIUM ثم تتعافى عند النجاح السريع
+    engine.model_circuit.reset()
+    _install_post(monkeypatch, engine, lambda c: ok_text("تعافي"))
+    _, m_rec, _, i_rec = engine.transcribe_audio_bytes_ex(b"a" * 50_000, duration_sec=15)
+    assert m_rec == M1 and i_rec["thinking_level"] == "MEDIUM"
+    assert engine._is_hydrogen_slow() is False
+    _, m_back, _, i_back = engine.transcribe_audio_bytes_ex(b"a" * 50_000, duration_sec=15)
+    assert m_back == M1 and i_back["thinking_level"] == "HIGH"
 
 
 # ---------- الشفافية ----------

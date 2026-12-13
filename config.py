@@ -343,25 +343,51 @@ class Config:
     TRANSIENT_RETRY_ROUNDS = 2           # إجمالي 3 جولات كحد أقصى
     TRANSIENT_RETRY_BACKOFF = (2, 4)     # حد أدنى للانتظار بين الجولات
 
-    # (اختياري — فاضي افتراضياً) مستوى التفكير لكل موديل: LOW | MEDIUM | HIGH | XHIGH
-    # يُرسل فقط للموديلات المذكورة هنا (أو عند ضبط HYDROGEN_THINKING_LEVEL / /set hydrogen_thinking).
+    # وضع تفكير gemini-4-hydrogen: الافتراضي "auto" (هجين ديناميكي بين HIGH / MEDIUM / LOW حسب المدة/الحجم والضغط)
+    # أو قيمة ثابتة: LOW | MEDIUM | HIGH | XHIGH | DEFAULT (بدون إرسال thinkingConfig).
+    # MODEL_THINKING_LEVEL يظل فاضي افتراضياً للتجاوزات اليدوية/الثابتة فقط.
+    HYDROGEN_HIGH_MAX_SEC = int(os.environ.get("HYDROGEN_HIGH_MAX_SEC", "45"))
+    HYDROGEN_HIGH_MAX_BYTES = int(os.environ.get("HYDROGEN_HIGH_MAX_BYTES", str(400 * 1024)))
+    HYDROGEN_MEDIUM_MAX_SEC = int(os.environ.get("HYDROGEN_MEDIUM_MAX_SEC", "180"))
+    HYDROGEN_MEDIUM_MAX_BYTES = int(os.environ.get("HYDROGEN_MEDIUM_MAX_BYTES", str(1536 * 1024)))
+    HYDROGEN_SLOWDOWN_COOLDOWN_SEC = int(os.environ.get("HYDROGEN_SLOWDOWN_COOLDOWN_SEC", "600"))
     MODEL_THINKING_LEVEL = {}
-    _h_lvl = os.environ.get("HYDROGEN_THINKING_LEVEL", "").strip().upper()
-    if _h_lvl in ("LOW", "MEDIUM", "HIGH", "XHIGH"):
-        MODEL_THINKING_LEVEL["gemini-4-hydrogen"] = _h_lvl
-    del _h_lvl
+    _h_raw = os.environ.get("HYDROGEN_THINKING_LEVEL", "auto").strip().upper()
+    if _h_raw in ("", "AUTO", "HYBRID", "هجين", "ديناميكي", "تلقائي"):
+        HYDROGEN_THINKING_MODE = "auto"
+    elif _h_raw in ("DEFAULT", "NONE", "OFF"):
+        HYDROGEN_THINKING_MODE = "default"
+    elif _h_raw in ("LOW", "MEDIUM", "HIGH", "XHIGH"):
+        HYDROGEN_THINKING_MODE = _h_raw.lower()
+        MODEL_THINKING_LEVEL["gemini-4-hydrogen"] = _h_raw
+    else:
+        HYDROGEN_THINKING_MODE = "auto"
+    del _h_raw
 
     @classmethod
     def apply_hydrogen_thinking(cls, level):
-        """يضبط مستوى تفكير gemini-4-hydrogen لحظياً ('default' يعيده للافتراضي)."""
-        v = str(level or "").strip().upper()
+        """يضبط تفكير gemini-4-hydrogen لحظياً ('auto' هجين ديناميكي، 'default' بلا thinkingConfig، أو مستوى ثابت)."""
+        raw = str(level or "").strip().lower()
+        aliases = {
+            "hybrid": "auto", "هجين": "auto", "ديناميكي": "auto", "تلقائي": "auto",
+            "قوي": "high", "عالي": "high", "وسط": "medium", "متوسط": "medium",
+            "منخفض": "low", "سريع": "low", "افتراضي": "default", "عادي": "default",
+            "none": "default", "off": "default", "": "auto",
+        }
+        norm = aliases.get(raw, raw)
+        v = norm.upper()
         updated = dict(getattr(cls, "MODEL_THINKING_LEVEL", {}) or {})
         if v in ("LOW", "MEDIUM", "HIGH", "XHIGH"):
             updated["gemini-4-hydrogen"] = v
+            cls.HYDROGEN_THINKING_MODE = norm
+        elif v == "AUTO":
+            updated.pop("gemini-4-hydrogen", None)
+            cls.HYDROGEN_THINKING_MODE = "auto"
         else:
             updated.pop("gemini-4-hydrogen", None)
+            cls.HYDROGEN_THINKING_MODE = "default"
         cls.MODEL_THINKING_LEVEL = updated
-        return updated.get("gemini-4-hydrogen", "default").lower()
+        return cls.HYDROGEN_THINKING_MODE
 
     # مهلات تليجرام: طلبات قصيرة / تنزيل الملف الصوتي
     TELEGRAM_TIMEOUT = 30
