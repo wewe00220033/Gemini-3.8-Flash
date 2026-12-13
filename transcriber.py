@@ -79,20 +79,32 @@ class Attempt:
 # ======================================================================
 # الواجهة العامة
 # ======================================================================
-def transcribe_audio_bytes(audio_bytes, mime_type="audio/mp4", duration_sec=None):
+_UNSET = object()
+
+
+def _model_uses_ctx(model):
+    return (
+        (getattr(Config, "MODEL_TRANSPORT", {}) or {}).get(model, "generateContent") != "transcribe_config"
+        or bool(getattr(Config, "TRANSCRIBE_1_SEND_PROMPT", False))
+    )
+
+
+def transcribe_audio_bytes(audio_bytes, mime_type="audio/mp4", duration_sec=None, session_id=_UNSET):
     """
     تفريغ بايتات الصوت عبر أفضل الموديلات المتاحة مع Failover سريع.
     يرجع (text, model, key_name). يرفع RuntimeError برسالة واضحة عند الفشل.
     للمعلومات الإضافية (الزمن، الموديلات المتخطاة) استخدم transcribe_audio_bytes_ex.
     """
-    text, model, key_name, _info = transcribe_audio_bytes_ex(audio_bytes, mime_type, duration_sec=duration_sec)
+    text, model, key_name, _info = transcribe_audio_bytes_ex(
+        audio_bytes, mime_type, duration_sec=duration_sec, session_id=session_id
+    )
     return text, model, key_name
 
 
-def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=None):
+def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=None, session_id=_UNSET):
     """نفس transcribe_audio_bytes + قاموس info: {elapsed, skipped:[...], attempts:n, hedge?}."""
     try:
-        return _transcribe_ex_impl(audio_bytes, mime_type, duration_sec=duration_sec)
+        return _transcribe_ex_impl(audio_bytes, mime_type, duration_sec=duration_sec, session_id=session_id)
     except _HedgeWin as hw:
         key_manager.record_success(hw.key_str, model=hw.model)
         model_circuit.mark_success(hw.model)
@@ -101,12 +113,12 @@ def transcribe_audio_bytes_ex(audio_bytes, mime_type="audio/mp4", duration_sec=N
         hw.info["elapsed"] = round(time.time() - hw.started, 1)
         hw.info["thinking_level"] = None
         hw.info["hedge"] = "won"
-        _session_record_success(used_context=hw.used_ctx)
+        _session_record_success(used_context=hw.used_ctx) if hw.session_id is _UNSET else _session_record_success(used_context=hw.used_ctx, session_id=hw.session_id)
         print(f"🏁 [hedge] {_short(hw.model)} سبق [{_short(hw.primary_model or '?')}] — {hw.info['elapsed']} ث إجمالي")
         return hw.att.text, hw.model, hw.key_name, hw.info
 
 
-def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
+def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None, session_id=_UNSET):
     """التنفيذ الداخلي لـ transcribe_audio_bytes_ex مع السباق الاحتياطي."""
     if not audio_bytes:
         raise ValueError("بيانات الصوت فارغة!")
@@ -120,18 +132,20 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
             "context": "off", "strikes": 0, "thinking_level": None}
     last = None              # آخر Attempt
     # المرحلة 4 (10 §2-3): L1 من الجلسة النشطة داخل طبقة A؛ الضربات بسبب السياق فقط (BLOCKED/400/فارغ/صدى)
-    ctx = {"text": _session_context_text(), "strikes": 0}
-    info["context"] = "full" if ctx["text"] else _session_context_mode()
+    ctx = {"text": (_session_context_text() if session_id is _UNSET else _session_context_text(session_id)), "strikes": 0}
+    info["context"] = "full" if ctx["text"] else (_session_context_mode() if session_id is _UNSET else _session_context_mode(session_id))
     strikes_limit = int(getattr(Config, "CONTEXT_STRIKES_TO_SIMPLE", 2))
     reasons = {}             # model -> سبب الفشل الأخير (للرسالة النهائية)
     network_retries = 0
     budget = max(0, float(getattr(Config, "RETRY_BUDGET_SECONDS", 45)))
     max_hops = max(0, int(getattr(Config, "MODEL_503_KEY_HOPS", 2)))
     ladder = getattr(Config, "MODEL_PAUSE_LADDER_5XX", None) or (Config.MODEL_PAUSE_ON_5XX,)
+    models_snapshot = tuple(Config.MODELS)
 
     hedge_model = str(getattr(Config, "HEDGE_MODEL", "gemini-transcribe-1") or "")
-    hs = {"call": None, "key": None, "at": None, "tried": False, "logged": False, "primary": None}
-    if hedge_enabled() and hedge_model in Config.MODELS and Config.MODELS and Config.MODELS[0] != hedge_model:
+    hs = {"call": None, "key": None, "at": None, "tried": False, "logged": False,
+          "primary": None, "failed_keys": set()}
+    if hedge_enabled() and hedge_model in models_snapshot and models_snapshot and models_snapshot[0] != hedge_model:
         hs["at"] = started + hedge_delay_sec(len(audio_bytes), duration_sec)
     wake = threading.Event()
     job_id = getattr(_current_job, "job_id", None)
@@ -148,11 +162,39 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
         if not keys_h:
             return
         k_str, k_name = keys_h[0].get("key"), keys_h[0].get("name", "Project")
-        p_h = _build_payload(b64_data, mime_type, hedge_model, context_text=ctx["text"])
+        p_h = _build_payload(
+            b64_data, mime_type, hedge_model,
+            context_text=ctx["text"] if _model_uses_ctx(hedge_model) else "",
+        )
         hs["key"] = (k_str, k_name)
         info["hedge"] = "fired"
         print(f"🏁 [hedge] الأساسي متأخر {int(time.time() - started)} ث — سباق موازٍ على [{_short(hedge_model)}] [{k_name}]")
         hs["call"] = _BgCall(lambda: _attempt(hedge_model, k_str, p_h, hedge_timeout), wake, job_id)
+
+    def _apply_hedge_failure(att_h, k_str):
+        out = att_h.outcome
+        if out == KEY_EXHAUSTED_DAILY:
+            key_manager.mark_key_exhausted(k_str, model=hedge_model, daily=True)
+            hs["failed_keys"].add(k_str)
+        elif out == KEY_RATE_LIMITED:
+            key_manager.mark_key_exhausted(k_str, model=hedge_model, retry_after=att_h.retry_after)
+            hs["failed_keys"].add(k_str)
+        elif out == KEY_INVALID:
+            key_manager.mark_key_invalid(k_str, reason=att_h.detail)
+            hs["failed_keys"].add(k_str)
+        elif out == MODEL_SLOW:
+            if hedge_model == "gemini-4-hydrogen":
+                record_hydrogen_slowdown()
+            model_circuit.pause(hedge_model, Config.MODEL_PAUSE_ON_TIMEOUT, "timeout")
+        elif out == MODEL_NOT_FOUND:
+            model_circuit.pause(hedge_model, Config.MODEL_PAUSE_ON_404, "404")
+        elif out == MODEL_DOWN:
+            hs["failed_keys"].add(k_str)
+            fast_503 = float(att_h.elapsed or 0.0) <= float(getattr(Config, "MODEL_503_FAST_HOP_SEC", 3.0))
+            if not fast_503:
+                model_circuit.strike_5xx(hedge_model, ladder, str(att_h.status or "5xx"))
+                if hedge_model == "gemini-4-hydrogen":
+                    record_hydrogen_slowdown()
 
     def _hedge_check():
         c = hs["call"]
@@ -164,12 +206,18 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
         info["attempts"] += 1
         model_circuit.record_attempt(hedge_model, k_name, att_h.outcome, att_h.elapsed)
         _log_attempt(hedge_model, k_name, att_h, thinking_level="HEDGE")
+        h_uses_ctx = bool(ctx["text"]) and _model_uses_ctx(hedge_model)
         if att_h.outcome == SUCCESS and (att_h.text or "").strip():
-            raise _HedgeWin(att_h, hedge_model, k_str, k_name, info, started, bool(ctx["text"]), hs["primary"])
+            if h_uses_ctx and _is_echo(att_h.text, ctx["text"]):
+                _context_strike("echo")
+            else:
+                raise _HedgeWin(att_h, hedge_model, k_str, k_name, info, started, h_uses_ctx, hs["primary"], session_id=session_id)
+        else:
+            _apply_hedge_failure(att_h, k_str)
         info["hedge"] = "lost"
 
     def _call(model, key_str, payload, req_timeout):
-        """_attempt مع السباق الاحتياطي: الأساسي في الخلفية، ولو اتأخر يبدأ HEDGE_MODEL موازياً — أول نجاح يكسب."""
+        """_attempt مع السباق الاحتياطي: الأساسي في الخلفية، ولو اتأخر يبدأ HEDGE_MODEL موازياً — والأولوية للأساسي عند التعادل."""
         _hedge_check()
         if hs["at"] is None:
             return _attempt(model, key_str, payload, req_timeout)
@@ -182,9 +230,13 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
         hs["primary"] = model
         primary = _BgCall(lambda: _attempt(model, key_str, payload, req_timeout), wake, job_id)
         while True:
-            _hedge_check()
             if primary.done.is_set():
-                return primary.result
+                pr = primary.result
+                if pr.outcome == SUCCESS and not (_model_uses_ctx(model) and ctx["text"] and _is_echo(pr.text, ctx["text"])):
+                    return pr
+                _hedge_check()
+                return pr
+            _hedge_check()
             now = time.time()
             if not hs["tried"] and now >= hs["at"]:
                 _hedge_start()
@@ -203,10 +255,11 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
         key_manager.record_success(key_str, model=model)
         model_circuit.mark_success(model)          # يصفّر عداد ضربات 5xx للموديل
         if model == "gemini-4-hydrogen" and att.elapsed < 15.0:
-            clear_hydrogen_slowdown()
+            clear_hydrogen_slowdown(min_since=started)
         info["elapsed"] = round(time.time() - started, 1)
         info["thinking_level"] = thinking_level
-        _session_record_success(used_context=bool(ctx["text"]))
+        _s_used = bool(ctx["text"]) and _model_uses_ctx(model)
+        _session_record_success(used_context=_s_used) if session_id is _UNSET else _session_record_success(used_context=_s_used, session_id=session_id)
         return att.text, model, key_name, info
 
     def _try(model, key_str, key_name, payload, req_timeout, thinking_level=None):
@@ -220,7 +273,7 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
         """ضربة سياق (10 §3). عند بلوغ الحد → المحاولات التالية بسيطة (بلا L1؛ L0 يبقى)."""
         ctx["strikes"] += 1
         info["strikes"] = ctx["strikes"]
-        _session_record_strike(reason)
+        _session_record_strike(reason) if session_id is _UNSET else _session_record_strike(reason, session_id=session_id)
         if ctx["strikes"] >= strikes_limit:
             ctx["text"] = ""
             info["context"] = "simple"
@@ -262,7 +315,7 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
         saw_transient = False
         info["rounds"] = rnd + 1
 
-        for model in Config.MODELS:
+        for model in models_snapshot:
             left = model_circuit.remaining(model)
             if left:
                 reason = model_circuit.reason(model) or "مقفول"
@@ -308,6 +361,8 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
                 key_str = key_entry.get("key")
                 key_name = key_entry.get("name", "Project")
                 group = _group_of(key_entry)
+                if model == hedge_model and key_str in hs["failed_keys"]:
+                    continue
                 if down_groups and group in down_groups:
                     continue         # شقيق في مشروع رجّع 503 الآن — بلا فايدة (نفس الحمل)
 
@@ -332,10 +387,7 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
                         raise RuntimeError(_NETWORK_MSG)
                     # لو الإعادة رجّعت نوع تاني من الخطأ نكمّل بالتصنيف الجديد أدناه
 
-                uses_ctx = bool(ctx["text"]) and (
-                    (getattr(Config, "MODEL_TRANSPORT", {}) or {}).get(model, "generateContent") != "transcribe_config"
-                    or bool(getattr(Config, "TRANSCRIBE_1_SEND_PROMPT", False))
-                )
+                uses_ctx = bool(ctx["text"]) and _model_uses_ctx(model)
                 if uses_ctx and att.outcome in (SUCCESS, BAD_REQUEST, BLOCKED):
                     att = _context_retry(model, key_str, key_name, att, req_timeout, thinking_level=model_thinking)
                     last = last_holder[0] or att
@@ -395,7 +447,7 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
         # نهاية جولة: هل يستحق الأمر جولة تانية؟ (04 §2.3 — انتظار ذكي داخل الميزانية)
         if not saw_transient or rnd == rounds - 1:
             break
-        wait = _smart_wait(rnd, started, budget)
+        wait = _smart_wait(rnd, started, budget, models=models_snapshot)
         if wait is None:
             print(f"⏳ ميزانية المحاولة ({int(budget)} ث) لا تكفي لانتظار فتح القاطع — تأجيل للطابور.")
             break
@@ -409,8 +461,8 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
 
     _hedge_final_wait()
     info["elapsed"] = round(time.time() - started, 1)
-    msg = _final_message(reasons, last, tried_any=info["attempts"] > 0)
-    wait_s, kind = _deferral(reasons, tried_any=info["attempts"] > 0)
+    msg = _final_message(reasons, last, tried_any=info["attempts"] > 0, models=models_snapshot)
+    wait_s, kind = _deferral(reasons, tried_any=info["attempts"] > 0, models=models_snapshot)
     if wait_s:
         raise DeferredError(msg, wait_s=wait_s, kind=kind)
     raise RuntimeError(msg)
@@ -424,7 +476,7 @@ def _group_of(key_entry):
     return fn(key_entry)
 
 
-def _smart_wait(rnd, started, budget):
+def _smart_wait(rnd, started, budget, models=None):
     """
     كم ننتظر قبل الجولة التالية؟ (04 §2.3)
       wait = max(أقرب فتح قاطع, backoff[rnd])   — لا معنى لجولة والقواطع لسه مقفولة
@@ -432,7 +484,7 @@ def _smart_wait(rnd, started, budget):
     """
     elapsed = time.time() - started
     remaining_budget = budget - elapsed
-    earliest, _m = model_circuit.earliest_open(Config.MODELS)
+    earliest, _m = model_circuit.earliest_open(models or Config.MODELS)
     wait = max(int(earliest or 0), int(_backoff(rnd)))
     if wait <= 0 or wait > remaining_budget:
         return None
@@ -451,10 +503,11 @@ class DeferredError(RuntimeError):
         self.kind = kind
 
 
-def _deferral(reasons, tried_any):
+def _deferral(reasons, tried_any, models=None):
     """(wait_s, kind) لو الفشل مؤقت ومعروف المدة، وإلا (0, None)."""
-    if reasons and _all_models_blocked():
-        wait, _m = model_circuit.earliest_open(Config.MODELS)
+    mlist = models or Config.MODELS
+    if reasons and _all_models_blocked(mlist):
+        wait, _m = model_circuit.earliest_open(mlist)
         if wait:
             return max(1, int(wait)), "model"
     if not tried_any:
@@ -725,23 +778,29 @@ def _custom_vocabulary_for_transcribe(max_terms=None):
 
 _hydrogen_slow_lock = threading.Lock()
 _hydrogen_slow_until = 0.0
+_hydrogen_slow_since = 0.0
 
 
 def record_hydrogen_slowdown(seconds=None):
     """يسجّل حدوث بطء/Timeout حديث على gemini-4-hydrogen لخفض مستوى التفكير تلقائياً مؤقتاً."""
-    global _hydrogen_slow_until
+    global _hydrogen_slow_until, _hydrogen_slow_since
     cd = float(seconds if seconds is not None else getattr(Config, "HYDROGEN_SLOWDOWN_COOLDOWN_SEC", 600))
-    until = time.time() + max(0.0, cd)
+    now = time.time()
+    until = now + max(0.0, cd)
     with _hydrogen_slow_lock:
         if until > _hydrogen_slow_until:
             _hydrogen_slow_until = until
+        _hydrogen_slow_since = max(_hydrogen_slow_since, now)
 
 
-def clear_hydrogen_slowdown():
-    """يعيد تصفير حالة بطء Hydrogen بعد نجاح سريع ومستقر."""
-    global _hydrogen_slow_until
+def clear_hydrogen_slowdown(min_since=None):
+    """يعيد تصفير حالة بطء Hydrogen بعد نجاح سريع، بشرط عدم وجود تباطؤ أحدث من بداية الطلب."""
+    global _hydrogen_slow_until, _hydrogen_slow_since
     with _hydrogen_slow_lock:
+        if min_since is not None and float(min_since) < _hydrogen_slow_since:
+            return
         _hydrogen_slow_until = 0.0
+        _hydrogen_slow_since = 0.0
 
 
 def _is_hydrogen_slow(now=None):
@@ -799,10 +858,11 @@ def select_hydrogen_thinking(size_bytes, duration_sec=None, *, has_context=False
 
 class _HedgeWin(Exception):
     """يُرفع داخلياً عند فوز السباق الاحتياطي — يلتقطه transcribe_audio_bytes_ex فقط."""
-    def __init__(self, att, model, key_str, key_name, info, started, used_ctx, primary_model):
+    def __init__(self, att, model, key_str, key_name, info, started, used_ctx, primary_model, session_id=_UNSET):
         super().__init__("hedge won")
         self.att, self.model, self.key_str, self.key_name = att, model, key_str, key_name
         self.info, self.started, self.used_ctx, self.primary_model = info, started, used_ctx, primary_model
+        self.session_id = session_id
 
 
 class _BgCall:
@@ -920,40 +980,54 @@ def _build_payload(b64_data, mime_type, model=None, context_text="", thinking_le
     return payload
 
 
-def _session_context_text():
-    """L1 من الجلسة النشطة — '' عند التعطيل/لا جلسة/وضع saver (10 §5: saver يعطّل L1)."""
+def _session_context_text(session_id=_UNSET):
+    """L1 من الجلسة النشطة (أو المثبّتة) — '' عند التعطيل/لا جلسة/وضع saver."""
     try:
+        if session_id is None:
+            return ""
         if not getattr(Config, "CONTEXT_ENABLED", True):
             return ""
         if key_manager.quota_mode() == "saver":
             return ""
         import sessions
-        return sessions.context_prompt_text()
+        return sessions.context_prompt_text() if session_id is _UNSET else sessions.context_prompt_text(session_id=session_id)
     except Exception as e:  # pragma: no cover
         print(f"⚠️ سياق الجلسة: {e} — بلا سياق")
         return ""
 
 
-def _session_context_mode():
+def _session_context_mode(session_id=_UNSET):
     try:
+        if session_id is None:
+            return "off"
         import sessions
-        return sessions.context_mode()
+        return sessions.context_mode() if session_id is _UNSET else sessions.context_mode(session_id=session_id)
     except Exception:  # pragma: no cover
         return "off"
 
 
-def _session_record_strike(reason):
+def _session_record_strike(reason, session_id=_UNSET):
     try:
+        if session_id is None:
+            return
         import sessions
-        sessions.record_strike(reason)
+        if session_id is _UNSET:
+            sessions.record_strike(reason)
+        else:
+            sessions.record_strike(reason, session_id=session_id)
     except Exception:  # pragma: no cover
         pass
 
 
-def _session_record_success(used_context):
+def _session_record_success(used_context, session_id=_UNSET):
     try:
+        if session_id is None:
+            return
         import sessions
-        sessions.record_success(used_context)
+        if session_id is _UNSET:
+            sessions.record_success(used_context)
+        else:
+            sessions.record_success(used_context, session_id=session_id)
     except Exception:  # pragma: no cover
         pass
 
@@ -1170,10 +1244,10 @@ def _log_attempt(model, key_name, att, thinking_level=None):
             pass
 
 
-def _all_models_blocked():
+def _all_models_blocked(models=None):
     """كل موديل إمّا قاطعه مقفول أو لا مفتاح متاح له الآن — والقفل المؤقت موجود على واحد على الأقل."""
     any_circuit = False
-    for m in Config.MODELS:
+    for m in (models or Config.MODELS):
         if model_circuit.is_open(m):
             any_circuit = True
             continue
@@ -1185,11 +1259,12 @@ def _all_models_blocked():
 GEMINI_PREFIX = "🤖 Gemini: "     # 04 §4: تمييز مصدر الخطأ للمستخدم
 
 
-def _final_message(reasons, last, tried_any):
+def _final_message(reasons, last, tried_any, models=None):
+    mlist = models or Config.MODELS
     parts = [f"{_short(m)}: {r}" for m, r in reasons.items()]
     detail = " · ".join(parts) if parts else (last.detail if last else "")
 
-    wait, m = model_circuit.earliest_open(Config.MODELS) if reasons and _all_models_blocked() else (0, None)
+    wait, m = model_circuit.earliest_open(mlist) if reasons and _all_models_blocked(mlist) else (0, None)
     if wait and m:   # سباق نادر: القاطع انتهى بين الفحصين → نكمل للرسالة العامة بدل الانفجار
         return (
             f"{GEMINI_PREFIX}⏳ Google مزدحمة على كل الموديلات حالياً. أقرب فتح: {_short(m)} بعد {_fmt_wait(wait)}. "

@@ -616,3 +616,127 @@ def test_long_audio_duration_skips_small_context_models(engine, monkeypatch):
     assert "gemini-3.5-transcribe" not in called_models
 
 
+def test_hedge_429_marks_key_exhausted_and_skips_same_key_retry(engine, monkeypatch):
+    import threading
+    engine.key_manager.add_key(VALID_A, "A")
+    engine.key_manager.add_key(VALID_B, "B")
+    monkeypatch.setattr(engine.Config, "HEDGE_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(engine.Config, "HEDGE_AFTER_SEC", 0.05)
+    monkeypatch.setattr(engine.Config, "HEDGE_PER_MIN_SEC", 0.0)
+    gate = threading.Event()
+    calls = []
+
+    def handler(c):
+        calls.append((c["url"], _key_of(c)))
+        if M1 in c["url"]:
+            gate.wait(0.25)
+            return _err(400, "bad req", "INVALID_ARGUMENT")
+        if M3 in c["url"] and _key_of(c) == VALID_A:
+            return _err(429, "Quota exceeded for quota metric 'requests'", "RESOURCE_EXHAUSTED")
+        if M2 in c["url"]:
+            return _err(503, "busy", "UNAVAILABLE")
+        return ok_transcription("نجح B")
+
+    _install_post(monkeypatch, engine, handler)
+    try:
+        text, model, key_name, _info = engine.transcribe_audio_bytes_ex(b"abc")
+    finally:
+        gate.set()
+    assert text == "نجح B" and model == M3 and key_name == "B"
+    # المفتاح A عُلِّم غير متاح (قفل 429) من نتيجة الـ hedge ولم يُعاد استدعاؤه على M3
+    m3_a_calls = [c for c in calls if M3 in c[0] and c[1] == VALID_A]
+    assert len(m3_a_calls) == 1
+    assert not engine.key_manager.is_model_available(engine.key_manager.data["keys"][0], M3)
+
+
+def test_hedge_tie_break_prefers_primary(engine, monkeypatch):
+    import threading
+    engine.key_manager.add_key(VALID_A, "A")
+    monkeypatch.setattr(engine.Config, "HEDGE_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(engine.Config, "HEDGE_AFTER_SEC", 0.05)
+    monkeypatch.setattr(engine.Config, "HEDGE_PER_MIN_SEC", 0.0)
+    both_ready = threading.Barrier(2)
+    orig_bg = engine._BgCall
+    bg_calls = []
+
+    class TiedBgCall(orig_bg):
+        def __init__(self, fn, wake, job_id=None):
+            gate_wake = threading.Event()
+            super().__init__(fn, gate_wake, job_id)
+            bg_calls.append((self, gate_wake, wake))
+            if len(bg_calls) == 2:
+                # ننتظر اكتمال النداءين معاً ثم نوقظ الحلقة دفعة واحدة لمحاكاة التعادل اللحظي
+                def _release():
+                    bg_calls[0][0].done.wait(1.5)
+                    bg_calls[1][0].done.wait(1.5)
+                    wake.set()
+                threading.Thread(target=_release, daemon=True).start()
+
+    monkeypatch.setattr(engine, "_BgCall", TiedBgCall)
+
+    def handler(c):
+        if M1 in c["url"]:
+            both_ready.wait(1.5)
+            return ok_text("الأساسي")
+        if M3 in c["url"]:
+            both_ready.wait(1.5)
+            return ok_transcription("الاحتياطي")
+        return ok_text("أخرى")
+
+    _install_post(monkeypatch, engine, handler)
+    text, model, _k, info = engine.transcribe_audio_bytes_ex(b"abc")
+    assert text == "الأساسي" and model == M1 and info.get("hedge") in (None, "fired", "lost")
+
+
+def test_models_snapshot_ignores_midflight_order_change(engine, monkeypatch):
+    engine.key_manager.add_key(VALID_A, "A")
+    seen = []
+
+    def handler(c):
+        for m in (M1, M2, M3, M4):
+            if m in c["url"]:
+                seen.append(m)
+        if M1 in c["url"]:
+            engine.Config.apply_models_order("3.5")   # تغيير الترتيب أثناء الطلب
+            return _err(400, "bad", "INVALID_ARGUMENT")
+        return ok_text("من 3.6")
+
+    _install_post(monkeypatch, engine, handler)
+    text, model, _ = engine.transcribe_audio_bytes(b"abc")
+    assert text == "من 3.6" and model == M2
+    assert seen[:2] == [M1, M2]
+
+
+def test_session_id_pinning_and_slowdown_timestamp_guard(engine, monkeypatch):
+    import sessions
+    s1 = sessions.start("عمل")
+    sessions.append_entry("نص عمل سابق", model=M1, session_id=s1["id"])
+    engine.key_manager.add_key(VALID_A, "A")
+
+    seen_prompts = []
+
+    def handler(c):
+        seen_prompts.append(str(c["json"]))
+        # تبديل الجلسة أثناء التفريغ!
+        sessions.start("شخصي")
+        return _err(400, "ctx blocked", "INVALID_ARGUMENT") if len(seen_prompts) <= 2 else ok_text("تمام")
+
+    _install_post(monkeypatch, engine, handler)
+    # 1) سياق S1 محقون، وضربات السياق تذهب لـ S1 فقط حتى يتحول للوضع البسيط وينجح، بلا مساس بـ S2
+    res_txt, _, _ = engine.transcribe_audio_bytes(b"abc", session_id=s1["id"])
+    assert res_txt == "تمام"
+    assert any("نص عمل سابق" in p for p in seen_prompts)
+    assert sessions.get(s1["id"])["strikes"] == 0   # صُفِّرت عند نجاح المحاولة البسيطة لـ S1
+    assert sessions.get(s1["id"])["simple_left"] == engine.Config.SIMPLE_MODE_COOLDOWN - 1
+    assert sessions.get(sessions.current_id())["strikes"] == 0   # الجلسة الجديدة "شخصي" لم تُمس!
+
+    # 2) clear_hydrogen_slowdown لا يمسح بطئاً أحدث من بداية المحاولة
+    engine.clear_hydrogen_slowdown()
+    t_old = engine.time.time() - 5.0
+    engine.record_hydrogen_slowdown(600)
+    engine.clear_hydrogen_slowdown(min_since=t_old)
+    assert engine._is_hydrogen_slow() is True
+    engine.clear_hydrogen_slowdown(min_since=engine.time.time() + 1.0)
+    assert engine._is_hydrogen_slow() is False
+
+

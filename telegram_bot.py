@@ -11,6 +11,7 @@
 import sys
 import time
 import html
+import inspect
 import re
 import os
 import threading
@@ -694,6 +695,29 @@ def process_job(job):
             QUEUE.stats["deduped"] += 1
         return {"text": cached["text"], "dedup": True, "polished": res["polished"]}
 
+    meta_in = job.meta if isinstance(job.meta, dict) else {}
+    if meta_in.get("pinned_session"):
+        pinned_sid = meta_in.get("session_id")
+        pinned_sname = meta_in.get("session_name") if pinned_sid else None
+    else:
+        _pin = _session_fields()
+        pinned_sid = _pin.get("session_id")
+        pinned_sname = _pin.get("session_name")
+
+    def _call_tx(audio_data, mime, duration=None):
+        kw = {}
+        try:
+            sig = inspect.signature(transcribe_audio_bytes_ex)
+            params = sig.parameters
+            has_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            if has_kw or "duration_sec" in params:
+                kw["duration_sec"] = duration
+            if has_kw or "session_id" in params:
+                kw["session_id"] = pinned_sid
+        except (TypeError, ValueError):
+            pass
+        return transcribe_audio_bytes_ex(audio_data, mime, **kw)
+
     print(f"🎙️ بدء تفريغ ({job.label}) من {chat_id} [{job.source}:{job.job_id}]...")
     with ProgressKeeper(token, chat_id, reply_to_id=reply_to):
         audio_bytes = _download_with_retry(token, job.file_id, job_id=job.job_id)
@@ -719,10 +743,7 @@ def process_job(job):
         transcriber.set_current_job(job.job_id)
         try:
             dur = job.meta.get("duration")
-            try:
-                text, model, key_name, info = transcribe_audio_bytes_ex(audio_bytes, job.mime_type, duration_sec=dur)
-            except TypeError:
-                text, model, key_name, info = transcribe_audio_bytes_ex(audio_bytes, job.mime_type)
+            text, model, key_name, info = _call_tx(audio_bytes, job.mime_type, duration=dur)
         finally:
             transcriber.set_current_job(None)
     jobs.record(job.job_id, "transcribed", model=model, key=str(key_name), elapsed=info.get("elapsed"))
@@ -730,9 +751,10 @@ def process_job(job):
     if info.get("hedge") == "won":
         _tl = f"{_tl} 🏁hedge"
     print(f"✅ تم التفريغ عبر [{model}{_tl}] بالمفتاح [{key_name}] في {info.get('elapsed')} ث: {text[:40]}...")
-    # المرحلة 4 (08 §2 قرار المالك أ): فويس جديد دون رد على الاقتراح = قبول صامت لاسم الجلسة المقترح
-    accepted = sessions.accept_pending_title()
+    # المرحلة 4 (08 §2 قرار المالك أ): فويس جديد دون رد على الاقتراح = قبول صامت لاسم الجلسة المثبّتة
+    accepted = sessions.accept_pending_title(session_id=pinned_sid) if pinned_sid else None
     if accepted:
+        pinned_sname = accepted
         print(f"📛 اعتُمد اسم الجلسة صامتاً: «{accepted}»")
     # المرحلة 3: قاموس → أرشفة (قبل الإرسال) → الخام → المنظم (07)
     base_meta = {
@@ -741,7 +763,9 @@ def process_job(job):
         "elapsed": info.get("elapsed"),
         "text": (text or "")[:16000],
         "mode": settings.delivery_mode(),
-        **_session_fields(),
+        "pinned_session": True,
+        "session_id": pinned_sid,
+        "session_name": pinned_sname,
     }
     on_pol_cb, finalize_job = _make_delivery_tracker(job.job_id, base_meta)
     t_meta = {
@@ -1494,6 +1518,10 @@ def enqueue_telegram_audio(token, chat_id, msg, file_id, mime_type, label):
     q = start_queue()
     job = voice_queue.new_telegram_job(chat_id, msg, file_id, mime_type, label)
     job.meta["token"] = token
+    _sess = _session_fields()
+    job.meta["pinned_session"] = True
+    job.meta["session_id"] = _sess.get("session_id")
+    job.meta["session_name"] = _sess.get("session_name")
     if media.get("duration"):
         job.meta["duration"] = int(media["duration"])
     try:

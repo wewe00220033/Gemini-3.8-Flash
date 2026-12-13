@@ -180,20 +180,21 @@ class ModelCircuit:
         """قائمة قابلة للعرض/JSON لكل موديل: متاح أم مقفول ولماذا وحتى متى."""
         now = time.time()
         out = []
-        for m in models:
-            left = self.remaining(m, now)
-            with self._lock:
-                entry = self._paused.get(m) or {}
+        with self._lock:
+            for m in models:
+                left = self.remaining(m, now)
+                entry = dict(self._paused.get(m) or {})
                 strikes = self._strikes.get(m, 0)
-            out.append({
-                "model": m,
-                "paused": left > 0,
-                "remaining_s": left,
-                "reason": entry.get("reason") if left > 0 else None,
-                "until": datetime.fromtimestamp(entry["until"]).strftime("%H:%M:%S") if left > 0 else None,
-                "hits": entry.get("hits", 0) if left > 0 else 0,
-                "strikes": strikes,
-            })
+                until_ts = entry.get("until") if left > 0 else None
+                out.append({
+                    "model": m,
+                    "paused": left > 0 and until_ts is not None,
+                    "remaining_s": left,
+                    "reason": entry.get("reason") if left > 0 else None,
+                    "until": datetime.fromtimestamp(until_ts).strftime("%H:%M:%S") if until_ts is not None else None,
+                    "hits": entry.get("hits", 0) if left > 0 else 0,
+                    "strikes": strikes,
+                })
         return out
 
     def earliest_open(self, models):

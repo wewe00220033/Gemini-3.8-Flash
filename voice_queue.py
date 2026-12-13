@@ -126,12 +126,16 @@ class VoiceQueue:
             job.enqueued_mono = clock.monotonic()
             job.state = "queued"
             self._jobs[job.job_id] = job
-            self._pq.put(self._key(job))
-            self.stats["enqueued"] += 1
-            position = self._position_locked(job)
-            self._cv.notify()
         if self._journal and journal_event:
             jobs.record(job.job_id, journal_event, **job.journal_fields())
+        with self._cv:
+            if job.job_id in self._jobs and job.state == "queued":
+                self._pq.put(self._key(job))
+                self.stats["enqueued"] += 1
+                position = self._position_locked(job)
+                self._cv.notify()
+            else:
+                position = 0
         return position
 
     def resume(self):

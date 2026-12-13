@@ -86,12 +86,16 @@ def load_state():
             continue
         j = jobs.setdefault(jid, {"job_id": jid, "events": [], "first_ts": row.get("ts"), "order": order})
         order += 1
+        was_terminal = j.get("state") in TERMINAL
+        j["events"].append(ev)
+        if was_terminal and ev not in TERMINAL:
+            # حدث غير نهائي متأخر (مثل received/resumed) لا يعيد فتح مهمة انتهت بالفعل
+            continue
         for k, v in row.items():
             if k not in ("event", "ts", "job_id", "seq"):
                 j[k] = v
         j["state"] = ev
         j["last_ts"] = row.get("ts")
-        j["events"].append(ev)
     if bad:
         print(f"⚠️ jobs: {len(bad)} سطر تالف في jobs.ndjson تم تجاهله")
     if sig:

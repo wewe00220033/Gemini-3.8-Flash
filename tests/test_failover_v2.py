@@ -497,3 +497,68 @@ def test_quota_ledger_modes(km, monkeypatch):
     txt = km.quota_ledger_text()
     assert "متبقي تقريبي اليوم ~0" in txt and "متجمد" in txt
     assert "متبقي تقريبي اليوم" in km.get_status_summary()
+
+
+def test_model_circuit_snapshot_under_concurrent_reset(fresh_env):
+    import threading
+    import model_state
+    mc = model_state.ModelCircuit()
+    errors = []
+    stop = threading.Event()
+
+    def writer():
+        try:
+            for _ in range(150):
+                mc.pause(M1, 30, "503")
+                mc.reset(M1)
+        except Exception as e:  # pragma: no cover
+            errors.append(e)
+        finally:
+            stop.set()
+
+    def reader():
+        try:
+            while not stop.is_set():
+                snap = mc.snapshot([M1, M2])
+                assert isinstance(snap, list) and len(snap) == 2
+        except Exception as e:  # pragma: no cover
+            errors.append(e)
+
+    t1, t2 = threading.Thread(target=writer), threading.Thread(target=reader)
+    t1.start(); t2.start()
+    t1.join(); t2.join()
+    assert not errors
+
+
+def test_jobs_load_state_terminal_not_reopened_and_queue_order(fresh_env):
+    import jobs
+    import voice_queue
+    jobs.record("j1", "received", file_id="f1")
+    jobs.record("j1", "sent", text="تم")
+    # أحداث غير نهائية متأخرة لا تعيد فتح مهمة انتهت
+    jobs.record("j1", "received", file_id="f1")
+    jobs.record("j1", "resumed", file_id="f1")
+    st = jobs.load_state()
+    assert st["j1"]["state"] == "sent"
+    assert jobs.pending_jobs() == []
+
+    # الطابور يكتب received قبل تشغيل العامل
+    seen_before_worker = []
+
+    def proc(job):
+        seen_before_worker.append(jobs.load_state().get(job.job_id, {}).get("state"))
+        return {"text": "ok"}
+
+    q = voice_queue.VoiceQueue(proc)
+    q.start()
+    try:
+        j = voice_queue.Job(source="telegram", file_id="f2", mime_type="audio/ogg", label="voice", job_id="j2")
+        q.submit(j)
+        import time as _t
+        for _ in range(40):
+            if seen_before_worker:
+                break
+            _t.sleep(0.05)
+    finally:
+        q.stop(timeout=2)
+    assert seen_before_worker == ["received"]

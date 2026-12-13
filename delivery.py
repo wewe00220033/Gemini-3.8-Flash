@@ -2134,9 +2134,14 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
         speakers_enabled = bool(_spk_cfg.get("enabled", False))
     except Exception:
         speakers_enabled = False
-    if session_name is None:
-        session_name = _safe_session_name()
-    session_id = _safe_session_id() if session_name else None
+    _jmeta = job_meta if isinstance(job_meta, dict) else {}
+    if _jmeta.get("pinned_session") and session_name is None:
+        session_id = _jmeta.get("session_id")
+        session_name = _jmeta.get("session_name") if session_id else None
+    else:
+        if session_name is None:
+            session_name = _safe_session_name()
+        session_id = _safe_session_id() if session_name else None
     entry_id = uuid.uuid4().hex[:10] if archive_entry else None
     _tmeta = dict(thread_meta or {})
     _chat_id = _tmeta.get("chat_id") if _tmeta.get("chat_id") is not None else (job_meta or {}).get("chat_id")

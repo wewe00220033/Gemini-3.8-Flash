@@ -328,3 +328,21 @@ def test_status_includes_resilience_line(bot):
         assert "طوارئ" in tb._resilience_text()
     finally:
         tb.set_emergency_mode(False)
+
+
+def test_internal_typeerror_not_swallowed_or_retried(bot, monkeypatch):
+    import voice_queue
+    tb, _ = bot
+    monkeypatch.setattr(tb, "_download_file", lambda t, f: b"abc")
+    calls = []
+
+    def broken_tx(audio_bytes, mime_type, duration_sec=None, session_id=None):
+        calls.append(1)
+        raise TypeError("internal type mismatch")
+
+    monkeypatch.setattr(tb, "transcribe_audio_bytes_ex", broken_tx)
+    job = voice_queue.new_telegram_job("1", _msg(), "fid", "audio/ogg", "voice")
+    job.meta["token"] = "T"
+    with pytest.raises(TypeError, match="internal type mismatch"):
+        tb.process_job(job)
+    assert len(calls) == 1
