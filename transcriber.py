@@ -378,6 +378,8 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None):
                         continue
                     if has_alt and not fast_503:
                         print(f"⏭️ [{_short(model)}] 503 بطيء ({att.elapsed:.1f} ث) — ضغط على الموديل نفسه، بلا قفز مفاتيح")
+                    if model == "gemini-4-hydrogen" and not fast_503:
+                        record_hydrogen_slowdown()
                     # 04 §2.2: كل المشاريع المتاحة (حتى الحد) 503 → قفل متدرج 20/45/90/180
                     locked = model_circuit.strike_5xx(model, ladder, str(att.status or "5xx"))
                     reasons[model] = f"Google مزدحمة ({att.status}) — مقفول {_fmt_wait(locked)}"
@@ -721,7 +723,6 @@ def _custom_vocabulary_for_transcribe(max_terms=None):
     return out
 
 
-_HYBRID_THINKING_LEVELS = ("HIGH", "MEDIUM", "LOW")
 _hydrogen_slow_lock = threading.Lock()
 _hydrogen_slow_until = 0.0
 
@@ -751,14 +752,12 @@ def _is_hydrogen_slow(now=None):
 def select_hydrogen_thinking(size_bytes, duration_sec=None, *, has_context=False,
                              retry_round=0, quota_mode=None, now=None):
     """
-    اختيار هجين ديناميكي لمستوى تفكير gemini-4-hydrogen:
+    اختيار هجين متوازن لمستوى تفكير gemini-4-hydrogen (MEDIUM ➔ LOW بلا HIGH):
       • إذا حدّد المالك مستوى ثابتاً (MODEL_THINKING_LEVEL) → يلتزم به حرفياً.
       • إذا الوضع 'default' → None (بلا thinkingConfig).
       • إذا الوضع 'auto' (الافتراضي الهجين):
-        - قصير (≤ 45ث و ≤ 400KB) → HIGH
-        - متوسط (45–180ث أو 400KB–1.5MB) → MEDIUM
-        - طويل/تقيل (> 180ث أو > 1.5MB) → LOW
-        - ينزل تلقائياً خطوة عند وضع saver أو ضربة circuit أو بطء حديث، ولـ LOW عند إعادة الجولة.
+        - قصير أو متوسط (≤ 180ث و ≤ 1.5MB) وبلا ضغط → MEDIUM (السرعة المتوازنة + دقة الإنجليزية)
+        - طويل/تقيل (> 180ث أو > 1.5MB) أو عند الضغط (saver / ضربة 503 / بطء حديث / إعادة جولة) → LOW
     """
     fixed = (getattr(Config, "MODEL_THINKING_LEVEL", {}) or {}).get("gemini-4-hydrogen")
     if fixed:
@@ -779,38 +778,23 @@ def select_hydrogen_thinking(size_bytes, duration_sec=None, *, has_context=False
         except (TypeError, ValueError):
             dur = None
 
-    high_s = float(getattr(Config, "HYDROGEN_HIGH_MAX_SEC", 45))
-    high_b = int(getattr(Config, "HYDROGEN_HIGH_MAX_BYTES", 400 * 1024))
     med_s = float(getattr(Config, "HYDROGEN_MEDIUM_MAX_SEC", 180))
     med_b = int(getattr(Config, "HYDROGEN_MEDIUM_MAX_BYTES", 1536 * 1024))
-
     sz = max(0, int(size_bytes or 0))
-    if (dur is not None and dur > med_s) or sz > med_b:
-        idx = 2   # LOW
-    elif (dur is not None and dur > high_s) or sz > high_b:
-        idx = 1   # MEDIUM
-    else:
-        idx = 0   # HIGH
-
     qmode = quota_mode if quota_mode is not None else key_manager.quota_mode()
     strikes = model_circuit.strikes("gemini-4-hydrogen")
     slow = _is_hydrogen_slow(now=now)
 
-    pressure = 0
-    if retry_round and int(retry_round) > 0:
-        pressure = 2
-    elif strikes >= 2:
-        pressure = 2
-    else:
-        if strikes >= 1:
-            pressure += 1
-        if slow:
-            pressure += 1
-        if qmode == "saver":
-            pressure += 1
-
-    idx = min(2, idx + pressure)
-    return _HYBRID_THINKING_LEVELS[idx]
+    if (
+        (dur is not None and dur > med_s)
+        or sz > med_b
+        or (retry_round and int(retry_round) > 0)
+        or strikes >= 1
+        or slow
+        or qmode == "saver"
+    ):
+        return "LOW"
+    return "MEDIUM"
 
 
 class _HedgeWin(Exception):

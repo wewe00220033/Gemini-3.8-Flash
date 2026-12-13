@@ -34,8 +34,8 @@ def test_default_model_order_and_short_aliases(fresh_env, monkeypatch):
     assert config.Config.MODEL_TRANSPORT["gemini-transcribe-1"] == "transcribe_config"
     assert config.Config.GEMINI_CONNECT_TIMEOUT == 30
     assert config.Config.MODEL_THINKING_LEVEL == {}
-    assert config.Config.HYDROGEN_THINKING_MODE == "medium"
-    assert panel.current_setting("hydrogen_thinking") == "medium"
+    assert config.Config.HYDROGEN_THINKING_MODE == "auto"
+    assert panel.current_setting("hydrogen_thinking") == "auto"
 
     # اختصارات MODELS_ORDER (بما فيها 4h) ومستوى تفكير Hydrogen تعمل فوراً
     monkeypatch.setenv("MODELS_ORDER", "1,4h,3.6,3.5")
@@ -61,34 +61,29 @@ def test_dynamic_hybrid_hydrogen_thinking_levels(fresh_env, monkeypatch):
     transcriber.key_manager = fresh_env.key_manager
     transcriber.model_circuit = model_state.model_circuit
     transcriber.clear_hydrogen_slowdown()
-    # الوضع الافتراضي الجديد يثبت MEDIUM للكل
-    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15) == "MEDIUM"
-    assert transcriber.select_hydrogen_thinking(2 * 1024 * 1024, duration_sec=240) == "MEDIUM"
-    config.Config.apply_hydrogen_thinking("auto")
-
-    # 1) قصير → HIGH · متوسط → MEDIUM · طويل → LOW
-    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, quota_mode="normal") == "HIGH"
+    # الوضع الافتراضي الجديد (auto = هجين MEDIUM ➔ LOW بدون HIGH)
+    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, quota_mode="normal") == "MEDIUM"
     assert transcriber.select_hydrogen_thinking(700 * 1024, duration_sec=90, quota_mode="normal") == "MEDIUM"
     assert transcriber.select_hydrogen_thinking(2 * 1024 * 1024, duration_sec=240, quota_mode="normal") == "LOW"
 
-    # 2) الضغط (saver / بطء حديث / إعادة محاولة) ينزل المستوى تدريجياً
-    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, quota_mode="saver") == "MEDIUM"
+    # الضغط (saver / بطء حديث / إعادة محاولة) ينزّل MEDIUM ➔ LOW فوراً
+    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, quota_mode="saver") == "LOW"
     transcriber.record_hydrogen_slowdown(600)
-    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, quota_mode="normal") == "MEDIUM"
+    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, quota_mode="normal") == "LOW"
     assert transcriber.select_hydrogen_thinking(700 * 1024, duration_sec=90, quota_mode="normal") == "LOW"
     transcriber.clear_hydrogen_slowdown()
     assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, retry_round=1, quota_mode="normal") == "LOW"
 
-    # 3) الأسماء العربية في /set hydrogen_thinking وتطبيقها + الرجوع لـ default أو auto
-    ok_ar, val_ar = panel.validate_setting("hydrogen_thinking", "وسط")
-    assert ok_ar and val_ar == "medium"
+    # التثبيت اليدوي على high أو medium أو low يعمل عند الطلب، والعودة لـ هجين ترجع MEDIUM ➔ LOW
+    ok_ar, val_ar = panel.validate_setting("hydrogen_thinking", "قوي")
+    assert ok_ar and val_ar == "high"
     panel.apply_setting("hydrogen_thinking", val_ar)
-    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15) == "MEDIUM"
+    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15) == "HIGH"
 
     ok_h, val_h = panel.validate_setting("hydrogen_thinking", "هجين")
     assert ok_h and val_h == "auto"
     panel.apply_setting("hydrogen_thinking", val_h)
-    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, quota_mode="normal") == "HIGH"
+    assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, quota_mode="normal") == "MEDIUM"
 
     panel.apply_setting("hydrogen_thinking", "default")
     assert transcriber.select_hydrogen_thinking(50 * 1024, duration_sec=15, quota_mode="normal") is None
