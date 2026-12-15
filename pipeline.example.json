@@ -3,7 +3,7 @@
   "version": 1,
   "display": {
     "mode": "single_live",
-    "show_stages": ["proposers", "polishers", "final"],
+    "show_stages": ["proposers", "final"],
     "show_md_button": false,
     "max_chunks_per_output": 0,
     "edit_interval_s": 1.5,
@@ -70,7 +70,7 @@
     },
     {
       "name": "polishers",
-      "enabled": true,
+      "enabled": false,
       "prompt": "polish_multi",
       "inputs": ["raw", "proposers"],
       "min_success": 1,

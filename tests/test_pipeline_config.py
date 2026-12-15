@@ -76,8 +76,13 @@ def test_real_pipeline_example_loads_and_strips_underscore_examples(fresh_env, m
     assert "_example_groq" not in cfg["providers"]
     assert "_example_ollama" not in cfg["providers"]
     assert cfg["providers"]["shelby"]["_unresolved"] == []
-    # T6c (DEC-P2-08/09): تم تفعيل polishers بشلبي (180ث) فأصبح المجموع (180 + 180 + 220 + 20 هامش) = 600.0ث
-    assert pipeline_config.pipeline_deadline_sec(cfg) == 600.0
+    stages_by_name = {s["name"]: s for s in cfg["stages"]}
+    assert stages_by_name["proposers"]["enabled"] is True
+    assert len(stages_by_name["proposers"]["calls"]) == 3
+    assert stages_by_name["polishers"]["enabled"] is False
+    assert stages_by_name["final"]["enabled"] is True
+    # تقليل التنظيم من 3 مراحل لمرحلتين (تعطيل polishers): proposers (180ث) + final (220ث) + 20 هامش = 420.0ث
+    assert pipeline_config.pipeline_deadline_sec(cfg) == 420.0
 
 
 def test_env_expansion_only_in_providers_and_unresolved_tracking(fresh_env, monkeypatch, caplog):
