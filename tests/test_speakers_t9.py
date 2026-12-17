@@ -212,23 +212,29 @@ def test_text_similarity_and_is_duplicate_draft():
 
 
 def test_pipeline_example_json_proposers_explicit_calls():
-    """التحقق من أن قالب pipeline.example.json يحتوي على نداءين بحرارتين مختلفتين بدل repeat: 2 (T9-fix2)."""
+    """التحقق من بنية قالب pipeline.example.json الجديدة: مرحلتان (proposers فلاش دقيق -> final فيرس/شلبي/فلاش)."""
     import os
     ex_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "pipeline.example.json")
     with open(ex_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
-    proposers = next(s for s in data["stages"] if s["name"] == "proposers")
+    stages_by_name = {s["name"]: s for s in data["stages"]}
+    proposers = stages_by_name["proposers"]
+    assert proposers["enabled"] is True
     calls = proposers["calls"]
-    assert len(calls) == 3
+    assert len(calls) == 1
     assert calls[0]["provider"] == "flash_lite"
     assert calls[0]["temperature"] == 0.2
     assert calls[0]["label"] == "فلاش دقيق"
-    assert calls[1]["provider"] == "flash_lite"
-    assert calls[1]["temperature"] == 0.7
-    assert calls[1]["label"] == "فلاش موسّع"
-    assert calls[2]["provider"] == "shelby"
     assert "repeat" not in calls[0]
+
+    assert stages_by_name["polishers"]["enabled"] is False
+    final_calls = stages_by_name["final"]["calls"]
+    assert [c["provider"] for c in final_calls] == ["pixverse", "shelby", "flash_lite"]
+    assert final_calls[0]["label"] == "سبك فيرس"
+    assert final_calls[0]["priority"] is True
+    assert final_calls[1]["only_if_previous_failed"] is True
+    assert final_calls[2]["only_if_previous_failed"] is True
 
 
 def test_text_assist_polish_respects_speakers_config(monkeypatch):

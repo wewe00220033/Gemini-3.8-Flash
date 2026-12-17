@@ -1,5 +1,5 @@
 {
-  "_comment": "انسخ هذا الملف إلى DATA_DIR/pipeline.json وعدّله. غيابه = السلوك الافتراضي الحالي بالضبط. مفاتيح المزودات الخارجية تُقرأ من متغيرات البيئة بصيغة ${VAR}. تنبيه Ollama: /v1/chat/completions يتجاهل num_ctx — اضبطه في Modelfile.",
+  "_comment": "انسخ هذا الملف إلى DATA_DIR/pipeline.json أو وجّه PIPELINE_FILE إلى /home/container/pipeline.example.json. مفاتيح المزودات الخارجية تُقرأ من متغيرات البيئة بصيغة ${VAR}.",
   "version": 1,
   "display": {
     "mode": "single_live",
@@ -14,6 +14,7 @@
     "max_parallel": 4,
     "icons": {
       "flash_lite": "⚡",
+      "pixverse": "🎬",
       "shelby": "🦙",
       "_example_groq": "🤖"
     }
@@ -26,6 +27,14 @@
       "timeout_s": 40,
       "temperature": 0.2,
       "thinking_budget": 2048
+    },
+    "pixverse": {
+      "type": "local_cli",
+      "command": "${PIXVERSE_POLISH_CMD}",
+      "queue": "pixverse",
+      "input_format": "stdin_delimited",
+      "timeout_s": 120,
+      "lock_wait_s": 45
     },
     "shelby": {
       "type": "local_cli",
@@ -63,9 +72,7 @@
       "inputs": ["raw"],
       "min_success": 1,
       "calls": [
-        { "provider": "flash_lite", "label": "فلاش دقيق", "temperature": 0.2 },
-        { "provider": "flash_lite", "label": "فلاش موسّع", "temperature": 0.7 },
-        { "provider": "shelby",     "label": "شلبي" }
+        { "provider": "flash_lite", "label": "فلاش دقيق", "temperature": 0.2 }
       ]
     },
     {
@@ -86,13 +93,14 @@
       "min_success": 1,
       "fallback": "best_available",
       "calls": [
-        { "provider": "shelby",     "label": "سبك شلبي", "priority": true },
+        { "provider": "pixverse",   "label": "سبك فيرس", "priority": true },
+        { "provider": "shelby",     "label": "سبك شلبي", "only_if_previous_failed": true },
         { "provider": "flash_lite", "label": "سبك فلاش", "only_if_previous_failed": true }
       ]
     }
   ],
   "guards": { "dedupe_ratio": 0.98, "noop_ratio": 0.98, "forbid_new_speaker_tags": true, "numbers_latin_subset_check": true },
   "speakers": { "enabled": true, "tag_regex": "^🗣️(\\d+):", "strip_if_single": true },
-  "memory": { "enabled": false, "inject_max_lines": 200, "inject_max_bytes": 25600, "topics": ["coding","family","friends","education","religion","notes"], "context_per_topic_n": 3, "context_max_chars": 800, "echo_ratio_strike": 0.60 },
+  "memory": { "enabled": true, "inject_max_lines": 200, "inject_max_bytes": 25600, "topics": ["coding","family","friends","education","religion","notes"], "context_per_topic_n": 3, "context_max_chars": 800, "echo_ratio_strike": 0.60 },
   "hot_reload": { "enabled": true, "poll_interval_s": 5 }
 }

@@ -12,6 +12,7 @@
 
 import os
 import html
+import subprocess
 import sys
 import time
 import json
@@ -98,6 +99,7 @@ class Runtime:
         self._beat_thread = None
         self.watchdog = None
         self.watchdog_restarts = 0
+        self.pixverse_refresh_proc = None
         self._lock = threading.Lock()
 
     # ---- poller ----
@@ -145,6 +147,33 @@ class Runtime:
         if self.notifier is not None:
             incidents.set_notifier(self.notifier.notify)
         return self.watchdog
+
+    def start_pixverse_refresh(self):
+        """يشغّل عامل التجديد اليومي لحسابات PixVerse في الخلفية عند وجود حزمة .local/pixverse محلياً."""
+        if not getattr(Config, "PIXVERSE_DAILY_REFRESH_ENABLED", False):
+            return None
+        if "PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules:
+            return None
+        script = str(getattr(Config, "PIXVERSE_REFRESH_SCRIPT", "") or "")
+        acc_file = str(getattr(Config, "PIXVERSE_ACCOUNTS_FILE", "") or "")
+        if not script or not os.path.isfile(script) or not acc_file or not os.path.isfile(acc_file):
+            return None
+        if self.pixverse_refresh_proc is not None and self.pixverse_refresh_proc.poll() is None:
+            return self.pixverse_refresh_proc
+        try:
+            self.pixverse_refresh_proc = subprocess.Popen(
+                [sys.executable, script, "--daemon", "--accounts-file", acc_file],
+                cwd=os.path.dirname(script),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            print("🔄 PixVerse Daily Refresh: شغّال تلقائياً في الخلفية (--daemon)")
+            return self.pixverse_refresh_proc
+        except Exception as e:
+            print(f"⚠️ تعذر تشغيل PixVerse Daily Refresh: {logkit.redact(e)}")
+            self.pixverse_refresh_proc = None
+            return None
 
     # ---- L4 (1c) ----
     def request_exit(self, reason):
@@ -201,6 +230,15 @@ class Runtime:
             bg_left = delivery.wait_background_threads(timeout=bg_wait)
         if self.notifier is not None:
             self.notifier.stop(timeout=1)
+        if self.pixverse_refresh_proc is not None and self.pixverse_refresh_proc.poll() is None:
+            try:
+                self.pixverse_refresh_proc.terminate()
+                self.pixverse_refresh_proc.wait(timeout=3)
+            except Exception:
+                try:
+                    self.pixverse_refresh_proc.kill()
+                except Exception:
+                    pass
         self._beat_stop.set()
         if left or pending or bg_left:
             print(f"⚠️ {left} مهمة جارية لم تكتمل + {max(0, pending - left)} في الانتظار + {bg_left} خيط سبك خلفي — مهام تليجرام ستُستأنف بعد الإقلاع من jobs.ndjson (P0).")
@@ -475,6 +513,7 @@ def main():
         telegram_bot.register_commands(bot_token)     # 11 §5
         rt.start_poller()
         rt.start_watchdog()
+        rt.start_pixverse_refresh()
         time.sleep(1.5)
         _startup_ping(bot_token, chat_id, web_error=web_error, web_token=(web_token if web_token_mode == "generated" else None),
                       web_open=(web_token_mode == "open"))

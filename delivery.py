@@ -1166,48 +1166,63 @@ def _sync_autothread_result(
 def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, anchor, local_polish_fn,
                          t0_flow, gemini_elapsed, res_lock, result, _bg_finalize,
                          chat_id=None, user_id=None, entry_id=None, thread_res=None, thread_badge=None,
-                         intent="dictate", queue_busy_fn=None):
-    """وضع السبك الثلاثي (Synthesizer): مسودة جيميني فورية ثم استبدالها بالنسخة الذهبية المسبوكة."""
+                         intent="dictate", queue_busy_fn=None, prelim_failed_reason=None,
+                         mode="dual", footer_html="", reply_to_id=None, job_id=None, job_meta=None):
+    """وضع السبك (Synthesizer): مسودة فلاش فورية ثم النسخة الذهبية، أو سبك مباشر عند تعذر فلاش المبدئي."""
     max_edit = Config.TELEGRAM_MAX_MSG - 50
     t_label = _local_timeout_label()
-    init_html = synthesizer_interim_message_html(
-        polished, role_id=role_id, session_name=session_name,
-        title=result["title"], shelby_status="waiting"
-    )
+    prelim_failed = bool(prelim_failed_reason is not None and not polished)
     controller = LiveMessageController(
         sender, anchor, title=result.get("title"), session_name=session_name, role_id=role_id,
         chat_id=chat_id, user_id=user_id, entry_id=entry_id, thread_badge=thread_badge
     )
-    draft_separated = len(init_html) > max_edit
-    if draft_separated:
-        clean_draft_html = polished_message_html(
-            polished, role_id, session_name, title=result["title"]
-        )
-        has_doc = getattr(sender, "send_document", None) is not None
-        draft_mid = _send_long(
-            sender, clean_draft_html, polished, anchor,
-            filename_prefix="gemini_draft",
-            caption="📝 مسودة جيميني المنظمة (طويلة → ملف)",
-            head_html=_entry_head_html(result["title"], session_name),
-            force_document=(len(clean_draft_html) > max_edit and has_doc),
-        )
-        draft_sent = (draft_mid is not None)
-        wait_anchor = draft_mid or anchor
-        controller.anchor = wait_anchor
-        mid = controller.start_live(
-            f"⏳ <i>جاري توليد النسخة الذهبية المسبوكة مع شلبي (مهلة {t_label})...</i>"
-        )
-        result["polished_msg_id"] = draft_mid or mid
-    else:
-        draft_sent = True
+    if prelim_failed:
+        with res_lock:
+            result["_rescue_pending"] = True
+        draft_separated = False
+        draft_sent = False
         wait_anchor = anchor
-        mid = controller.start_live(init_html)
+        controller.anchor = wait_anchor
+        red_reason = html.escape(logkit.redact(str(prelim_failed_reason or "تعذر المبدئي"))[:180])
+        mid = controller.start_live(
+            f"⏳ <i>تعذرت مسودة جيميني المبدئية ({red_reason}) — جاري السبك النهائي مباشرة...</i>"
+        )
         result["polished_msg_id"] = mid
+    else:
+        init_html = synthesizer_interim_message_html(
+            polished, role_id=role_id, session_name=session_name,
+            title=result["title"], shelby_status="waiting"
+        )
+        draft_separated = len(init_html) > max_edit
+        if draft_separated:
+            clean_draft_html = polished_message_html(
+                polished, role_id, session_name, title=result["title"]
+            )
+            has_doc = getattr(sender, "send_document", None) is not None
+            draft_mid = _send_long(
+                sender, clean_draft_html, polished, anchor,
+                filename_prefix="gemini_draft",
+                caption="📝 مسودة جيميني المنظمة (طويلة → ملف)",
+                head_html=_entry_head_html(result["title"], session_name),
+                force_document=(len(clean_draft_html) > max_edit and has_doc),
+            )
+            draft_sent = (draft_mid is not None)
+            wait_anchor = draft_mid or anchor
+            controller.anchor = wait_anchor
+            mid = controller.start_live(
+                f"⏳ <i>جاري توليد النسخة الذهبية المسبوكة مع شلبي (مهلة {t_label})...</i>"
+            )
+            result["polished_msg_id"] = draft_mid or mid
+        else:
+            draft_sent = True
+            wait_anchor = anchor
+            mid = controller.start_live(init_html)
+            result["polished_msg_id"] = mid
 
     use_short_above = (draft_separated and draft_sent)
 
     def _draft_fallback_view(status, short_html, err_detail=None):
-        if use_short_above:
+        if use_short_above or not polished:
             return short_html, _html_to_plain(short_html)
         full = synthesizer_interim_message_html(
             polished, role_id=role_id, session_name=session_name,
@@ -1303,6 +1318,10 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
 
             precomputed_injected = False
             for c in stage.get("calls") or []:
+                if (stage_idx == 0 and prelim_failed and
+                        c.get("provider") == precomputed_prov and
+                        not c.get("only_if_previous_failed")):
+                    continue
                 if (stage_idx == 0 and not precomputed_injected and
                         c.get("provider") == precomputed_prov and
                         polished and not c.get("only_if_previous_failed")):
@@ -1386,8 +1405,8 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             if p_type == "synthesis" or stage_idx == len(enabled_stages) - 1:
                 p_sys, p_usr = prompts.compose_synthesis_prompt(
                     raw_text=raw,
-                    drafts=collected_drafts if collected_drafts else None,
-                    gemini_draft=polished if not collected_drafts else None,
+                    drafts=collected_drafts if (collected_drafts or not polished) else None,
+                    gemini_draft=polished if (not collected_drafts and polished) else None,
                     role_id=role_id,
                     speakers_enabled=speakers_enabled,
                 )
@@ -1653,23 +1672,64 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                         break
                 if fallback_txt:
                     break
-            fallback_txt = fallback_txt or polished or raw
-            _bg_finalize(fallback_txt, fallback_txt, session_text=fallback_txt, is_golden=False)
-            controller.finalized = True
+            has_usable_draft = bool(fallback_txt or polished)
+            if has_usable_draft:
+                fallback_txt = fallback_txt or polished
+                _bg_finalize(
+                    fallback_txt, fallback_txt, session_text=fallback_txt,
+                    is_golden=False, record_job=prelim_failed,
+                )
+                controller.finalized = True
 
-            noop_html, noop_plain = _draft_fallback_view(
-                "noop",
-                "ℹ️ <i>تم اعتماد المسودة البديلة (تعذر إكمال السبك النهائي)</i>",
-            )
-            sent_mid = _replace_or_send(
-                sender, mid, wait_anchor, noop_html, noop_plain,
-                filename_prefix="polished",
-                caption="📝 النسخة المنظمة (اعتماد بديل)",
-                head_html=_entry_head_html(result["title"], session_name),
-            )
-            if not use_short_above and sent_mid is not None:
+                noop_html, noop_plain = _draft_fallback_view(
+                    "noop",
+                    "ℹ️ <i>تم اعتماد المسودة البديلة (تعذر إكمال السبك النهائي)</i>",
+                )
+                sent_mid = _replace_or_send(
+                    sender, mid, wait_anchor, noop_html, noop_plain,
+                    filename_prefix="polished",
+                    caption="📝 النسخة المنظمة (اعتماد بديل)",
+                    head_html=_entry_head_html(result["title"], session_name),
+                )
+                if (not use_short_above or prelim_failed) and sent_mid is not None:
+                    with res_lock:
+                        result["polished_msg_id"] = sent_mid
+            else:
+                controller.finalized = True
+                err_txt = logkit.redact(str(prelim_failed_reason or "تعذر التنظيم والسبك"))[:400]
                 with res_lock:
-                    result["polished_msg_id"] = sent_mid
+                    raw_mid = result.get("raw_msg_id")
+                if mode == "polished_only" and raw_mid is None:
+                    raw_mid = _send_long(
+                        sender, raw_message_html(raw, footer_html, result["title"], session_name),
+                        raw, reply_to_id, filename_prefix="transcript", caption="📄 التفريغ الخام",
+                        head_html=_entry_head_html(result["title"], session_name),
+                    )
+                    with res_lock:
+                        result["raw_msg_id"] = raw_mid
+                _replace_or_send(
+                    sender, mid, wait_anchor,
+                    f"⚠️ <i>تعذر التنظيم حالياً ({html.escape(err_txt)}) — تم الاحتفاظ بالتفريغ الخام.</i>",
+                    raw, filename_prefix="polish_error", caption="⚠️ تعذر التنظيم",
+                    head_html=_entry_head_html(result["title"], session_name),
+                )
+                with res_lock:
+                    result["polished_msg_id"] = None
+                    result["polish_error"] = err_txt
+                if job_id:
+                    import jobs
+                    extra_f = dict(job_meta or {})
+                    extra_f.pop("polished", None)
+                    extra_f.pop("polished_text", None)
+                    extra_f.pop("draft", None)
+                    if "text" in extra_f and extra_f["text"] is not None:
+                        extra_f["text"] = str(extra_f["text"])[:16000]
+                    if raw_mid is not None:
+                        jobs.record(job_id, "sent", polished=False, **extra_f)
+                    else:
+                        jobs.record(job_id, "failed", error=f"send failed: {err_txt}"[:200])
+                    with res_lock:
+                        result["_synth_recorded"] = True
 
         # حفظ كافة المسودات في كاش .md (T4) + ربط نتيجة الخيط التلقائي
         if all_drafts_to_save or golden_text:
@@ -1678,6 +1738,8 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             except Exception as e:
                 logger.warning("drafts.write in pipeline delivery error: %s", e)
         with res_lock:
+            if prelim_failed:
+                result["_rescue_pending"] = False
             _pol_mid = result.get("polished_msg_id")
             _pol_txt = result.get("polished")
         _sync_autothread_result(
@@ -1701,7 +1763,12 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
         try:
             import pipeline_config
             if pipeline_config.has_disk_pipeline():
-                return _bg_run_pipeline()
+                try:
+                    return _bg_run_pipeline()
+                finally:
+                    if prelim_failed:
+                        with res_lock:
+                            result["_rescue_pending"] = False
         except Exception as e:
             logger.warning("Pipeline check fallback to legacy: %s", e)
 
@@ -2370,11 +2437,30 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                     print(f"⚠️ on_polished callback error: {e}")
 
         if not polished and is_compare:
-            result["compare_thread"] = _deliver_shelby_rescue(
-                raw, model, role_id, gl, l2, reason, mode, footer_html, session_name, session_id,
-                entry_id, archive_entry, sender, reply_to_id, anchor, local_polish_fn,
-                job_id, job_meta, res_lock, result, _dwrite_lock, _dwrite_done, _bg_finalize,
-            )
+            if cmp_mode == "synthesizer" and has_disk_cfg:
+                result["compare_thread"] = _deliver_synthesizer(
+                    raw, None, role_id, gl, l2, session_name, sender, anchor, local_polish_fn,
+                    t0_flow, gemini_elapsed, res_lock, result, _bg_finalize,
+                    chat_id=_chat_id,
+                    user_id=(job_meta or {}).get("user_id") or (job_meta or {}).get("from_id"),
+                    entry_id=entry_id,
+                    thread_res=thread_res,
+                    thread_badge=_t_badge,
+                    intent=intent,
+                    queue_busy_fn=_tmeta.get("queue_busy_fn"),
+                    prelim_failed_reason=reason,
+                    mode=mode,
+                    footer_html=footer_html,
+                    reply_to_id=reply_to_id,
+                    job_id=job_id,
+                    job_meta=job_meta,
+                )
+            else:
+                result["compare_thread"] = _deliver_shelby_rescue(
+                    raw, model, role_id, gl, l2, reason, mode, footer_html, session_name, session_id,
+                    entry_id, archive_entry, sender, reply_to_id, anchor, local_polish_fn,
+                    job_id, job_meta, res_lock, result, _dwrite_lock, _dwrite_done, _bg_finalize,
+                )
         elif polished:
             sync_leak_blocked = False
             if not is_compare and auto_tail:

@@ -301,6 +301,23 @@ class Config:
             LOCAL_POLISH_CMD = f'"{sys.executable}" "{_DEFAULT_LOCAL_SCRIPT}"'
     LOCAL_POLISH_TIMEOUT = float(os.environ.get("LOCAL_POLISH_TIMEOUT", "180.0"))
     LOCAL_LOCK_WAIT_SEC = float(os.environ.get("LOCAL_LOCK_WAIT_SEC", "45.0"))
+    # مزود PixVerse Agent للشات والتنظيم النصي فقط (محلياً في .local/pixverse/ خارج Git والحزم)
+    _DEFAULT_PIXVERSE_SCRIPT = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), ".local", "pixverse", "pixverse_polish.py"
+    )
+    PIXVERSE_POLISH_CMD = os.environ.get("PIXVERSE_POLISH_CMD", "").strip()
+    if not PIXVERSE_POLISH_CMD and "PYTEST_CURRENT_TEST" not in os.environ and "pytest" not in sys.modules:
+        if os.path.isfile(_DEFAULT_PIXVERSE_SCRIPT):
+            PIXVERSE_POLISH_CMD = f'"{sys.executable}" "{_DEFAULT_PIXVERSE_SCRIPT}"'
+    PIXVERSE_POLISH_TIMEOUT = float(os.environ.get("PIXVERSE_POLISH_TIMEOUT", "120.0"))
+    PIXVERSE_CHAT_MODEL = os.environ.get("PIXVERSE_CHAT_MODEL", "gpt-6.3-astra").strip() or "gpt-6.3-astra"
+    PIXVERSE_REFRESH_SCRIPT = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), ".local", "pixverse", "pixverse_daily_refresh.py"
+    )
+    PIXVERSE_ACCOUNTS_FILE = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), ".local", "pixverse", "accounts_pixverse.json"
+    )
+    PIXVERSE_DAILY_REFRESH_ENABLED = os.environ.get("PIXVERSE_DAILY_REFRESH_ENABLED", "1") not in ("0", "false", "False", "")
     SYNTH_TOTAL_BUDGET_SEC = float(os.environ.get("SYNTH_TOTAL_BUDGET_SEC", "420.0"))
     MIN_SHELBY_EXEC_SEC = float(os.environ.get("MIN_SHELBY_EXEC_SEC", "5.0"))
     SYNTH_PROMPT_MAX_CHARS = int(os.environ.get("SYNTH_PROMPT_MAX_CHARS", "28000"))

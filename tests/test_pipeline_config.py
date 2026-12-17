@@ -69,20 +69,26 @@ def test_default_with_local_cmd_mirrors_synthesizer_off_and_merged(fresh_env, mo
 def test_real_pipeline_example_loads_and_strips_underscore_examples(fresh_env, monkeypatch):
     """القالب الحقيقي pipeline.example.json يُحمَّل كما هو ويتجاهل المزودات المبدوءة بـ _example_."""
     monkeypatch.setenv("LOCAL_POLISH_CMD", "python local_runner.py")
+    monkeypatch.setenv("PIXVERSE_POLISH_CMD", "python pixverse_runner.py")
     shutil.copyfile(os.path.join(ROOT, "pipeline.example.json"), config.Config.PIPELINE_FILE)
     assert pipeline_config.has_disk_pipeline()
     cfg = pipeline_config.get(force=True)
-    assert set(cfg["providers"].keys()) == {"flash_lite", "shelby"}
+    assert set(cfg["providers"].keys()) == {"flash_lite", "pixverse", "shelby"}
     assert "_example_groq" not in cfg["providers"]
     assert "_example_ollama" not in cfg["providers"]
     assert cfg["providers"]["shelby"]["_unresolved"] == []
+    assert cfg["providers"]["pixverse"]["_unresolved"] == []
+    assert cfg["memory"]["enabled"] is True
     stages_by_name = {s["name"]: s for s in cfg["stages"]}
     assert stages_by_name["proposers"]["enabled"] is True
-    assert len(stages_by_name["proposers"]["calls"]) == 3
+    assert [c["provider"] for c in stages_by_name["proposers"]["calls"]] == ["flash_lite"]
     assert stages_by_name["polishers"]["enabled"] is False
     assert stages_by_name["final"]["enabled"] is True
-    # تقليل التنظيم من 3 مراحل لمرحلتين (تعطيل polishers): proposers (180ث) + final (220ث) + 20 هامش = 420.0ث
-    assert pipeline_config.pipeline_deadline_sec(cfg) == 420.0
+    assert [c["provider"] for c in stages_by_name["final"]["calls"]] == ["pixverse", "shelby", "flash_lite"]
+    assert stages_by_name["final"]["calls"][1]["only_if_previous_failed"] is True
+    assert stages_by_name["final"]["calls"][2]["only_if_previous_failed"] is True
+    # مرحلتان (proposers فلاش 40ث + final سلسلة بدائل متعاقبة pixverse 120 + shelby 180 + flash 40 = 340ث + 20 هامش = 400.0ث)
+    assert pipeline_config.pipeline_deadline_sec(cfg) == 400.0
 
 
 def test_env_expansion_only_in_providers_and_unresolved_tracking(fresh_env, monkeypatch, caplog):
