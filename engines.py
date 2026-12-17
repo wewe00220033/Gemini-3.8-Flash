@@ -160,7 +160,18 @@ class LocalCliDriver:
         cmd = prov_cfg.get("command") or ""
         input_fmt = str(prov_cfg.get("input_format") or "stdin_delimited").strip()
         timeout_s = float(opts.get("timeout_s") or prov_cfg.get("timeout_s") or Config.LOCAL_POLISH_TIMEOUT)
-        model_label = str(prov_cfg.get("model") or prov_name)
+        is_pixverse = "pixverse" in str(prov_name or "").lower() or "pixverse" in str(cmd or "").lower()
+        effective_model = str(prov_cfg.get("model") or "").strip()
+        if is_pixverse and not effective_model:
+            effective_model = str(
+                os.environ.get("PIXVERSE_CHAT_MODEL")
+                or getattr(Config, "PIXVERSE_CHAT_MODEL", "")
+                or "gpt-6.3-astra"
+            ).strip()
+        model_label = effective_model or str(prov_name)
+        child_env = dict(os.environ)
+        if is_pixverse and effective_model:
+            child_env["PIXVERSE_CHAT_MODEL"] = effective_model
         t0 = time.monotonic()
 
         if input_fmt not in ("stdin_delimited", "stdin_json", "argv"):
@@ -205,7 +216,7 @@ class LocalCliDriver:
             "encoding": "utf-8",
             "errors": "replace",
             "shell": False,
-            "env": dict(os.environ),
+            "env": child_env,
         }
         if os.name == "nt":
             popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
@@ -231,7 +242,11 @@ class LocalCliDriver:
             out_str = (stdout_data or "").strip()
             err_str = (stderr_data or "").strip()
             if rc == 0 and out_str and not text_assist.is_effective_empty(out_str):
-                return EngineResult("ok", text=out_str, provider=prov_name, model=model_label, elapsed_s=elapsed)
+                confirmed_model = model_label
+                m_confirmed = re.search(r"\bmodel=([^\s]+)", err_str)
+                if m_confirmed:
+                    confirmed_model = m_confirmed.group(1).strip()
+                return EngineResult("ok", text=out_str, provider=prov_name, model=confirmed_model, elapsed_s=elapsed)
 
             if err_str:
                 raw_err = err_str.splitlines()[-1][:140]

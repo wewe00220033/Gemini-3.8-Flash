@@ -15,6 +15,7 @@
 
 import html
 import logging
+import os
 import re
 import threading
 import time
@@ -159,7 +160,7 @@ class LiveMessageController:
                 return False
 
     def finalize(self, golden_text, is_golden=True, telemetry=None, reply_markup=None,
-                 gemini_text=None, shelby_text=None, synth_provider=None, drafts=None):
+                 gemini_text=None, shelby_text=None, synth_provider=None, drafts=None, synth_model=None):
         """
         اعتماد وتسليم النتيجة النهائية:
         1. يقفل الحية نهائياً (finalized = True).
@@ -202,6 +203,7 @@ class LiveMessageController:
                     synth_provider=synth_provider,
                     icons=getattr(self, "icons", None),
                     thread_badge=getattr(self, "thread_badge", None),
+                    synth_model=synth_model,
                 )
             else:
                 full_html = golden_text
@@ -505,6 +507,87 @@ def _local_timeout_label():
     return f"{int(val)}ث" if val.is_integer() else f"{round(val, 1)}ث"
 
 
+def _format_timeout_sec(val, default=180.0):
+    """تنسيق أي مهلة ثوانٍ بصيغة موحدة مثل 120ث أو 8.5ث."""
+    try:
+        num = float(val if val is not None else default)
+    except (TypeError, ValueError):
+        num = default
+    if num <= 0:
+        num = default
+    return f"{int(num)}ث" if float(num).is_integer() else f"{round(num, 1)}ث"
+
+
+def _resolve_provider_model(prov_name, prov_cfg=None, call_cfg=None):
+    """استخلاص الموديل الفعلي للمزود وقت التنفيذ (شاملاً PixVerse الحي من /set)."""
+    call_cfg = call_cfg or {}
+    prov_cfg = prov_cfg or {}
+    m = str(call_cfg.get("model") or prov_cfg.get("model") or "").strip()
+    if not m and "pixverse" in str(prov_name or "").lower():
+        m = str(
+            os.environ.get("PIXVERSE_CHAT_MODEL")
+            or getattr(Config, "PIXVERSE_CHAT_MODEL", "")
+            or ""
+        ).strip()
+    return m
+
+
+def _is_displayable_model(model_name, label="", provider=""):
+    """يميز أسماء الموديلات الحقيقية للعرض عن القيم الاعتبارية القصيرة أو الفارغة."""
+    m = str(model_name or "").strip()
+    if not m:
+        return False
+    ml = m.lower()
+    if ml in ("precomputed", "pipeline"):
+        return False
+    if ml in (str(label or "").strip().lower(), str(provider or "").strip().lower()):
+        return False
+    return len(m) >= 3 or "-" in m
+
+
+def _format_synth_waiting_footer(label, provider="", model="", timeout_s=None, icons=None, fallback_from=None):
+    """سطر انتظار حي ودقيق للمسبك الفعلي النشط أو البديل عند الارتداد."""
+    icon_lbl = _format_icon_label(label or provider, provider, icons=icons)
+    details = []
+    if _is_displayable_model(model, label=label, provider=provider):
+        details.append(str(model))
+    if timeout_s:
+        details.append(f"مهلة {_format_timeout_sec(timeout_s)}")
+    detail_str = f" ({' · '.join(details)})" if details else ""
+    prefix = f"⚠️ <i>تعذر {html.escape(fallback_from)} —</i> " if fallback_from else ""
+    return f"{prefix}⏳ <i>جاري توليد النسخة الذهبية المسبوكة بـ {html.escape(icon_lbl)}{html.escape(detail_str)}...</i>"
+
+
+def _pipeline_final_primary_spec():
+    """استخراج أول مزود/موديل/مهلة فعّالة للمرحلة النهائية عند تفعيل pipeline.json."""
+    try:
+        import pipeline_config
+        if not pipeline_config.has_disk_pipeline():
+            return None
+        cfg = pipeline_config.get() or {}
+    except Exception:
+        return None
+    stages = [s for s in (cfg.get("stages") or []) if s.get("enabled", True)]
+    if not stages:
+        return None
+    final_stage = stages[-1]
+    calls = final_stage.get("calls") or []
+    if not calls:
+        return None
+    first_call = calls[0]
+    providers = cfg.get("providers") or {}
+    display = cfg.get("display") or {}
+    prov_name = str(first_call.get("provider") or "").strip()
+    prov_cfg = providers.get(prov_name) or {}
+    return {
+        "provider": prov_name,
+        "label": str(first_call.get("label") or prov_name),
+        "model": _resolve_provider_model(prov_name, prov_cfg, first_call),
+        "timeout_s": first_call.get("timeout_s") or prov_cfg.get("timeout_s"),
+        "icons": display.get("icons") or {},
+    }
+
+
 def merged_compare_message_html(gemini_text, shelby_text=None, role_id=None, session_name=None, shelby_error=None, status_line=None):
     head = f"<b>📝 النسخة المنظمة</b>{_role_header_suffix(role_id)}"
     if session_name:
@@ -692,7 +775,8 @@ def render_live_html(blocks, title=None, role_id=None, session_name=None, footer
     return "\n".join(out_pieces)
 
 
-def synthesizer_interim_message_html(gemini_text, shelby_text=None, role_id=None, session_name=None, title=None, shelby_status="waiting", error_detail=None):
+def synthesizer_interim_message_html(gemini_text, shelby_text=None, role_id=None, session_name=None, title=None,
+                                     shelby_status="waiting", error_detail=None, waiting_footer=None):
     """
     الرسالة الحية أثناء تشغيل السبك (غلاف توافقي يستدعي render_live_html - DEC-P2-04/09):
     - المرحلة 1 (انتظار شلبي): تعرض مسودة فلاش (جيميني) داخل <pre>، مع مؤشر انتظار شلبي.
@@ -716,7 +800,7 @@ def synthesizer_interim_message_html(gemini_text, shelby_text=None, role_id=None
     t_label = _local_timeout_label()
     footer = None
     if shelby_status == "waiting":
-        footer = f"⏳ <i>جاري توليد النسخة الذهبية المسبوكة مع شلبي (مهلة {t_label})...</i>"
+        footer = waiting_footer or f"⏳ <i>جاري توليد النسخة الذهبية المسبوكة مع شلبي (مهلة {t_label})...</i>"
     elif shelby_status == "timeout":
         footer = f"⚠️ <i>تم اعتماد مسودة جيميني (تجاوز شلبي المهلة المحددة {t_label})</i>"
     elif shelby_status == "error":
@@ -753,6 +837,8 @@ def _format_icon_label(label: str, provider: str = "", icons: dict = None) -> st
 
     if "فلاش" in lbl or "flash" in p_lower:
         return f"⚡ {lbl}"
+    if "فيرس" in lbl or "pixverse" in p_lower:
+        return f"🎬 {lbl}"
     if "شلبي" in lbl or "shelby" in p_lower:
         return f"🦙 {lbl}"
     if "سبك" in lbl or "synth" in p_lower:
@@ -762,10 +848,11 @@ def _format_icon_label(label: str, provider: str = "", icons: dict = None) -> st
 
 def synthesizer_final_message_html(golden_text, gemini_text=None, shelby_text=None,
                                    role_id=None, session_name=None, title=None, telemetry=None,
-                                   include_drafts=False, synth_provider=None, icons=None, thread_badge=None):
+                                   include_drafts=False, synth_provider=None, icons=None, thread_badge=None,
+                                   synth_model=None):
     """
     الرسالة الذهبية النهائية المسبوكة بعد نجاح الوكيل الثالث:
-    تعرض النسخة الذهبية داخل <pre>، مع وسم يوضح المساهمين (فلاش + شلبي) والمزود الفعلي للسبك، وتذييل التوقيت الدقيق خارج <pre>.
+    تعرض النسخة الذهبية داخل <pre>، مع وسم يوضح المساهمين والمزود والموديل الفعلي للسبك، وتذييل التوقيت الدقيق خارج <pre>.
     (افتراضياً لا تُعرض المسودات المطوية في الشات النهائي لإبقاء الرسالة نظيفة وموجزة، مع حفظها في كاش .md).
     """
     role = prompts.get_role(role_id) or {}
@@ -778,13 +865,23 @@ def synthesizer_final_message_html(golden_text, gemini_text=None, shelby_text=No
     if not provider and isinstance(telemetry, dict):
         provider = telemetry.get("synth_provider")
 
+    model_name = synth_model
+    if not model_name and isinstance(telemetry, dict):
+        model_name = telemetry.get("synth_model")
+    if not _is_displayable_model(model_name, provider=provider):
+        model_name = None
+
     provider_tag = ""
     if provider == "shelby":
         provider_tag = " [🦙 شلبي]"
     elif provider == "flash":
         provider_tag = " [⚡ فلاش (ارتداد)]"
+    elif provider == "pixverse":
+        m_suffix = f" · {html.escape(str(model_name))}" if model_name else ""
+        provider_tag = f" [🎬 سبك فيرس{m_suffix}]"
     elif provider:
-        provider_tag = f" [{html.escape(str(provider))}]"
+        m_suffix = f" · {html.escape(str(model_name))}" if model_name else ""
+        provider_tag = f" [{html.escape(str(provider))}{m_suffix}]"
 
     head_txt = f"<b>🏆 النسخة الذهبية المسبوكة (السبّاك){provider_tag}</b>{_role_header_suffix(role_id)}"
     if session_name:
@@ -810,13 +907,19 @@ def synthesizer_final_message_html(golden_text, gemini_text=None, shelby_text=No
 
     if telemetry and isinstance(telemetry, dict):
         stages_data = telemetry.get("stages")
+        stage_models = telemetry.get("stage_models") or {}
         if stages_data and isinstance(stages_data, dict):
             stage_items = []
             for st_name, calls_dict in stages_data.items():
                 if isinstance(calls_dict, dict):
+                    st_m = stage_models.get(st_name) if isinstance(stage_models, dict) else {}
                     for lbl, sec in calls_dict.items():
                         icon_lbl = _format_icon_label(lbl, icons=icons)
-                        stage_items.append(f"{icon_lbl}: {sec:.1f}ث")
+                        call_m = st_m.get(lbl) if isinstance(st_m, dict) else None
+                        if _is_displayable_model(call_m, label=lbl, provider=provider):
+                            stage_items.append(f"{icon_lbl} ({html.escape(str(call_m))}): {sec:.1f}ث")
+                        else:
+                            stage_items.append(f"{icon_lbl}: {sec:.1f}ث")
             t_tot = f"{telemetry.get('total', 0):.1f}ث"
             if stage_items:
                 blocks.append(f"{' | '.join(stage_items)} | ⏱️ إجمالي: {t_tot}")
@@ -833,6 +936,9 @@ def synthesizer_final_message_html(golden_text, gemini_text=None, shelby_text=No
                 prov_label = " (🦙 شلبي)"
             elif provider == "flash":
                 prov_label = " (⚡ فلاش)"
+            elif provider == "pixverse":
+                m_note = f" · {html.escape(str(model_name))}" if model_name else ""
+                prov_label = f" (🎬 فيرس{m_note})"
             blocks.append(f"⚡ فلاش: {t_gem} | 🤖 شلبي: {t_shl} | 🏆 السبك: {t_syn}{prov_label} | ⏱️ إجمالي: {t_tot}")
 
     return "\n".join(blocks)
@@ -1171,6 +1277,18 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
     """وضع السبك (Synthesizer): مسودة فلاش فورية ثم النسخة الذهبية، أو سبك مباشر عند تعذر فلاش المبدئي."""
     max_edit = Config.TELEGRAM_MAX_MSG - 50
     t_label = _local_timeout_label()
+    primary_spec = _pipeline_final_primary_spec()
+    initial_waiting_footer = (
+        _format_synth_waiting_footer(
+            primary_spec["label"],
+            provider=primary_spec["provider"],
+            model=primary_spec["model"],
+            timeout_s=primary_spec["timeout_s"],
+            icons=primary_spec["icons"],
+        )
+        if primary_spec
+        else f"⏳ <i>جاري توليد النسخة الذهبية المسبوكة مع شلبي (مهلة {t_label})...</i>"
+    )
     prelim_failed = bool(prelim_failed_reason is not None and not polished)
     controller = LiveMessageController(
         sender, anchor, title=result.get("title"), session_name=session_name, role_id=role_id,
@@ -1191,7 +1309,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
     else:
         init_html = synthesizer_interim_message_html(
             polished, role_id=role_id, session_name=session_name,
-            title=result["title"], shelby_status="waiting"
+            title=result["title"], shelby_status="waiting", waiting_footer=initial_waiting_footer
         )
         draft_separated = len(init_html) > max_edit
         if draft_separated:
@@ -1209,9 +1327,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             draft_sent = (draft_mid is not None)
             wait_anchor = draft_mid or anchor
             controller.anchor = wait_anchor
-            mid = controller.start_live(
-                f"⏳ <i>جاري توليد النسخة الذهبية المسبوكة مع شلبي (مهلة {t_label})...</i>"
-            )
+            mid = controller.start_live(initial_waiting_footer)
             result["polished_msg_id"] = draft_mid or mid
         else:
             draft_sent = True
@@ -1277,23 +1393,91 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
 
         stage_outputs = {}          # stage_name -> list of CallResult
         telemetry_stages = {}       # stage_name -> {label/provider: elapsed_s}
+        telemetry_models = {}       # stage_name -> {label/provider: confirmed_model}
         golden_call = None
         golden_text = None
 
         # آخر اسم مزود تم تنفيذه في polish المسبق للحقن الذكي في أول مرحلة (DEC-P2-08 تنبيه 2)
         # fallback: "flash_lite" كآخر قيمة افتراضية موثقة متوافقة مع polish() القديمة
         precomputed_prov = result.get("polished_provider") or "flash_lite"
+        progress_lock = threading.Lock()
+        active_stage_info = {
+            "is_final": False,
+            "calls_cfg": {},
+            "last_failed": None,
+        }
+
+        def _build_live_waiting_payload(footer_html):
+            if (draft_separated and draft_sent) or prelim_failed or not polished:
+                return footer_html
+            live_blocks = []
+            for s_show_name, s_show_calls in list(stage_outputs.items()):
+                if show_stages_cfg is None or s_show_name in show_stages_cfg:
+                    for sc in s_show_calls:
+                        if sc.text:
+                            live_blocks.append((sc.label or sc.provider, sc.text))
+            if live_blocks and display_style != "per_output":
+                return render_live_html(
+                    blocks=live_blocks,
+                    title=result.get("title"),
+                    role_id=role_id,
+                    session_name=session_name,
+                    footer_status=footer_html,
+                    live_cap=live_cap,
+                    header_prefix="📝 النسخة المنظمة",
+                )
+            return synthesizer_interim_message_html(
+                polished,
+                role_id=role_id,
+                session_name=session_name,
+                title=result.get("title"),
+                shelby_status="waiting",
+                waiting_footer=footer_html,
+            )
 
         def _console_progress(event, call):
-            """مستمع كونسول حي يطبع نبضات المحركات أولاً بأول على الشاشة (DEC-P2-10)."""
+            """مستمع كونسول حي يطبع نبضات المحركات أولاً بأول ويحدّث رسالة تليجرام عند الارتداد (DEC-P2-10)."""
             icon_lbl = _format_icon_label(call.label or call.provider, call.provider, icons=custom_icons)
+            with progress_lock:
+                c_cfg = active_stage_info["calls_cfg"].get(getattr(call, "call_id", ""), {})
+                is_final_st = active_stage_info["is_final"]
+                prev_failed_desc = active_stage_info["last_failed"] if event == "started" else None
+
+            prov_cfg = providers.get(call.provider) or {}
+            eff_model = str(getattr(call, "model", "") or "").strip()
+            if not eff_model:
+                eff_model = _resolve_provider_model(call.provider, prov_cfg, c_cfg)
+            m_note = (
+                f" · موديل: {eff_model}"
+                if _is_displayable_model(eff_model, label=call.label, provider=call.provider)
+                else ""
+            )
+
+            live_payload = None
+            live_force = False
             if event == "started":
-                msg = f"⏳ [{icon_lbl}] بدأ..."
+                msg = f"⏳ [{icon_lbl}] بدأ...{m_note}"
+                if is_final_st and (prev_failed_desc or prelim_failed or bool(stage_outputs)):
+                    call_timeout = c_cfg.get("timeout_s") or prov_cfg.get("timeout_s")
+                    footer_html = _format_synth_waiting_footer(
+                        call.label or call.provider,
+                        provider=call.provider,
+                        model=eff_model,
+                        timeout_s=call_timeout,
+                        icons=custom_icons,
+                        fallback_from=prev_failed_desc,
+                    )
+                    live_payload = _build_live_waiting_payload(footer_html)
+                    live_force = bool(prev_failed_desc or prelim_failed)
             elif event == "ok":
-                msg = f"✅ [{icon_lbl}] {call.elapsed_s:.1f}ث"
+                msg = f"✅ [{icon_lbl}] {call.elapsed_s:.1f}ث{m_note}"
             elif event == "failed":
                 err_clean = logkit.redact(call.error or "خطأ غير محدد")
-                msg = f"❌ [{icon_lbl}] {call.elapsed_s:.1f}ث — {err_clean}"
+                msg = f"❌ [{icon_lbl}] {call.elapsed_s:.1f}ث — {err_clean}{m_note}"
+                if is_final_st:
+                    short_reason = str(err_clean or "تعذر").strip()[:60]
+                    with progress_lock:
+                        active_stage_info["last_failed"] = f"{icon_lbl} ({short_reason})"
             elif event == "skipped":
                 err_clean = logkit.redact(call.error or "نجح المزود ذو الأولوية")
                 msg = f"⏭️ [{icon_lbl}] تخطٍّ: {err_clean}"
@@ -1301,10 +1485,13 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 msg = f"ℹ️ [{icon_lbl}] {event}"
 
             print(msg, flush=True)
+            if live_payload is not None and not controller.finalized:
+                controller.update_interim(live_payload, force=live_force)
 
         for stage_idx, stage in enumerate(enabled_stages):
             st_name = stage.get("name") or f"stage_{stage_idx}"
             telemetry_stages[st_name] = {}
+            telemetry_models[st_name] = {}
             st_calls_to_run = []
             st_injected_calls = []
 
@@ -1432,6 +1619,13 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
 
             st_deadline = min(rem_time, pipeline_config.stage_deadline_sec(st_name, providers))
             st_cfg_to_run = dict(stage, calls=st_calls_to_run)
+            with progress_lock:
+                active_stage_info["is_final"] = (stage_idx == len(enabled_stages) - 1)
+                active_stage_info["calls_cfg"] = {
+                    str(c.get("id") or f"{c.get('provider')}_{c.get('repeat_index', 1)}"): c
+                    for c in st_calls_to_run
+                }
+                active_stage_info["last_failed"] = None
 
             stage_start_msg = f"🚀 مرحلة [{st_name}] ({len(st_calls_to_run)} نداء)..."
             print(stage_start_msg, flush=True)
@@ -1457,8 +1651,12 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
 
             for call in current_stage_calls:
                 c_lbl = call.label or call.provider
-                if call.status == "ok" and call.elapsed_s > 0:
-                    telemetry_stages[st_name][c_lbl] = round(call.elapsed_s, 1)
+                if call.status == "ok":
+                    telemetry_stages[st_name][c_lbl] = round(max(0.0, float(call.elapsed_s or 0.0)), 1)
+                    if getattr(call, "model", None):
+                        m_val = str(call.model).strip()
+                        if _is_displayable_model(m_val, label=c_lbl, provider=call.provider):
+                            telemetry_models[st_name][c_lbl] = m_val
 
                 if call.status == "ok" and call.text:
                     # فحص No-Op للمزودات
@@ -1527,6 +1725,22 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 (show_stages_cfg is None or st_name in show_stages_cfg)
             )
 
+            def _next_stage_waiting_footer(default_footer):
+                if stage_idx + 1 == len(enabled_stages) - 1:
+                    next_calls = enabled_stages[stage_idx + 1].get("calls") or []
+                    if next_calls:
+                        nc = next_calls[0]
+                        np = str(nc.get("provider") or "").strip()
+                        np_cfg = providers.get(np) or {}
+                        return _format_synth_waiting_footer(
+                            nc.get("label") or np,
+                            provider=np,
+                            model=_resolve_provider_model(np, np_cfg, nc),
+                            timeout_s=nc.get("timeout_s") or np_cfg.get("timeout_s"),
+                            icons=custom_icons,
+                        )
+                return default_footer
+
             if should_show_interim:
                 live_blocks = []
                 for s_show_name, s_show_calls in stage_outputs.items():
@@ -1535,21 +1749,22 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                             if sc.text:
                                 live_blocks.append((sc.label or sc.provider, sc.text))
                 if live_blocks:
+                    next_footer = _next_stage_waiting_footer("⏳ <i>جاري استكمال مراحل التنظيم والسبك...</i>")
                     interim_html = render_live_html(
                         blocks=live_blocks,
                         title=result.get("title"),
                         role_id=role_id,
                         session_name=session_name,
-                        footer_status="⏳ <i>جاري استكمال مراحل التنظيم والسبك...</i>",
+                        footer_status=next_footer,
                         live_cap=live_cap,
                         header_prefix="📝 النسخة المنظمة",
                     )
                     controller.update_interim(interim_html, force=False)
             elif not is_last_stage and use_short_above:
-                controller.update_interim(
-                    f"⏳ <b>تم إنجاز مرحلة {html.escape(st_name)}. جاري المتابعة...</b>",
-                    force=False,
+                next_footer = _next_stage_waiting_footer(
+                    f"⏳ <b>تم إنجاز مرحلة {html.escape(st_name)}. جاري المتابعة...</b>"
                 )
+                controller.update_interim(next_footer, force=False)
 
             # إذا كانت هذه المرحلة الأخيرة، نحدد النسخة الذهبية
             if is_last_stage:
@@ -1637,6 +1852,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
 
             all_drafts_to_save.append(("النسخة الذهبية", golden_text))
             synth_prov = golden_call.provider if golden_call else "pipeline"
+            synth_model = getattr(golden_call, "model", None) if golden_call else None
             synth_el = golden_call.elapsed_s if golden_call else 0.0
             _bg_finalize(
                 golden_text,
@@ -1648,15 +1864,18 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             wall_total = time.monotonic() - t0_flow
             telemetry = {
                 "stages": telemetry_stages,
+                "stage_models": telemetry_models,
                 "synth": synth_el,
                 "total": wall_total,
                 "synth_provider": synth_prov,
+                "synth_model": synth_model,
             }
             sent_mids = controller.finalize(
                 golden_text,
                 is_golden=True,
                 telemetry=telemetry,
                 synth_provider=synth_prov,
+                synth_model=synth_model,
             )
             if sent_mids:
                 with res_lock:

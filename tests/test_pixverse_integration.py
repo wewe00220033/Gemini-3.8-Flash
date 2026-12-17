@@ -451,3 +451,242 @@ def test_pixverse_account_pool_cooldown_until_reset():
     after_reset = datetime(2026, 12, 18, 0, 6, 0, tzinfo=timezone.utc)
     picked_after = pool.pick_chat_accounts_order(accs, min_credits=10, now_utc=after_reset)
     assert {a["username"] for a in picked_after} == {"acc_ready_daily", "acc_cooled"}
+
+
+def test_panel_pixverse_model_setting_syncs_config_and_env(fresh_env, monkeypatch):
+    """التحقق من /set pixverse_model: تحقق القيمة، المزامنة الفورية، والاسترجاع بعد إعادة التشغيل."""
+    import config
+    import panel
+
+    monkeypatch.delenv("PIXVERSE_CHAT_MODEL", raising=False)
+    monkeypatch.setattr(config.Config, "PIXVERSE_CHAT_MODEL", "gpt-6.3-astra", raising=False)
+
+    assert "pixverse_model" in panel.SET_WHITELIST
+    assert panel.SET_CONFIG_ATTR["pixverse_model"] == "PIXVERSE_CHAT_MODEL"
+
+    ok, val = panel.validate_setting("pixverse_model", "claude-fable-5-2")
+    assert ok is True and val == "claude-fable-5-2"
+    panel.apply_setting("pixverse_model", val)
+    assert config.Config.PIXVERSE_CHAT_MODEL == "claude-fable-5-2"
+    assert os.environ.get("PIXVERSE_CHAT_MODEL") == "claude-fable-5-2"
+
+    bad_ok, _ = panel.validate_setting("pixverse_model", "invalid-model-xyz")
+    assert bad_ok is False
+
+    # محاكاة إعادة إقلاع البوت: إعادة القيم الافتراضية ثم تطبيق settings.json المحفوظة
+    monkeypatch.delenv("PIXVERSE_CHAT_MODEL", raising=False)
+    monkeypatch.setattr(config.Config, "PIXVERSE_CHAT_MODEL", "gpt-6.3-astra", raising=False)
+    applied = panel.apply_persisted_overrides()
+    assert applied >= 1
+    assert config.Config.PIXVERSE_CHAT_MODEL == "claude-fable-5-2"
+    assert os.environ.get("PIXVERSE_CHAT_MODEL") == "claude-fable-5-2"
+
+
+def test_local_cli_driver_passes_pixverse_model_and_parses_confirmed_model(monkeypatch):
+    """يتحقق أن LocalCliDriver يمرر PIXVERSE_CHAT_MODEL ويلتقط الموديل الفعلي المؤكد من stderr."""
+    import config
+    import engines
+
+    monkeypatch.setenv("PIXVERSE_CHAT_MODEL", "claude-fable-5-2")
+    monkeypatch.setattr(config.Config, "PIXVERSE_CHAT_MODEL", "claude-fable-5-2", raising=False)
+
+    captured_env = {}
+
+    class _FakeProc:
+        def __init__(self, stderr_msg):
+            self.returncode = 0
+            self._stderr = stderr_msg
+
+        def communicate(self, input=None, timeout=None):
+            return "النسخة الذهبية المنظمة بنجاح.", self._stderr
+
+    def make_popen(stderr_msg):
+        def _fake_popen(cmd_args, **kwargs):
+            captured_env.update(kwargs.get("env") or {})
+            return _FakeProc(stderr_msg)
+
+        return _fake_popen
+
+    drv = engines.LocalCliDriver()
+    prov_cfg = {
+        "type": "local_cli",
+        "command": '"python" ".local/pixverse/pixverse_polish.py"',
+        "queue": "pixverse_test_env",
+        "input_format": "stdin_delimited",
+        "timeout_s": 30,
+    }
+
+    res1 = drv.complete(
+        "pixverse",
+        prov_cfg,
+        "sys",
+        "usr",
+        process_factory=make_popen("[pixverse] ok model=claude-fable-5-2 account=u1 elapsed=1.2s deducted=5 remaining=25\n"),
+    )
+    assert captured_env.get("PIXVERSE_CHAT_MODEL") == "claude-fable-5-2"
+    assert res1.status == "ok"
+    assert res1.model == "claude-fable-5-2"
+
+    # لو الموديل الفعلي المؤكد في stderr مختلف، يُعتمد المؤكد لا الافتراض
+    res2 = drv.complete(
+        "pixverse",
+        prov_cfg,
+        "sys",
+        "usr",
+        process_factory=make_popen("[pixverse] ok model=gpt-6.3-astra account=u1 elapsed=1.1s deducted=5 remaining=20\n"),
+    )
+    assert res2.status == "ok"
+    assert res2.model == "gpt-6.3-astra"
+
+
+def test_delivery_dynamic_waiting_footer_live_fallback_and_model_proof(fresh_env, monkeypatch, capsys):
+    """يتحقق من رسالة الانتظار الديناميكية + التحديث الحي عند الارتداد + إثبات الموديل في تليجرام والكونسول."""
+    import threading
+    import time
+    import config
+    import delivery
+    import engines
+    import pipeline_config
+
+    monkeypatch.setenv("PIXVERSE_CHAT_MODEL", "claude-fable-5-2")
+    monkeypatch.setattr(config.Config, "PIXVERSE_CHAT_MODEL", "claude-fable-5-2", raising=False)
+
+    pipe_doc = {
+        "version": 1,
+        "display": {
+            "mode": "single_live",
+            "show_stages": ["proposers", "final"],
+            "edit_interval_s": 0.0,
+            "icons": {"flash_lite": "⚡", "pixverse": "🎬", "shelby": "🦙"},
+        },
+        "providers": {
+            "flash_lite": {"type": "gemini_api", "model": "gemini-3.5-flash-lite", "timeout_s": 40},
+            "pixverse": {"type": "local_cli", "command": "cmd_pix", "queue": "pixverse", "timeout_s": 120},
+            "shelby": {"type": "local_cli", "command": "cmd_sh", "queue": "gpu", "timeout_s": 180},
+        },
+        "stages": [
+            {
+                "name": "proposers",
+                "enabled": True,
+                "prompt": "polish",
+                "inputs": ["raw"],
+                "min_success": 1,
+                "calls": [{"provider": "flash_lite", "label": "فلاش دقيق"}],
+            },
+            {
+                "name": "final",
+                "enabled": True,
+                "prompt": "synthesis",
+                "inputs": ["raw", "proposers"],
+                "min_success": 1,
+                "calls": [
+                    {"provider": "pixverse", "label": "سبك فيرس", "priority": True},
+                    {"provider": "shelby", "label": "سبك شلبي", "only_if_previous_failed": True},
+                ],
+            },
+        ],
+    }
+    with open(config.Config.PIPELINE_FILE, "w", encoding="utf-8") as f:
+        json.dump(pipe_doc, f, ensure_ascii=False)
+    pipeline_config.get(force=True)
+
+    class _LiveSender:
+        def __init__(self):
+            self.sent = []
+            self.edited = []
+
+        def send_text(self, text, reply_to_id=None, parse_mode=None, reply_markup=None, **kwargs):
+            mid = len(self.sent) + 200
+            self.sent.append({"mid": mid, "text": text})
+            return mid
+
+        def edit_text(self, msg_id, text, parse_mode=None, reply_markup=None, **kwargs):
+            self.edited.append({"mid": msg_id, "text": text})
+            return True
+
+    # 1) نجاح فيرس المباشر + إثبات الموديل في تليجرام والكونسول
+    monkeypatch.setattr(
+        engines,
+        "complete",
+        lambda prov, cfg, sys_p, usr_p, **opts: engines.EngineResult(
+            "ok",
+            text="نسخة ذهبية منسقة بعناية عبر فيرس.",
+            provider=prov,
+            model="claude-fable-5-2",
+            elapsed_s=0.15,
+        ),
+    )
+
+    sender1 = _LiveSender()
+    res1 = {"title": "فحص فيرس الحي", "raw": "كلام طويل لاختبار عدم مطابقة التطابق التام هنا فقط"}
+    th1 = delivery._deliver_synthesizer(
+        raw=res1["raw"],
+        polished="مسودة أولية سريعة من فلاش",
+        role_id="general",
+        gl=None,
+        l2=None,
+        session_name="sess1",
+        sender=sender1,
+        anchor=1,
+        local_polish_fn=None,
+        t0_flow=time.monotonic(),
+        gemini_elapsed=0.3,
+        res_lock=threading.Lock(),
+        result=res1,
+        _bg_finalize=lambda *a, **kw: None,
+    )
+    th1.join(timeout=4.0)
+
+    out1 = capsys.readouterr().out
+    assert sender1.sent, "يجب إرسال رسالة الانتظار الأولية"
+    init_msg = sender1.sent[0]["text"]
+    assert "سبك فيرس" in init_msg
+    assert "claude-fable-5-2" in init_msg
+    assert "120ث" in init_msg
+    assert "مع شلبي (مهلة 180ث)" not in init_msg
+
+    assert sender1.edited, "يجب تعديل الرسالة بالنتيجة النهائية"
+    final_msg = sender1.edited[-1]["text"]
+    assert "[🎬 سبك فيرس · claude-fable-5-2]" in final_msg
+    assert "🎬 سبك فيرس (claude-fable-5-2):" in final_msg
+    assert "claude-fable-5-2" in out1
+
+    # 2) ارتداد فيرس -> شلبي: تحديث حي خطوة بخطوة في تليجرام
+    def fake_complete_fallback(prov, cfg, sys_p, usr_p, **opts):
+        if prov == "pixverse":
+            return engines.EngineResult("try_next", error="رصيد فيرس انتهى", provider=prov, elapsed_s=0.1)
+        return engines.EngineResult(
+            "ok",
+            text="نسخة بديلة منسقة بعناية عبر شلبي المحلي.",
+            provider=prov,
+            model="shelby",
+            elapsed_s=0.2,
+        )
+
+    monkeypatch.setattr(engines, "complete", fake_complete_fallback)
+    sender2 = _LiveSender()
+    res2 = {"title": "فحص الارتداد الحي", "raw": "كلام طويل لاختبار ارتداد سبك فيرس إلى شلبي"}
+    th2 = delivery._deliver_synthesizer(
+        raw=res2["raw"],
+        polished="مسودة أولية سريعة من فلاش",
+        role_id="general",
+        gl=None,
+        l2=None,
+        session_name="sess2",
+        sender=sender2,
+        anchor=2,
+        local_polish_fn=None,
+        t0_flow=time.monotonic(),
+        gemini_elapsed=0.3,
+        res_lock=threading.Lock(),
+        result=res2,
+        _bg_finalize=lambda *a, **kw: None,
+    )
+    th2.join(timeout=4.0)
+
+    edited_texts = [e["text"] for e in sender2.edited]
+    assert any(
+        ("تعذر" in t and "سبك فيرس" in t and "سبك شلبي" in t and "180ث" in t)
+        for t in edited_texts
+    ), f"لم يظهر تحديث الانتظار الحي للارتداد: {edited_texts}"
+    assert "[🦙 شلبي]" in edited_texts[-1]

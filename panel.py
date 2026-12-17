@@ -18,6 +18,7 @@ panel.py — لوحة التحكم التفاعلية (11 §1–2، §6): بنا
     S:l | S:v:<key> | S:s:<key>=<val> | S:e:<key>   الإعدادات: قائمة/عرض/اختيار/إدخال رقم(FSM)
 """
 import math
+import os
 import time
 
 from config import Config
@@ -46,6 +47,7 @@ SET_WHITELIST = {
     "transcribe_prompt":        ("bool", None, "برومبت Transcribe-1"),
     "flash_parallel_count":     ("int", (1, 8), "سباق مفاتيح فلاش"),
     "flash_parallel_mode":      ("choice", ("random", "order"), "وضع سباق فلاش"),
+    "pixverse_model":           ("choice", Config.PIXVERSE_CHAT_MODELS, "موديل PixVerse"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -64,6 +66,7 @@ SET_CONFIG_ATTR = {
     "progress_after_seconds": "PROGRESS_AFTER_SECONDS",
     "flash_parallel_count": "TEXT_ASSIST_PARALLEL_KEYS",
     "flash_parallel_mode": "TEXT_ASSIST_PARALLEL_MODE",
+    "pixverse_model": "PIXVERSE_CHAT_MODEL",
 }
 
 
@@ -505,6 +508,11 @@ def apply_setting(key, value):
         mode_val = str(value).strip().upper()
         Config.TRANSCRIBE_1_MODE = mode_val
         settings.set_value("transcribe_mode", mode_val)
+    elif k == "pixverse_model":
+        m_val = str(value).strip().lower()
+        Config.PIXVERSE_CHAT_MODEL = m_val
+        os.environ["PIXVERSE_CHAT_MODEL"] = m_val
+        settings.set_value("pixverse_model", m_val)
     else:
         settings.set_value(k, value)
         setattr(Config, SET_CONFIG_ATTR[k], value)
@@ -533,7 +541,10 @@ def apply_persisted_overrides():
             continue
         ok, val = validate_setting(k, ("1" if v else "0") if isinstance(v, bool) else str(v))
         if ok:
-            setattr(Config, attr, str(val).upper() if k == "transcribe_mode" else val)
+            final_val = str(val).upper() if k == "transcribe_mode" else val
+            setattr(Config, attr, final_val)
+            if k == "pixverse_model":
+                os.environ["PIXVERSE_CHAT_MODEL"] = str(final_val)
             n += 1
     return n
 

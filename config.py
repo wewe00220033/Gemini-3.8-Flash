@@ -317,6 +317,23 @@ class Config:
             PIXVERSE_POLISH_CMD = f'"{sys.executable}" "{_DEFAULT_PIXVERSE_SCRIPT}"'
     PIXVERSE_POLISH_TIMEOUT = float(os.environ.get("PIXVERSE_POLISH_TIMEOUT", "120.0"))
     PIXVERSE_CHAT_MODEL = os.environ.get("PIXVERSE_CHAT_MODEL", "gpt-6.3-astra").strip() or "gpt-6.3-astra"
+    PIXVERSE_CHAT_MODELS = (
+        "auto-fast",
+        "auto-balance",
+        "auto-creative",
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-terra",
+        "gpt-6-luna",
+        "gemini-4-neon",
+        "gemini-4-hydrogen",
+        "gemini-4-carbon",
+        "gemini-4-argon",
+        "claude-fable-5-2",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+    )
     PIXVERSE_REFRESH_SCRIPT = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), ".local", "pixverse", "pixverse_daily_refresh.py"
     )
