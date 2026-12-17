@@ -690,3 +690,112 @@ def test_delivery_dynamic_waiting_footer_live_fallback_and_model_proof(fresh_env
         for t in edited_texts
     ), f"لم يظهر تحديث الانتظار الحي للارتداد: {edited_texts}"
     assert "[🦙 شلبي]" in edited_texts[-1]
+
+
+def test_deliver_direct_final_skips_prelim_flash_and_runs_pixverse(fresh_env, monkeypatch):
+    """عند تعطيل proposers/polishers في pipeline.json يتخطى فلاش التمهيدي (0 نداء) ويبدأ سبك فيرس مباشرة، ويعود تلقائياً لو أُعيد التفعيل."""
+    import shutil
+    import config
+    import delivery
+    import engines
+    import pipeline_config
+
+    shutil.copyfile(os.path.join(ROOT, "pipeline.example.json"), config.Config.PIPELINE_FILE)
+    monkeypatch.setenv("PIXVERSE_POLISH_CMD", '"python" "pixverse_polish.py"')
+    monkeypatch.setenv("LOCAL_POLISH_CMD", '"python" "shelby_polish.py"')
+    monkeypatch.setattr(config.Config, "PIXVERSE_CHAT_MODEL", "gpt-6.3-astra", raising=False)
+    monkeypatch.delenv("PIXVERSE_CHAT_MODEL", raising=False)
+    pipeline_config.get(force=True)
+
+    polish_calls = []
+
+    def spy_polish(*a, **k):
+        polish_calls.append(a)
+        return "مسودة فلاش تجريبية", None
+
+    class _SpySender:
+        def __init__(self):
+            self.sent = []
+            self.edited = []
+
+        def send_text(self, text, reply_to_id=None, parse_mode=None, reply_markup=None, **kwargs):
+            mid = len(self.sent) + 300
+            self.sent.append({"mid": mid, "text": text})
+            return mid
+
+        def edit_text(self, msg_id, text, parse_mode=None, reply_markup=None, **kwargs):
+            self.edited.append({"mid": msg_id, "text": text})
+            return True
+
+    engine_calls = []
+
+    def fake_complete(prov, cfg, sys_p, usr_p, **opts):
+        engine_calls.append((prov, usr_p))
+        if prov == "pixverse":
+            return engines.EngineResult(
+                "ok",
+                text="نسخة ذهبية مباشرة على الخام بدون مسودة مبدئية.",
+                provider=prov,
+                model="gpt-6.3-astra",
+                elapsed_s=0.12,
+            )
+        raise AssertionError(f"unexpected provider call: {prov}")
+
+    monkeypatch.setattr(engines, "complete", fake_complete)
+    delivery.reset_pipeline_cancel()
+    try:
+        # 1) الوضع المباشر في pipeline.example.json (proposers=false): 0 نداءات فلاش تمهيدية
+        sender1 = _SpySender()
+        res1 = delivery.deliver(
+            raw_text="ده نص خام اختباري للتأكد من الدخول على سبك فيرس مباشرة بدون فلاش.",
+            model="gemini-4-hydrogen",
+            key_name="Project 1",
+            info={},
+            sender=sender1,
+            polish_fn=spy_polish,
+            title_fn=lambda *a, **k: "عنوان مباشر",
+            archive_entry=False,
+        )
+        t1 = res1.get("compare_thread")
+        assert t1 is not None
+        t1.join(timeout=6.0)
+
+        assert polish_calls == [], f"يجب تخطي فلاش التمهيدي تماماً في الوضع المباشر: {polish_calls}"
+        assert len(engine_calls) == 1 and engine_calls[0][0] == "pixverse"
+        assert "المطلوب: نظّم أصل التفريغ الصوتي الخام" in engine_calls[0][1]
+
+        wait_msgs = [m["text"] for m in sender1.sent]
+        assert any(("سبك فيرس" in t and "gpt-6.3-astra" in t and "120ث" in t) for t in wait_msgs), wait_msgs
+        assert not any("تعذرت مسودة جيميني المبدئية" in t for t in wait_msgs), wait_msgs
+
+        assert res1["polished"] == "نسخة ذهبية مباشرة على الخام بدون مسودة مبدئية."
+        assert res1["_rescue_pending"] is False
+        assert sender1.edited and "[🎬 سبك فيرس · gpt-6.3-astra]" in sender1.edited[-1]["text"]
+
+        # 2) مرونة كاملة: إعادة تفعيل proposers يعيد التمهيدي تلقائياً بدون تعديل كود
+        with open(config.Config.PIPELINE_FILE, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+        for st in doc["stages"]:
+            if st["name"] == "proposers":
+                st["enabled"] = True
+        with open(config.Config.PIPELINE_FILE, "w", encoding="utf-8") as f:
+            json.dump(doc, f, ensure_ascii=False)
+        pipeline_config.get(force=True)
+
+        sender2 = _SpySender()
+        res2 = delivery.deliver(
+            raw_text="ده نص خام اختباري للتأكد من رجوع فلاش التمهيدي عند تفعيل المرحلة.",
+            model="gemini-4-hydrogen",
+            key_name="Project 1",
+            info={},
+            sender=sender2,
+            polish_fn=spy_polish,
+            title_fn=lambda *a, **k: "عنوان مزدوج",
+            archive_entry=False,
+        )
+        t2 = res2.get("compare_thread")
+        assert t2 is not None
+        t2.join(timeout=6.0)
+        assert len(polish_calls) == 1, "عند تفعيل proposers يجب استدعاء التمهيدي تلقائياً"
+    finally:
+        delivery.reset_pipeline_cancel()

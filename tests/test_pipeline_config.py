@@ -80,15 +80,15 @@ def test_real_pipeline_example_loads_and_strips_underscore_examples(fresh_env, m
     assert cfg["providers"]["pixverse"]["_unresolved"] == []
     assert cfg["memory"]["enabled"] is True
     stages_by_name = {s["name"]: s for s in cfg["stages"]}
-    assert stages_by_name["proposers"]["enabled"] is True
+    assert stages_by_name["proposers"]["enabled"] is False
     assert [c["provider"] for c in stages_by_name["proposers"]["calls"]] == ["flash_lite"]
     assert stages_by_name["polishers"]["enabled"] is False
     assert stages_by_name["final"]["enabled"] is True
     assert [c["provider"] for c in stages_by_name["final"]["calls"]] == ["pixverse", "shelby", "flash_lite"]
     assert stages_by_name["final"]["calls"][1]["only_if_previous_failed"] is True
     assert stages_by_name["final"]["calls"][2]["only_if_previous_failed"] is True
-    # مرحلتان (proposers فلاش 40ث + final سلسلة بدائل متعاقبة pixverse 120 + shelby 180 + flash 40 = 340ث + 20 هامش = 400.0ث)
-    assert pipeline_config.pipeline_deadline_sec(cfg) == 400.0
+    # مرحلة نهائية مباشرة (final سلسلة بدائل متعاقبة pixverse 120 + shelby 180 + flash 40 = 340ث + 20 هامش = 360.0ث)
+    assert pipeline_config.pipeline_deadline_sec(cfg) == 360.0
 
 
 def test_env_expansion_only_in_providers_and_unresolved_tracking(fresh_env, monkeypatch, caplog):

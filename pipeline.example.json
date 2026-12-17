@@ -3,7 +3,7 @@
   "version": 1,
   "display": {
     "mode": "single_live",
-    "show_stages": ["proposers", "final"],
+    "show_stages": ["final"],
     "show_md_button": false,
     "max_chunks_per_output": 0,
     "edit_interval_s": 1.5,
@@ -67,7 +67,7 @@
   "stages": [
     {
       "name": "proposers",
-      "enabled": true,
+      "enabled": false,
       "prompt": "polish",
       "inputs": ["raw"],
       "min_success": 1,

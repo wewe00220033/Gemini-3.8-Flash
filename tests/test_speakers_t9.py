@@ -212,7 +212,7 @@ def test_text_similarity_and_is_duplicate_draft():
 
 
 def test_pipeline_example_json_proposers_explicit_calls():
-    """التحقق من بنية قالب pipeline.example.json الجديدة: مرحلتان (proposers فلاش دقيق -> final فيرس/شلبي/فلاش)."""
+    """التحقق من بنية قالب pipeline.example.json الجديدة: سبك مباشر في final مع إبقاء تعريف فلاش دقيق معطلاً للمرونة."""
     import os
     ex_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "pipeline.example.json")
     with open(ex_path, "r", encoding="utf-8") as f:
@@ -220,7 +220,7 @@ def test_pipeline_example_json_proposers_explicit_calls():
 
     stages_by_name = {s["name"]: s for s in data["stages"]}
     proposers = stages_by_name["proposers"]
-    assert proposers["enabled"] is True
+    assert proposers["enabled"] is False
     calls = proposers["calls"]
     assert len(calls) == 1
     assert calls[0]["provider"] == "flash_lite"

@@ -588,6 +588,26 @@ def _pipeline_final_primary_spec():
     }
 
 
+def _pipeline_direct_final_only():
+    """True إذا كان pipeline.json نشطاً ومضبوطاً على مرحلة نهائية مباشرة فقط (مثل final بدون proposers/polishers)."""
+    try:
+        import pipeline_config
+        if not pipeline_config.has_disk_pipeline():
+            return False
+        cfg = pipeline_config.get() or {}
+    except Exception:
+        return False
+    enabled = [s for s in (cfg.get("stages") or []) if s.get("enabled", True)]
+    if len(enabled) != 1:
+        return False
+    only_st = enabled[0]
+    if not (only_st.get("calls") or []):
+        return False
+    st_name = str(only_st.get("name") or "").strip().lower()
+    st_prompt = str(only_st.get("prompt") or "").strip().lower()
+    return st_name == "final" or st_prompt == "synthesis"
+
+
 def merged_compare_message_html(gemini_text, shelby_text=None, role_id=None, session_name=None, shelby_error=None, status_line=None):
     head = f"<b>📝 النسخة المنظمة</b>{_role_header_suffix(role_id)}"
     if session_name:
@@ -1273,8 +1293,9 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                          t0_flow, gemini_elapsed, res_lock, result, _bg_finalize,
                          chat_id=None, user_id=None, entry_id=None, thread_res=None, thread_badge=None,
                          intent="dictate", queue_busy_fn=None, prelim_failed_reason=None,
-                         mode="dual", footer_html="", reply_to_id=None, job_id=None, job_meta=None):
-    """وضع السبك (Synthesizer): مسودة فلاش فورية ثم النسخة الذهبية، أو سبك مباشر عند تعذر فلاش المبدئي."""
+                         mode="dual", footer_html="", reply_to_id=None, job_id=None, job_meta=None,
+                         direct_final=False):
+    """وضع السبك (Synthesizer): مسودة فلاش ثم الذهبية، أو سبك مباشر عند تعطيل التمهيدي أو تعذره."""
     max_edit = Config.TELEGRAM_MAX_MSG - 50
     t_label = _local_timeout_label()
     primary_spec = _pipeline_final_primary_spec()
@@ -1290,21 +1311,25 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
         else f"⏳ <i>جاري توليد النسخة الذهبية المسبوكة مع شلبي (مهلة {t_label})...</i>"
     )
     prelim_failed = bool(prelim_failed_reason is not None and not polished)
+    direct_mode = bool(direct_final and not polished)
+    no_prelim = bool(prelim_failed or direct_mode)
     controller = LiveMessageController(
         sender, anchor, title=result.get("title"), session_name=session_name, role_id=role_id,
         chat_id=chat_id, user_id=user_id, entry_id=entry_id, thread_badge=thread_badge
     )
-    if prelim_failed:
+    if no_prelim:
         with res_lock:
             result["_rescue_pending"] = True
         draft_separated = False
         draft_sent = False
         wait_anchor = anchor
         controller.anchor = wait_anchor
-        red_reason = html.escape(logkit.redact(str(prelim_failed_reason or "تعذر المبدئي"))[:180])
-        mid = controller.start_live(
-            f"⏳ <i>تعذرت مسودة جيميني المبدئية ({red_reason}) — جاري السبك النهائي مباشرة...</i>"
-        )
+        if prelim_failed:
+            red_reason = html.escape(logkit.redact(str(prelim_failed_reason or "تعذر المبدئي"))[:180])
+            start_msg = f"⏳ <i>تعذرت مسودة جيميني المبدئية ({red_reason}) — جاري السبك النهائي مباشرة...</i>"
+        else:
+            start_msg = initial_waiting_footer
+        mid = controller.start_live(start_msg)
         result["polished_msg_id"] = mid
     else:
         init_html = synthesizer_interim_message_html(
@@ -1408,7 +1433,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
         }
 
         def _build_live_waiting_payload(footer_html):
-            if (draft_separated and draft_sent) or prelim_failed or not polished:
+            if (draft_separated and draft_sent) or no_prelim or not polished:
                 return footer_html
             live_blocks = []
             for s_show_name, s_show_calls in list(stage_outputs.items()):
@@ -1896,7 +1921,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 fallback_txt = fallback_txt or polished
                 _bg_finalize(
                     fallback_txt, fallback_txt, session_text=fallback_txt,
-                    is_golden=False, record_job=prelim_failed,
+                    is_golden=False, record_job=no_prelim,
                 )
                 controller.finalized = True
 
@@ -1910,12 +1935,12 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                     caption="📝 النسخة المنظمة (اعتماد بديل)",
                     head_html=_entry_head_html(result["title"], session_name),
                 )
-                if (not use_short_above or prelim_failed) and sent_mid is not None:
+                if (not use_short_above or no_prelim) and sent_mid is not None:
                     with res_lock:
                         result["polished_msg_id"] = sent_mid
             else:
                 controller.finalized = True
-                err_txt = logkit.redact(str(prelim_failed_reason or "تعذر التنظيم والسبك"))[:400]
+                err_txt = logkit.redact(str(prelim_failed_reason or "تعذر السبك النهائي"))[:400]
                 with res_lock:
                     raw_mid = result.get("raw_msg_id")
                 if mode == "polished_only" and raw_mid is None:
@@ -1957,7 +1982,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             except Exception as e:
                 logger.warning("drafts.write in pipeline delivery error: %s", e)
         with res_lock:
-            if prelim_failed:
+            if no_prelim:
                 result["_rescue_pending"] = False
             _pol_mid = result.get("polished_msg_id")
             _pol_txt = result.get("polished")
@@ -1985,7 +2010,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 try:
                     return _bg_run_pipeline()
                 finally:
-                    if prelim_failed:
+                    if no_prelim:
                         with res_lock:
                             result["_rescue_pending"] = False
         except Exception as e:
@@ -2577,7 +2602,10 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
             or (cmp_mode in ("merged", "split") and has_local)
         )
 
-        if polish_fn is None:
+        skip_prelim = bool(
+            is_compare and cmp_mode == "synthesizer" and has_disk_cfg and _pipeline_direct_final_only()
+        )
+        if polish_fn is None and not skip_prelim:
             import text_assist
             polish_fn = text_assist.polish_gemini if is_compare else text_assist.polish
         # L2 (10 §2): ملخص الجلسة التراكمي أو ذيل الخيط التلقائي → طبقة B فقط (الجلسة اليدوية تفوز دائماً)
@@ -2586,22 +2614,27 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
         l2 = l2_manual if l2_manual else (auto_tail or None)
         t0_flow = time.monotonic()
         t0_gemini = t0_flow
-        try:
-            kwargs = {}
-            if l2 and _accepts_context_summary(polish_fn):
-                kwargs["context_summary"] = l2
-            if _accepts_speakers_enabled(polish_fn):
-                kwargs["speakers_enabled"] = speakers_enabled
-            if _accepts_kwarg(polish_fn, "owner_context"):
-                import memory as _mem_mod
-                _auto_owner = _mem_mod.auto_owner_context()
-                if _auto_owner:
-                    kwargs["owner_context"] = _auto_owner
-            polished, reason = polish_fn(raw, role_id, gl, **kwargs)
-        except Exception as e:  # pragma: no cover - دفاع: التنظيم لا يكسر الخام أبداً
-            polished, reason = None, f"{type(e).__name__}: {e}"
-        gemini_elapsed = time.monotonic() - t0_gemini
-        result["polished_provider"] = "flash_lite"
+        if skip_prelim:
+            polished, reason = None, None
+            gemini_elapsed = 0.0
+            result["polished_provider"] = None
+        else:
+            try:
+                kwargs = {}
+                if l2 and _accepts_context_summary(polish_fn):
+                    kwargs["context_summary"] = l2
+                if _accepts_speakers_enabled(polish_fn):
+                    kwargs["speakers_enabled"] = speakers_enabled
+                if _accepts_kwarg(polish_fn, "owner_context"):
+                    import memory as _mem_mod
+                    _auto_owner = _mem_mod.auto_owner_context()
+                    if _auto_owner:
+                        kwargs["owner_context"] = _auto_owner
+                polished, reason = polish_fn(raw, role_id, gl, **kwargs)
+            except Exception as e:  # pragma: no cover - دفاع: التنظيم لا يكسر الخام أبداً
+                polished, reason = None, f"{type(e).__name__}: {e}"
+            gemini_elapsed = time.monotonic() - t0_gemini
+            result["polished_provider"] = "flash_lite"
         anchor = result["raw_msg_id"] or reply_to_id
         _dwrite_lock = threading.Lock()
         _dwrite_done = {"v": False}
@@ -2673,6 +2706,7 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                     reply_to_id=reply_to_id,
                     job_id=job_id,
                     job_meta=job_meta,
+                    direct_final=skip_prelim,
                 )
             else:
                 result["compare_thread"] = _deliver_shelby_rescue(
