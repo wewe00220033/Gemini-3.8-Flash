@@ -17,9 +17,11 @@ import threading
 import re
 import difflib
 import os
+import random
 import signal
 import subprocess
 import shlex
+import sys
 import logging
 
 import requests
@@ -186,10 +188,109 @@ def _payload(system_text, user_text, with_thinking=True, temperature=None, think
     return payload
 
 
+def _select_parallel_keys(keys, count, mode="random"):
+    """يختار حتى count مفتاحاً بتوزيع دائري على المجموعات (مشاريع مختلفة أولاً، عشوائياً أو بالترتيب)."""
+    if count <= 0 or not keys:
+        return []
+    groups_map = {}
+    group_order = []
+    for k in keys:
+        try:
+            g = key_manager.key_group(k)
+        except Exception:
+            g = None
+        g_id = g or k.get("project_group") or k.get("project") or k.get("key") or str(len(group_order))
+        if g_id not in groups_map:
+            groups_map[g_id] = []
+            group_order.append(g_id)
+        groups_map[g_id].append(k)
+
+    if str(mode or "random").strip().lower() == "random":
+        random.shuffle(group_order)
+        for g_id in group_order:
+            random.shuffle(groups_map[g_id])
+
+    selected = []
+    while len(selected) < count:
+        progressed = False
+        for g_id in group_order:
+            bucket = groups_map[g_id]
+            if bucket:
+                selected.append(bucket.pop(0))
+                progressed = True
+                if len(selected) >= count:
+                    break
+        if not progressed:
+            break
+    return selected
+
+
+def _call_single_key(key_entry, url, model, system_text, user_text, timeout, temperature, thinking_budget, use_search):
+    """تنفيذ محاولة واحدة (مع fallback للـ thinking/search عند 400) على مفتاح محدد."""
+    key_str, key_name = key_entry.get("key"), key_entry.get("name", "Project")
+    with_thinking = _state["thinking_ok"] is not False
+    allow_search = bool(use_search)
+    last_reason = "فشل غير معروف"
+    last_outcome = transcriber.NETWORK
+    retry_after = None
+
+    for _attempt in range(2):
+        with _lock:
+            _state["calls"] += 1
+        t0 = time.monotonic()
+        try:
+            resp = requests.post(
+                url,
+                json=_payload(system_text, user_text, with_thinking, temperature=temperature, thinking_budget=thinking_budget, use_search=allow_search),
+                headers={"x-goog-api-key": key_str, "Content-Type": "application/json"},
+                timeout=timeout,
+            )
+        except requests.exceptions.RequestException as e:
+            return transcriber.NETWORK, None, f"شبكة: {type(e).__name__}", None, 0.0, key_name
+
+        att = transcriber.classify_response(resp)
+        elapsed = time.monotonic() - t0
+        if att.outcome == transcriber.SUCCESS:
+            with _lock:
+                _state["ok"] += 1
+                if with_thinking:
+                    _state["thinking_ok"] = True
+            key_manager.record_success(key_str, model=model)
+            return transcriber.SUCCESS, att.text, None, None, elapsed, key_name
+
+        det_low = (att.detail or "").lower()
+        if att.outcome == transcriber.BAD_REQUEST and allow_search and ("tool" in det_low or "search" in det_low):
+            allow_search = False
+            continue
+        if att.outcome == transcriber.BAD_REQUEST and with_thinking and "thinking" in det_low:
+            with _lock:
+                _state["thinking_ok"] = False
+            logger.info("ℹ️ المساعد النصي: %s رفض thinkingConfig (%s) — إعادة بدون تفكير", model, att.detail[:80])
+            with_thinking = False
+            continue
+
+        last_outcome = att.outcome
+        retry_after = att.retry_after
+        if att.outcome == transcriber.KEY_EXHAUSTED_DAILY:
+            key_manager.mark_key_exhausted(key_str, model=model, daily=True)
+            last_reason = "حصة المساعد النصي اليومية نفدت على هذا المفتاح"
+        elif att.outcome == transcriber.KEY_RATE_LIMITED:
+            key_manager.mark_key_exhausted(key_str, model=model, retry_after=att.retry_after)
+            last_reason = "تهدئة 429 للمساعد النصي"
+        elif att.outcome == transcriber.KEY_INVALID:
+            key_manager.mark_key_invalid(key_str, reason=att.detail)
+            last_reason = "مفتاح مرفوض"
+        else:
+            last_reason = f"{att.outcome} ({att.status})"
+        return last_outcome, None, last_reason, retry_after, elapsed, key_name
+
+    return last_outcome, None, last_reason, retry_after, 0.0, key_name
+
+
 def generate(system_text, user_text, timeout=None, model=None, temperature=None, thinking_budget=None, return_outcome=False, use_search=False):
     """
-    نداء نصي واحد عبر أفضل مفتاح متاح لموديل المساعد. يرجع (text, None) أو (None, reason)؛
-    وعند return_outcome=True يرجع (text, reason, outcome, retry_after_s) لطبقة المحركات الموحدة.
+    نداء نصي عبر أفضل مفتاح متاح أو سباق موازٍ بين N مفاتيح (TEXT_ASSIST_PARALLEL_KEYS).
+    يرجع (text, None) أو (None, reason)؛ وعند return_outcome=True يرجع (text, reason, outcome, retry_after_s).
     لا يلمس قواطع موديلات التفريغ (model_circuit) — موديل مستقل.
     """
     def _ret(txt, rsn, out_code=None, retry_s=None):
@@ -202,71 +303,97 @@ def generate(system_text, user_text, timeout=None, model=None, temperature=None,
     if not keys:
         return _ret(None, "لا مفتاح متاح للمساعد النصي الآن", "NO_KEYS", None)
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    in_pytest = ("PYTEST_CURRENT_TEST" in os.environ) or ("pytest" in sys.modules)
+    if in_pytest and not getattr(Config, "TEXT_ASSIST_PARALLEL_ALLOW_IN_TESTS", False):
+        parallel_n = 1
+    else:
+        parallel_n = max(1, min(8, int(getattr(Config, "TEXT_ASSIST_PARALLEL_KEYS", 1) or 1)))
+    parallel_mode = getattr(Config, "TEXT_ASSIST_PARALLEL_MODE", "random")
+
     last_reason = "فشل غير معروف"
     last_outcome = transcriber.NETWORK
     saw_rate_limit = False
     min_retry_after = None
-    for key_entry in keys:
-        key_str, key_name = key_entry.get("key"), key_entry.get("name", "Project")
-        with_thinking = _state["thinking_ok"] is not False
-        allow_search = bool(use_search)
-        for attempt in range(2):
-            with _lock:
-                _state["calls"] += 1
-            t0 = time.monotonic()
-            try:
-                resp = requests.post(
-                    url,
-                    json=_payload(system_text, user_text, with_thinking, temperature=temperature, thinking_budget=thinking_budget, use_search=allow_search),
-                    headers={"x-goog-api-key": key_str, "Content-Type": "application/json"},
-                    timeout=timeout,
-                )
-            except requests.exceptions.RequestException as e:
-                last_reason = f"شبكة: {type(e).__name__}"
-                last_outcome = transcriber.NETWORK
-                break
-            att = transcriber.classify_response(resp)
-            elapsed = time.monotonic() - t0
-            if att.outcome == transcriber.SUCCESS:
-                with _lock:
-                    _state["ok"] += 1
-                    if with_thinking:
-                        _state["thinking_ok"] = True
-                key_manager.record_success(key_str, model=model)
-                print(f"✨ [{model.replace('gemini-', '')}] [{key_name}] polish في {elapsed:.1f} ث")
-                return _ret(att.text, None, transcriber.SUCCESS, None)
-            # thinkingConfig أو tools غير مقبول؟ → إعادة بدونه مرة واحدة
-            det_low = (att.detail or "").lower()
-            if att.outcome == transcriber.BAD_REQUEST and allow_search and ("tool" in det_low or "search" in det_low):
-                allow_search = False
-                continue
-            if att.outcome == transcriber.BAD_REQUEST and with_thinking and "thinking" in det_low:
-                with _lock:
-                    _state["thinking_ok"] = False
-                print(f"ℹ️ المساعد النصي: {model} رفض thinkingConfig ({att.detail[:80]}) — إعادة بدون تفكير")
-                with_thinking = False
-                continue
-            last_outcome = att.outcome
-            if att.outcome == transcriber.KEY_EXHAUSTED_DAILY:
-                key_manager.mark_key_exhausted(key_str, model=model, daily=True)
-                last_reason = "حصة المساعد النصي اليومية نفدت على هذا المفتاح"
-            elif att.outcome == transcriber.KEY_RATE_LIMITED:
-                key_manager.mark_key_exhausted(key_str, model=model, retry_after=att.retry_after)
+
+    remaining_keys = list(keys)
+
+    # سباق N مفاتيح متوازية إن توفّر مفتاحان فأكثر؛ أول رد سليم يُعتمد فوراً دون انتظار المتعثر/503
+    if parallel_n >= 2 and len(remaining_keys) >= 2:
+        wave = _select_parallel_keys(remaining_keys, min(parallel_n, len(remaining_keys)), mode=parallel_mode)
+        wave_keys_ids = {id(k) for k in wave}
+        remaining_keys = [k for k in remaining_keys if id(k) not in wave_keys_ids]
+
+        race_lock = threading.Lock()
+        done_ev = threading.Event()
+        race_state = {"winner": None, "finished": 0, "results": []}
+
+        def _worker(k_entry):
+            res = _call_single_key(
+                k_entry, url, model, system_text, user_text,
+                timeout, temperature, thinking_budget, use_search,
+            )
+            with race_lock:
+                race_state["results"].append(res)
+                race_state["finished"] += 1
+                if res[0] == transcriber.SUCCESS and race_state["winner"] is None:
+                    race_state["winner"] = res
+                    done_ev.set()
+                elif race_state["finished"] >= len(wave):
+                    done_ev.set()
+
+        for ke in wave:
+            threading.Thread(target=_worker, args=(ke,), daemon=True, name="text-assist-race").start()
+
+        done_ev.wait()
+        with race_lock:
+            win = race_state["winner"]
+            wave_results = list(race_state["results"])
+
+        if win is not None:
+            _out, w_text, _rsn, _ra, w_elapsed, w_name = win
+            print(f"✨ [{model.replace('gemini-', '')}] [{w_name}] polish في {w_elapsed:.1f} ث (سباق {len(wave)} مفاتيح)")
+            return _ret(w_text, None, transcriber.SUCCESS, None)
+
+        per_key_only = True
+        for outcome, _txt, reason, retry_s, _el, _kn in wave_results:
+            last_outcome = outcome
+            last_reason = reason
+            if outcome == transcriber.KEY_RATE_LIMITED:
                 saw_rate_limit = True
-                if att.retry_after is not None:
-                    min_retry_after = att.retry_after if min_retry_after is None else min(min_retry_after, att.retry_after)
-                last_reason = "تهدئة 429 للمساعد النصي"
-            elif att.outcome == transcriber.KEY_INVALID:
-                key_manager.mark_key_invalid(key_str, reason=att.detail)
-                last_reason = "مفتاح مرفوض"
-            else:
-                last_reason = f"{att.outcome} ({att.status})"
-                if att.outcome in transcriber.MODEL_OUTCOMES or att.outcome in (transcriber.BAD_REQUEST, transcriber.BLOCKED):
-                    with _lock:
-                        _state["fail"] += 1
-                        _state["last_error"] = last_reason
-                    return _ret(None, last_reason, att.outcome, att.retry_after)     # مشكلة موديل/طلب: مفاتيح أخرى لن تساعد
-            break   # مشكلة مفتاح → المفتاح التالي
+                if retry_s is not None:
+                    min_retry_after = retry_s if min_retry_after is None else min(min_retry_after, retry_s)
+            elif outcome not in (transcriber.KEY_EXHAUSTED_DAILY, transcriber.KEY_INVALID):
+                per_key_only = False
+
+        # لو جميع مفاتيح السباق فشلت بأخطاء غير خاصة بالمفتاح (503/طلب/شبكة) ولا داعي لإطالة الانتظار
+        if not per_key_only or not remaining_keys:
+            with _lock:
+                _state["fail"] += 1
+                _state["last_error"] = last_reason
+            final_outcome = transcriber.KEY_RATE_LIMITED if saw_rate_limit else last_outcome
+            return _ret(None, last_reason, final_outcome, min_retry_after)
+
+    for key_entry in remaining_keys:
+        outcome, out_text, reason, retry_s, elapsed, key_name = _call_single_key(
+            key_entry, url, model, system_text, user_text,
+            timeout, temperature, thinking_budget, use_search,
+        )
+        if outcome == transcriber.SUCCESS:
+            print(f"✨ [{model.replace('gemini-', '')}] [{key_name}] polish في {elapsed:.1f} ث")
+            return _ret(out_text, None, transcriber.SUCCESS, None)
+        last_outcome = outcome
+        last_reason = reason
+        if outcome == transcriber.KEY_RATE_LIMITED:
+            saw_rate_limit = True
+            if retry_s is not None:
+                min_retry_after = retry_s if min_retry_after is None else min(min_retry_after, retry_s)
+        elif outcome in transcriber.MODEL_OUTCOMES or outcome in (transcriber.BAD_REQUEST, transcriber.BLOCKED):
+            with _lock:
+                _state["fail"] += 1
+                _state["last_error"] = last_reason
+            return _ret(None, last_reason, outcome, retry_s)
+
     with _lock:
         _state["fail"] += 1
         _state["last_error"] = last_reason

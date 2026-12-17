@@ -293,6 +293,12 @@ class Config:
     TEXT_ASSIST_THINKING_BUDGET = int(os.environ.get("TEXT_ASSIST_THINKING_BUDGET", "2048"))   # أقصى تفكير (قرار المالك)
     TEXT_ASSIST_TIMEOUT = int(os.environ.get("TEXT_ASSIST_TIMEOUT", "40"))
     TEXT_ASSIST_DAILY_QUOTA = 500
+    # سباق مفاتيح فلاش الدقيق بالتوازي (1 = متسلسل؛ 2+ = تشغيل N مفاتيح معاً وأول رد ينجح يُعتمد فوراً)
+    TEXT_ASSIST_PARALLEL_KEYS = max(1, min(8, int(os.environ.get("TEXT_ASSIST_PARALLEL_KEYS", "2") or 2)))
+    _tapm = os.environ.get("TEXT_ASSIST_PARALLEL_MODE", "random").strip().lower()
+    TEXT_ASSIST_PARALLEL_MODE = _tapm if _tapm in ("random", "order") else "random"
+    del _tapm
+    TEXT_ASSIST_PARALLEL_ALLOW_IN_TESTS = False
     # المزود المحلي لطبقة التنظيم النصي (Pluggable Local Polish Provider)
     _DEFAULT_LOCAL_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".local", "shelby_polish.py")
     LOCAL_POLISH_CMD = os.environ.get("LOCAL_POLISH_CMD", "").strip()

@@ -269,3 +269,185 @@ def test_pixverse_polish_messages_overrides_partial_sse(monkeypatch):
     assert run_id == "run_1"
     assert text == "1. البداية\n2. الوسط\n3. الرفع\n4. التحديث الأخير فقط."
     assert mod._split_input("\ufeffsys\n\n===USER_INPUT===\nuser") == ("sys", "user")
+
+
+def test_text_assist_parallel_keys_wins_on_503_and_fast_key(fresh_env, monkeypatch):
+    """سباق مفتاحين بالتوازي لـ فلاش الدقيق: لو الأول اتأخر أو رجّع 503، رد الثاني يكسب فوراً."""
+    import threading
+    import time
+    import config
+    import text_assist
+
+    monkeypatch.setattr(text_assist, "Config", config.Config)
+    km = fresh_env.key_manager
+    k1 = "AIzaSy" + ("A" * 33)
+    k2 = "AIzaSy" + ("B" * 33)
+    km.add_key(k1, "ProjA")
+    km.add_key(k2, "ProjB")
+    km.set_project_group("ProjA", "G1")
+    km.set_project_group("ProjB", "G2")
+    monkeypatch.setattr(text_assist, "key_manager", km)
+    text_assist._state["thinking_ok"] = True
+
+    monkeypatch.setattr(config.Config, "TEXT_ASSIST_PARALLEL_KEYS", 2, raising=False)
+    monkeypatch.setattr(config.Config, "TEXT_ASSIST_PARALLEL_MODE", "order", raising=False)
+    monkeypatch.setattr(config.Config, "TEXT_ASSIST_PARALLEL_ALLOW_IN_TESTS", True, raising=False)
+
+    k1_started = threading.Event()
+
+    class _Resp:
+        def __init__(self, status_code, body):
+            self.status_code = status_code
+            self._body = body
+            self.headers = {}
+            self.text = json.dumps(body)
+
+        def json(self):
+            return self._body
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        key = headers["x-goog-api-key"]
+        if key == k1:
+            k1_started.set()
+            time.sleep(0.08)
+            return _Resp(503, {"error": {"message": "service unavailable"}})
+        k1_started.wait(timeout=1.0)
+        return _Resp(200, {"candidates": [{"content": {"parts": [{"text": "نص منظم سريع"}]}}]})
+
+    monkeypatch.setattr(text_assist.requests, "post", fake_post)
+    t0 = time.monotonic()
+    out, reason = text_assist.generate("sys", "user")
+    elapsed = time.monotonic() - t0
+    assert out == "نص منظم سريع" and reason is None
+    assert elapsed < 1.0
+
+
+def test_text_assist_parallel_keys_scalable_n3_random_distinct_groups(fresh_env, monkeypatch):
+    """يتحقق من مرونة التوسيع لـ 3 مفاتيح مع انتقاء مجموعات/مشاريع مختلفة عشوائياً وبالترتيب."""
+    import time
+    import config
+    import text_assist
+
+    km = fresh_env.key_manager
+    k1 = "AIzaSy" + ("1" * 33)
+    k2 = "AIzaSy" + ("2" * 33)
+    k3 = "AIzaSy" + ("3" * 33)
+    k4 = "AIzaSy" + ("4" * 33)
+    km.add_key(k1, "P1a")
+    km.add_key(k4, "P1b")
+    km.add_key(k2, "P2")
+    km.add_key(k3, "P3")
+    km.set_project_group("P1a", "G1")
+    km.set_project_group("P1b", "G1")
+    km.set_project_group("P2", "G2")
+    km.set_project_group("P3", "G3")
+    monkeypatch.setattr(text_assist, "key_manager", km)
+    monkeypatch.setattr(text_assist, "Config", config.Config)
+    text_assist._state["thinking_ok"] = True
+
+    active = km.get_active_keys(model=config.Config.TEXT_ASSIST_MODEL)
+    wave_order = text_assist._select_parallel_keys(active, 3, mode="order")
+    assert len(wave_order) == 3
+    assert len({k["project_group"] for k in wave_order}) == 3
+
+    wave_rand = text_assist._select_parallel_keys(active, 3, mode="random")
+    assert len(wave_rand) == 3
+    assert len({k["project_group"] for k in wave_rand}) == 3
+
+    # تشغيل فعلي لـ 3 مفاتيح بالتوازي
+    seen_keys = []
+    import threading
+    lk = threading.Lock()
+    monkeypatch.setattr(config.Config, "TEXT_ASSIST_PARALLEL_KEYS", 3, raising=False)
+    monkeypatch.setattr(config.Config, "TEXT_ASSIST_PARALLEL_MODE", "random", raising=False)
+    monkeypatch.setattr(config.Config, "TEXT_ASSIST_PARALLEL_ALLOW_IN_TESTS", True, raising=False)
+
+    class _OkResp:
+        status_code = 200
+        headers = {}
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "نجح من السباق الثلاثي"}]}}]}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        with lk:
+            seen_keys.append(headers["x-goog-api-key"])
+        return _OkResp()
+
+    monkeypatch.setattr(text_assist.requests, "post", fake_post)
+    out, reason = text_assist.generate("sys", "user")
+    assert out == "نجح من السباق الثلاثي" and reason is None
+    time.sleep(0.05)
+    assert len(seen_keys) == 3
+
+
+def test_panel_exposes_flash_parallel_settings(fresh_env):
+    """يتحقق من إتاحة flash_parallel_count (1..8) وflash_parallel_mode في لوحة الإعدادات وتطبيقهما عبر /set."""
+    import config
+    import panel
+    import settings
+
+    settings.reset_cache()
+    assert "flash_parallel_count" in panel.SET_WHITELIST
+    assert "flash_parallel_mode" in panel.SET_WHITELIST
+    assert panel.SET_CONFIG_ATTR["flash_parallel_count"] == "TEXT_ASSIST_PARALLEL_KEYS"
+    assert panel.SET_CONFIG_ATTR["flash_parallel_mode"] == "TEXT_ASSIST_PARALLEL_MODE"
+
+    ok1, val1 = panel.validate_setting("flash_parallel_count", "4")
+    assert ok1 is True and val1 == 4
+    panel.apply_setting("flash_parallel_count", val1)
+    assert config.Config.TEXT_ASSIST_PARALLEL_KEYS == 4
+
+    ok2, val2 = panel.validate_setting("flash_parallel_mode", "order")
+    assert ok2 is True and val2 == "order"
+    panel.apply_setting("flash_parallel_mode", val2)
+    assert config.Config.TEXT_ASSIST_PARALLEL_MODE == "order"
+
+    bad_ok, _ = panel.validate_setting("flash_parallel_count", "99")
+    assert bad_ok is False
+
+
+def test_pixverse_account_pool_cooldown_until_reset():
+    """يتحقق أن الحساب المستهلك يُستبعد حتى 00:05 UTC ثم يعود تلقائياً للتجديد اليومي."""
+    from datetime import datetime, timedelta, timezone
+    import pytest
+
+    pool_path = os.path.join(ROOT, ".local", "pixverse", "pixverse_account_pool.py")
+    if not os.path.isfile(pool_path):
+        pytest.skip(".local/pixverse/pixverse_account_pool.py غير موجود محلياً")
+
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("pixverse_account_pool_local", pool_path)
+    pool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pool)
+
+    now = datetime(2026, 12, 17, 10, 0, 0, tzinfo=timezone.utc)
+    reset_iso = pool.next_daily_reset_utc_iso(now_utc=now)
+    assert reset_iso.startswith("2026-12-18T00:05:00")
+
+    accs = [
+        {
+            "username": "acc_cooled",
+            "active": True,
+            "last_total_credits": 0,
+            "last_credit_daily": 0,
+            "last_credits_checked_at": "2026-12-17T09:00:00+00:00",
+            "cooldown_until_utc": reset_iso,
+        },
+        {
+            "username": "acc_ready_daily",
+            "active": True,
+            "last_total_credits": 30,
+            "last_credit_daily": 30,
+            "last_credit_package": 0,
+            "last_credits_checked_at": "2026-12-17T09:00:00+00:00",
+        },
+    ]
+
+    picked_before = pool.pick_chat_accounts_order(accs, min_credits=10, now_utc=now)
+    assert [a["username"] for a in picked_before] == ["acc_ready_daily"]
+
+    after_reset = datetime(2026, 12, 18, 0, 6, 0, tzinfo=timezone.utc)
+    picked_after = pool.pick_chat_accounts_order(accs, min_credits=10, now_utc=after_reset)
+    assert {a["username"] for a in picked_after} == {"acc_ready_daily", "acc_cooled"}

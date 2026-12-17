@@ -44,6 +44,8 @@ SET_WHITELIST = {
     "transcribe_mode":          ("choice", ("verbatim", "smart"), "وضع Transcribe-1"),
     "transcribe_vocab":         ("bool", None, "قاموس Transcribe-1"),
     "transcribe_prompt":        ("bool", None, "برومبت Transcribe-1"),
+    "flash_parallel_count":     ("int", (1, 8), "سباق مفاتيح فلاش"),
+    "flash_parallel_mode":      ("choice", ("random", "order"), "وضع سباق فلاش"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -60,6 +62,8 @@ SET_CONFIG_ATTR = {
     "hedge_enabled": "HEDGE_ENABLED", "hedge_after_seconds": "HEDGE_AFTER_SEC",
     "backup_weekly_day": "BACKUP_WEEKLY_DAY", "notify_on_start": "NOTIFY_ON_START",
     "progress_after_seconds": "PROGRESS_AFTER_SECONDS",
+    "flash_parallel_count": "TEXT_ASSIST_PARALLEL_KEYS",
+    "flash_parallel_mode": "TEXT_ASSIST_PARALLEL_MODE",
 }
 
 
