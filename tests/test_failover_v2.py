@@ -66,6 +66,7 @@ def engine(fresh_env, monkeypatch):
     importlib.reload(transcriber)
     transcriber.key_manager = fresh_env.key_manager
     transcriber.model_circuit = model_state.model_circuit
+    monkeypatch.setattr(transcriber.Config, "MODELS", [M1, M2, M3, M4])
     ft = FakeTime()
     monkeypatch.setattr(transcriber.time, "time", ft.time)
     monkeypatch.setattr(transcriber.time, "sleep", ft.sleep)

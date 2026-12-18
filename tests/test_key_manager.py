@@ -142,8 +142,8 @@ def test_status_summary_masks_keys(km):
 
 # ---------- المرحلة 2: تهدئة لكل (مفتاح، موديل) + عدّاد يومي ----------
 
-# M1 = الأساسي (4-hydrogen)، M2 = 3.6، M3 = transcribe-1، M4 = 3.5، M_OFF = المعطّل (3.8)
-M1, M2, M3, M4, M_OFF = "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe", "gemini-3.8-flash"
+# M0 = الأساسي (helium)، M1 = 4-hydrogen، M2 = 3.6، M3 = transcribe-1، M4 = 3.5، M_OFF = المعطّل (3.8)
+M0, M1, M2, M3, M4, M_OFF = "gemini-helium", "gemini-4-hydrogen", "gemini-3.6-flash", "gemini-transcribe-1", "gemini-3.5-transcribe", "gemini-3.8-flash"
 
 
 def test_per_model_exhaustion_keeps_other_models_available(km):
@@ -156,7 +156,7 @@ def test_per_model_exhaustion_keeps_other_models_available(km):
 
 def test_all_models_exhausted_marks_key_exhausted(km):
     km.add_key(VALID_AIZA, "A")
-    for m in (M1, M2, M3, M4):
+    for m in (M0, M1, M2, M3, M4):
         km.mark_key_exhausted(VALID_AIZA, model=m)
     assert km.data["keys"][0]["status"] == "exhausted"
     assert km.get_active_keys(model=M1) == []
@@ -270,7 +270,7 @@ def test_disabled_model_not_in_models(fresh_env):
     C = fresh_env.Config
     assert M_OFF in C.DISABLED_MODELS
     assert M_OFF not in C.MODELS
-    assert C.MODELS == [M1, M2, M3, M4]
+    assert C.MODELS == [M0, M1, M2, M3, M4]
 
 
 def test_daily_exhaustion_locks_until_pacific_reset(km):
@@ -288,7 +288,7 @@ def test_mark_key_invalid_blocks_all_models_and_flags(km):
     km.mark_key_invalid(VALID_AIZA, reason="API key not valid")
     k = km.data["keys"][0]
     assert k["status"] == "invalid" and "API key" in k["invalid_reason"]
-    for m in (M1, M2, M3, M4):
+    for m in (M0, M1, M2, M3, M4):
         assert [x["name"] for x in km.get_active_keys(model=m)] == ["B"]
     assert "❌" in km.get_status_summary()
 

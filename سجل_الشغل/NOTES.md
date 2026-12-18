@@ -1,6 +1,6 @@
 # 📝 النوت الميداني السريع (`سجل_الشغل/NOTES.md`)
 
-> **آخر تحديث للنظام:** بعد التزام **`877656c`** على فرع `A-test` (`2026-12-18`)  
+> **آخر تحديث للنظام:** بعد التزام **`ac688bf`** على فرع `A-test` (`2026-12-19`)  
 > **الهدف من هذا الملف:** مرجع تشغيلي سريع بالأرقام والأوامر والقرارات الحاسمة (للمالك ولأي وكيل جديد يفتح المشروع).
 
 ---
@@ -8,13 +8,15 @@
 ## 1. الخريطة التشغيلية المعتمدة الآن (بعد `1324eef`)
 
 - **نطاق التشغيل:** بوت تليجرام الشخصي فقط (`WEB_ENABLED=0` — الويب مهمل نهائياً).
-- **سلسلة التفريغ الصوتي (`Layer A` + سباق مفاتيح موازٍ افتراضي `2`):**
-  1. `gemini-4-hydrogen` (هجين `MEDIUM -> LOW` بدون `HIGH`)
-  2. `gemini-3.6-flash`
-  3. `gemini-transcribe-1` (يشتغل أيضاً كـ `Hedge` موازٍ لو الأساسي اتأخر، مع تفادي المشاريع المشغولة في الموجة)
-  4. `gemini-3.5-transcribe` *(الأخير — أبطأ وأقل سعة لكنه أنقذ فويس `4.4 MB` عندما واجه البقية `503`/timeout)*
+- **سلسلة التفريغ الصوتي (`Layer A` — وضع `tiered` الافتراضي، `7` مسارات بالتوازي ثم `3.5` أخيراً فقط):**
+  - فئة `#1`: `gemini-helium:MEDIUM` + `gemini-4-hydrogen:MEDIUM`
+  - فئة `#2`: `gemini-helium:LOW` + `gemini-4-hydrogen:LOW`
+  - فئة `#3`: `gemini-3.6-flash:MEDIUM`
+  - فئة `#4`: `gemini-3.6-flash:LOW`
+  - فئة `#5`: `gemini-transcribe-1` (`VERBATIM` — كوتة `300`)
+  - **خط الدفاع الأخير فقط (لا يُطلق بالتوازي معهم):** `gemini-3.5-transcribe`
   - *(معطّل: `gemini-3.8-flash`)*
-  - **سباق المفاتيح الموازي للتفريغ (`TRANSCRIBE_PARALLEL_KEYS=2` افتراضياً):** يطلق مفتاحين من مشروعين مختلفين معاً وأول رد سليم يكسب فوراً.
+  - **قاعدة الاختيار:** لو ردت فئة `#1` تفوز فوراً؛ لو ردت فئة أقل أسرع تنتظر حتى `TRANSCRIBE_TIER_WAIT_SEC` (`35ث` افتراضياً، `0` = حتى اكتمال/Timeout الفئة الأعلى) أو تنتهي الفئات الأعلى بفشل ثم يُعتمد أفضل رد جاهز فوراً.
 - **سقف الحروف المفتوح:** `SYNTH_PROMPT_MAX_CHARS = 200,000` | `PLAN_MAX_INPUT_CHARS = 200,000` | `JOB_TEXT_MAX_CHARS = 200,000` (بينما يبقى `POLISH_FILE_THRESHOLD = 12,000` لتحويل النصوص الطويلة تلقائياً لملف `.md` تجنباً لحد تليجرام `4096`).
 - **خط التنظيم والسبك (`Layer B` — وضع السبك المباشر):**
   - `proposers` (`فلاش دقيق`): **معطّل `"enabled": false`** (لو رجّعته `true` يرجع أوتوماتيك بدون تعديل كود).
@@ -55,8 +57,10 @@
 - تعديل سباق فلاش (عند تفعيل `proposers` أو في التلخيص/العناوين):
   - `/set flash_parallel_count 2` (`1..8`)
   - `/set flash_parallel_mode random` (`random` | `order`)
-- تعديل سباق مفاتيح التفريغ الصوتي:
-  - `/set transcribe_parallel_count 2` (`1..8`)
+- تعديل سباق التفريغ الصوتي والأولويات:
+  - `/set transcribe_race_mode tiered` (`tiered` | `parallel_same` | `off`)
+  - `/set transcribe_tier_wait 35` (`0..120` ثانية؛ `0` = انتظار كامل الفئة الأعلى)
+  - `/set transcribe_parallel_count 2` (`1..8` لوضع `parallel_same`)
   - `/set transcribe_parallel_mode random` (`random` | `order`)
 - **أماكن إثبات الموديل الذي اشتغل فعلاً:**
   1. انتظار تليجرام الحي: `⏳ جاري توليد النسخة الذهبية المسبوكة بـ 🎬 سبك فيرس (gpt-6.3-astra · مهلة 120ث)...` (ويتحدث فورياً لو وقع وانتقل لـ `شلبي` أو `فلاش`).
@@ -69,4 +73,4 @@
 
 - `.local/pixverse/` خارج Git (يُرفع يدوياً في `/home/container/.local/pixverse/` عند تحديث ملفاته مثل التبريد `cooldown_until_utc`).
 - متغير البيئة المطلوب لتفعيل الخط الجديد: `PIPELINE_FILE=/home/container/pipeline.example.json` (ومع كل Pull/Restart على `A-test` يسحب أحدث الكود).
-- **آخر تحقق حتمي شامل:** `861 passed, 2 skipped` (`119.17s`) | `smoke_failover.py` ➔ `SMOKE PASS ✅` | `pack_deploy.py --list` ➔ `58 ملفاً · 1214KB`.
+- **آخر تحقق حتمي شامل:** `866 passed, 2 skipped` (`118.84s`) | `smoke_failover.py` ➔ `SMOKE PASS ✅` | `pack_deploy.py --list` ➔ `58 ملفاً · 1228KB`.

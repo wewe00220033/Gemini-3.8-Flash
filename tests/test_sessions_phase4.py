@@ -338,7 +338,7 @@ def test_engine_two_blocked_then_third_without_l1(engine, S, monkeypatch):
 
     calls = _install_post(monkeypatch, engine, handler)
     text, model, key, info = engine.transcribe_audio_bytes_ex(b"abc", "audio/ogg")
-    assert text.startswith("نص جديد") and model == M1
+    assert text.startswith("نص جديد") and model == "gemini-helium"
     assert [_has_ctx(c) for c in calls] == [True, True, False]              # 10 §7.1: الثالثة بلا L1
     assert info["context"] == "simple" and info["strikes"] == 2
     assert S.current()["strikes"] == 0 and S.context_mode() == "simple"     # نجاح يصفّر؛ الكولداون ساري
@@ -361,7 +361,7 @@ def test_engine_503_is_not_a_strike(engine, S, monkeypatch):
     calls = _install_post(monkeypatch, engine,
                           lambda c, n: FakeResp(503, {"error": {"message": "overloaded"}}) if n == 1 else ok_text("نص عادي جديد مختلف تماماً"))
     text, model, _k, info = engine.transcribe_audio_bytes_ex(b"abc", "audio/ogg")
-    assert model == M2 and info["strikes"] == 0 and S.current()["strikes"] == 0    # 10 §7.2
+    assert model == M1 and info["strikes"] == 0 and S.current()["strikes"] == 0    # 10 §7.2
     assert _has_ctx(calls[1])                                                       # السياق باقٍ على الموديل التالي
 
 

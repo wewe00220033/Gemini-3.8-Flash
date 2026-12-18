@@ -24,11 +24,13 @@ def test_default_model_order_and_short_aliases(fresh_env, monkeypatch):
     importlib.reload(config)
     importlib.reload(panel)
     assert config.Config.MODELS == [
+        "gemini-helium",
         "gemini-4-hydrogen",
         "gemini-3.6-flash",
         "gemini-transcribe-1",
         "gemini-3.5-transcribe",
     ]
+    assert config.Config.MODEL_DAILY_QUOTA["gemini-helium"] == 20
     assert config.Config.MODEL_DAILY_QUOTA["gemini-4-hydrogen"] == 20
     assert config.Config.MODEL_DAILY_QUOTA["gemini-transcribe-1"] == 300
     assert config.Config.MODEL_TRANSPORT["gemini-transcribe-1"] == "transcribe_config"
@@ -46,6 +48,7 @@ def test_default_model_order_and_short_aliases(fresh_env, monkeypatch):
         "gemini-4-hydrogen",
         "gemini-3.6-flash",
         "gemini-3.5-transcribe",
+        "gemini-helium",
     ]
     assert config.Config.MODEL_THINKING_LEVEL == {"gemini-4-hydrogen": "LOW"}
     assert config.Config.HYDROGEN_THINKING_MODE == "low"
@@ -93,13 +96,14 @@ def test_runtime_hot_swap_models_order_and_t1_settings_persist(fresh_env):
     settings.reset_cache()
     ok, val = panel.validate_setting("models_order", "1,3.5,3.6")
     assert ok is True
-    assert val == "gemini-transcribe-1,gemini-3.5-transcribe,gemini-3.6-flash,gemini-4-hydrogen"
+    assert val == "gemini-transcribe-1,gemini-3.5-transcribe,gemini-3.6-flash,gemini-helium,gemini-4-hydrogen"
     _old, new = panel.apply_setting("models_order", val)
-    assert "transcribe-1,3.5-transcribe,3.6-flash,4-hydrogen" == new
+    assert "transcribe-1,3.5-transcribe,3.6-flash,helium,4-hydrogen" == new
     assert config.Config.MODELS == [
         "gemini-transcribe-1",
         "gemini-3.5-transcribe",
         "gemini-3.6-flash",
+        "gemini-helium",
         "gemini-4-hydrogen",
     ]
 

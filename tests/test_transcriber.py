@@ -37,6 +37,8 @@ def engine(fresh_env, monkeypatch):
     importlib.reload(transcriber)
     transcriber.key_manager = fresh_env.key_manager
     transcriber.model_circuit = model_state.model_circuit
+    monkeypatch.setattr(transcriber.Config, "MODELS", [M1, M2, M3, M4])
+    monkeypatch.setattr(transcriber.Config, "TRANSCRIBE_RACE_MODE", "parallel_same", raising=False)
     transcriber.clear_hydrogen_slowdown()
     monkeypatch.setattr(transcriber.time, "sleep", lambda s: None)   # لا انتظار حقيقي في الاختبارات
     return transcriber
@@ -850,5 +852,152 @@ def test_transcribe_parallel_keys_scalable_n3(engine, monkeypatch):
     assert text == "نجح السباق الثلاثي" and model == M1
     assert len(seen) == 3
     assert len(set(seen)) == 3
+
+
+def test_tiered_race_prefers_medium_over_faster_low_and_never_touches_35(engine, monkeypatch):
+    """السباق المتدرج: رغم رد transcribe-1 وhelium:LOW أسرع، ينتظر الفئة الأعلى ويفوز helium:MEDIUM، ولا يُلمس 3.5."""
+    import threading
+    import time as _t
+
+    M0 = "gemini-helium"
+    monkeypatch.setattr(engine.Config, "MODELS", [M0, M1, M2, M3, M4])
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_RACE_MODE", "tiered", raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS", True, raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_TIER_WAIT_SEC", 2.0, raising=False)
+
+    for i in range(7):
+        k = f"AIzaSy{i}" + ("X" * 32)
+        engine.key_manager.add_key(k, f"P{i}")
+        engine.key_manager.set_project_group(f"P{i}", f"G{i}")
+
+    seen_calls = []
+    lk = threading.Lock()
+
+    def handler(c):
+        url = c["url"]
+        lvl = (((c.get("json") or {}).get("generationConfig") or {}).get("thinkingConfig") or {}).get("thinkingLevel")
+        with lk:
+            seen_calls.append((url, lvl))
+        if M4 in url:
+            return ok_text("3.5 لا يجب استدعاؤه")
+        if M3 in url:
+            _t.sleep(0.01)
+            return ok_transcription("رد transcribe-1 السريع")
+        if M0 in url and lvl == "LOW":
+            _t.sleep(0.02)
+            return ok_text("رد helium LOW")
+        if M0 in url and lvl == "MEDIUM":
+            _t.sleep(0.08)
+            return ok_text("رد helium MEDIUM الأعلى أولوية")
+        _t.sleep(0.05)
+        return _err(503, "busy", "UNAVAILABLE")
+
+    _install_post(monkeypatch, engine, handler)
+    text, model, _kname, info = engine.transcribe_audio_bytes_ex(b"abc")
+    assert text == "رد helium MEDIUM الأعلى أولوية"
+    assert model == M0
+    assert info["thinking_level"] == "MEDIUM"
+    assert info["race_mode"] == "tiered"
+    assert info["winning_tier"] == 1
+    assert not any(M4 in u for u, _ in seen_calls)
+
+
+def test_tiered_race_fallback_order_to_low_and_35_last(engine, monkeypatch):
+    """فشل MEDIUM يختار LOW فوراً، وفشل جميع الـ 7 مسارات يشغّل 3.5-transcribe أخيراً فقط."""
+    M0 = "gemini-helium"
+    monkeypatch.setattr(engine.Config, "MODELS", [M0, M1, M2, M3, M4])
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_RACE_MODE", "tiered", raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS", True, raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_TIER_WAIT_SEC", 2.0, raising=False)
+    monkeypatch.setattr(engine.Config, "RETRY_BUDGET_SECONDS", 1, raising=False)
+
+    for i in range(7):
+        k = f"AIzaSy{i}" + ("Y" * 32)
+        engine.key_manager.add_key(k, f"Q{i}")
+        engine.key_manager.set_project_group(f"Q{i}", f"GQ{i}")
+
+    # (أ) MEDIUM يفشل → LOW يفوز (فئة #2)
+    def handler_low(c):
+        url = c["url"]
+        lvl = (((c.get("json") or {}).get("generationConfig") or {}).get("thinkingConfig") or {}).get("thinkingLevel")
+        if lvl == "MEDIUM":
+            return _err(503, "busy", "UNAVAILABLE")
+        if M0 in url and lvl == "LOW":
+            return ok_text("فاز helium LOW")
+        if M1 in url and lvl == "LOW":
+            return _err(503, "busy", "UNAVAILABLE")
+        return ok_transcription("بديل أقل")
+
+    _install_post(monkeypatch, engine, handler_low)
+    text, model, _kn, info = engine.transcribe_audio_bytes_ex(b"abc")
+    assert text == "فاز helium LOW" and model == M0 and info["thinking_level"] == "LOW" and info["winning_tier"] == 2
+
+    # (ب) كل الـ 7 يفشلوا → 3.5-transcribe يشتغل أخيراً وينجح، وضربة واحدة فقط لكل موديل واقع
+    engine.model_circuit.reset()
+
+    def handler_all_fail(c):
+        url = c["url"]
+        if M4 in url or "interactions" in url:
+            return FakeResp(200, {"steps": [{"content": [{"type": "text", "text": "إنقاذ 3.5 الأخير"}]}]})
+        return _err(503, "overloaded", "UNAVAILABLE")
+
+    _install_post(monkeypatch, engine, handler_all_fail)
+    text2, model2, _kn2, _info2 = engine.transcribe_audio_bytes_ex(b"abc")
+    assert text2 == "إنقاذ 3.5 الأخير" and model2 == M4
+    assert engine.model_circuit.strikes(M0) == 1
+    assert engine.model_circuit.strikes(M1) == 1
+    assert engine.model_circuit.strikes(M2) == 1
+    assert engine.model_circuit.strikes(M3) == 1
+
+
+def test_tiered_race_tier_wait_timeout_picks_ready_lower_tier(engine, monkeypatch):
+    """لو علّقت الفئة الأعلى وتوفر رد صالح في فئة أقل، بعد مهلة الانتظار يُعتمد الرد الجاهز فوراً."""
+    import threading
+    import time as _t
+
+    M0 = "gemini-helium"
+    monkeypatch.setattr(engine.Config, "MODELS", [M0, M1, M2, M3, M4])
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_RACE_MODE", "tiered", raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS", True, raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_TIER_WAIT_SEC", 0.08, raising=False)
+
+    for i in range(7):
+        k = f"AIzaSy{i}" + ("Z" * 32)
+        engine.key_manager.add_key(k, f"T{i}")
+        engine.key_manager.set_project_group(f"T{i}", f"GT{i}")
+
+    gate = threading.Event()
+
+    def handler(c):
+        url = c["url"]
+        lvl = (((c.get("json") or {}).get("generationConfig") or {}).get("thinkingConfig") or {}).get("thinkingLevel")
+        if M3 in url:
+            return ok_transcription("رد transcribe-1 الفوري")
+        gate.wait(2.0)
+        return ok_text(f"بطيء {lvl}")
+
+    _install_post(monkeypatch, engine, handler)
+    t0 = _t.monotonic()
+    try:
+        text, model, _kn, info = engine.transcribe_audio_bytes_ex(b"abc")
+    finally:
+        gate.set()
+    dt = _t.monotonic() - t0
+    assert text == "رد transcribe-1 الفوري" and model == M3 and info["winning_tier"] == 5
+    assert dt < 1.0
+
+
+def test_tiered_race_assigns_distinct_project_groups(engine, monkeypatch):
+    """كل مسار من المسارات الـ 7 يحصل على مشروع مستقل عندما يتوافر 7 مشاريع."""
+    M0 = "gemini-helium"
+    for i in range(7):
+        k = f"AIzaSy{i}" + ("W" * 32)
+        engine.key_manager.add_key(k, f"W{i}")
+        engine.key_manager.set_project_group(f"W{i}", f"GW{i}")
+    specs = engine._eligible_tiered_lanes((M0, M1, M2, M3, M4), None, engine.model_circuit)
+    assigned = engine._assign_tiered_lane_keys(specs, mode="order")
+    assert len(assigned) == 7
+    assert len({ke["project_group"] for _, _, _, ke in assigned}) == 7
+    assert all(m != M4 for m, _, _, _ in assigned)
 
 

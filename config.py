@@ -47,15 +47,21 @@ class Config:
     # ==============================================================
     # الترتيب = أولوية التجربة. القائمة الكاملة المسموح بها (بدون Lite نهائياً):
     _ALL_MODELS = [
-        "gemini-4-hydrogen",      # #1 الأذكى والأسرع دلالياً (2.35ث–28.3ث) ويدعم low للسرعة الفائقة (8.7ث/6د)
-        "gemini-3.6-flash",       # #2 ثابت في المصطلحات الإنجليزية خاصة Shalaby (20 طلب/مشروع)
-        "gemini-transcribe-1",    # #3 الاحتياطي السريع — 0.8ث–11.6ث عبر generateContent (300 طلب/مشروع)
-        "gemini-3.5-transcribe",  # #4 الاحتياطي القديم — عبر Interactions API (25 طلب/مشروع)
+        "gemini-helium",          # #1 الأحدث (Gemini Helium) — يدعم minimal/low/medium/high/xhigh (10.3ث على MINIMAL، 32.5ث على MEDIUM)
+        "gemini-4-hydrogen",      # #2 الأذكى والأسرع دلالياً (2.35ث–28.3ث) ويدعم low/medium
+        "gemini-3.6-flash",       # #3 ثابت في المصطلحات الإنجليزية خاصة Shalaby (20 طلب/مشروع)
+        "gemini-transcribe-1",    # #4 الاحتياطي السريع — 0.8ث–11.6ث عبر generateContent (300 طلب/مشروع)
+        "gemini-3.5-transcribe",  # #5 خط الدفاع الأخير فقط — عبر Interactions API (25 طلب/مشروع)
         "gemini-3.8-flash",       # معطّل (انظر DISABLED_MODELS) — 503/Timeout متكرر مع الصوت (40ث على 5ث + Timeout 90ث)
     ]
 
     # أسماء مختصرة لتسهيل التبديل المرن في MODELS_ORDER و/set models_order بدون حفظ أسماء طويلة
     MODEL_ALIASES = {
+        "he": "gemini-helium",
+        "helium": "gemini-helium",
+        "4he": "gemini-helium",
+        "4-helium": "gemini-helium",
+        "gemini-4-helium": "gemini-helium",
         "4h": "gemini-4-hydrogen",
         "4-hydrogen": "gemini-4-hydrogen",
         "hydrogen": "gemini-4-hydrogen",
@@ -148,6 +154,7 @@ class Config:
     # الكوتا اليومية المجانية لكل موديل لكل مشروع Google (من الاختبار الميداني ووثائق AI Studio — عدّلها لو غيّرت Google)
     # ملاحظة: Google تحسب الكوتا لكل *مشروع* وليس لكل مفتاح — مفتاحان من نفس المشروع لا يضاعفان الرصيد.
     MODEL_DAILY_QUOTA = {
+        "gemini-helium": int(os.environ.get("HELIUM_DAILY_QUOTA", "20") or 20),
         "gemini-4-hydrogen": int(os.environ.get("HYDROGEN_DAILY_QUOTA", "20") or 20),
         "gemini-3.6-flash": 20,
         "gemini-transcribe-1": int(os.environ.get("TRANSCRIBE_1_DAILY_QUOTA", "300") or 300),
@@ -261,6 +268,26 @@ class Config:
     TRANSCRIBE_PARALLEL_MODE = _tpm if _tpm in ("random", "order") else "random"
     del _tpm
     TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS = False
+    # وضع سباق التفريغ الصوتي:
+    # - tiered (الافتراضي): إطلاق كل مسارات Helium/Hydrogen/3.6 (MEDIUM+LOW) و transcribe-1 بالتوازي،
+    #   مع اختيار الفائز حسب أولوية الفئة، ولا يعمل 3.5-transcribe إلا لو فشل الكل.
+    # - parallel_same: سباق N مفاتيح لنفس الموديل بالترتيب.
+    # - off: متسلسل (مفتاح واحد بكل موديل).
+    _trm = os.environ.get("TRANSCRIBE_RACE_MODE", "tiered").strip().lower()
+    TRANSCRIBE_RACE_MODE = _trm if _trm in ("tiered", "parallel_same", "off") else "tiered"
+    del _trm
+    # مهلة انتظار فئة أعلى أولوية بعد جاهزية رد صالح في فئة أقل (ثوانٍ؛ 0 = انتظر اكتمال الفئة الأعلى/Timeout)
+    TRANSCRIBE_TIER_WAIT_SEC = max(0.0, min(120.0, float(os.environ.get("TRANSCRIBE_TIER_WAIT_SEC", "35") or 35)))
+    # مسارات السباق المتدرج بالترتيب: (model, thinking_level, rank) — بدون 3.5-transcribe (آخر خط دفاع فقط)
+    TRANSCRIBE_TIERED_LANES = (
+        ("gemini-helium", "MEDIUM", 0),
+        ("gemini-4-hydrogen", "MEDIUM", 0),
+        ("gemini-helium", "LOW", 1),
+        ("gemini-4-hydrogen", "LOW", 1),
+        ("gemini-3.6-flash", "MEDIUM", 2),
+        ("gemini-3.6-flash", "LOW", 3),
+        ("gemini-transcribe-1", None, 4),
+    )
     # حفظ القاطع على القرص حتى لا نضرب موديلاً نعلم أنه مقفول بعد إعادة التشغيل (04 §2.5)
     CIRCUIT_FILE = os.path.join(DATA_DIR, "state", "circuit.json")
     # مجموعات المشاريع: project_group صريح → وسم project → كل مفتاح مجموعة مستقلة؛ دمج تلقائي عند 429 يومي متزامن

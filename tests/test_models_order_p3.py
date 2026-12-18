@@ -12,8 +12,9 @@ def test_models_order_default_without_env_var(fresh_env, monkeypatch):
     monkeypatch.delenv("MODELS_ORDER", raising=False)
     import config
     importlib.reload(config)
-    assert config.Config.MODELS[0] == "gemini-4-hydrogen"
-    assert config.Config.MODELS[1] == "gemini-3.6-flash"
+    assert config.Config.MODELS[0] == "gemini-helium"
+    assert config.Config.MODELS[1] == "gemini-4-hydrogen"
+    assert config.Config.MODELS[2] == "gemini-3.6-flash"
     assert "gemini-transcribe-1" in config.Config.MODELS
     assert "gemini-3.5-transcribe" in config.Config.MODELS
 

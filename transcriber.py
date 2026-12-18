@@ -146,7 +146,8 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None, s
     hedge_model = str(getattr(Config, "HEDGE_MODEL", "gemini-transcribe-1") or "")
     hs = {"call": None, "key": None, "at": None, "tried": False, "logged": False,
           "primary": None, "failed_keys": set(), "busy_groups": set()}
-    if hedge_enabled() and hedge_model in models_snapshot and models_snapshot and models_snapshot[0] != hedge_model:
+    use_tiered = _tiered_race_enabled()
+    if (not use_tiered) and hedge_enabled() and hedge_model in models_snapshot and models_snapshot and models_snapshot[0] != hedge_model:
         hs["at"] = started + hedge_delay_sec(len(audio_bytes), duration_sec)
     wake = threading.Event()
     job_id = getattr(_current_job, "job_id", None)
@@ -325,8 +326,28 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None, s
     for rnd in range(rounds):
         saw_transient = False
         info["rounds"] = rnd + 1
+        tiered_tried_models = set()
+
+        # ---- السباق المتوازي ذو الأولويات (Helium/Hydrogen/3.6 MEDIUM+LOW + transcribe-1 معاً، و3.5 أخيراً فقط) ----
+        if use_tiered and rnd == 0:
+            tiered_specs = _eligible_tiered_lanes(models_snapshot, duration_sec, model_circuit)
+            if tiered_specs:
+                t_status, t_payload = _run_tiered_race(
+                    tiered_specs, b64_data, mime_type, audio_bytes, duration_sec,
+                    ctx, info, started, ladder, reasons, wake, job_id,
+                    _done, _context_retry, last_holder,
+                )
+                if t_status == "WIN":
+                    return t_payload
+                t_models, t_transient, t_last = t_payload
+                tiered_tried_models.update(t_models)
+                saw_transient = saw_transient or t_transient
+                if t_last is not None:
+                    last = t_last
 
         for model in models_snapshot:
+            if model in tiered_tried_models:
+                continue
             left = model_circuit.remaining(model)
             if left:
                 reason = model_circuit.reason(model) or "مقفول"
@@ -347,7 +368,7 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None, s
                     has_context=bool(ctx["text"]),
                     retry_round=rnd,
                 )
-                if model == "gemini-4-hydrogen"
+                if model in ("gemini-4-hydrogen", "gemini-helium")
                 else (getattr(Config, "MODEL_THINKING_LEVEL", {}) or {}).get(model)
             )
             if model_thinking:
@@ -661,7 +682,221 @@ def _transcribe_parallel_count():
     in_pytest = ("PYTEST_CURRENT_TEST" in os.environ) or ("pytest" in sys.modules)
     if in_pytest and not getattr(Config, "TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS", False):
         return 1
+    if str(getattr(Config, "TRANSCRIBE_RACE_MODE", "tiered") or "tiered").strip().lower() == "off":
+        return 1
     return max(1, min(8, int(getattr(Config, "TRANSCRIBE_PARALLEL_KEYS", 2) or 1)))
+
+
+def _tiered_race_enabled():
+    """هل وضع السباق المتدرج بالأولويات (Helium/Hydrogen/3.6 MEDIUM+LOW + transcribe-1 معاً ثم 3.5 أخيراً) مفعّل؟"""
+    in_pytest = ("PYTEST_CURRENT_TEST" in os.environ) or ("pytest" in sys.modules)
+    if in_pytest and not getattr(Config, "TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS", False):
+        return False
+    return str(getattr(Config, "TRANSCRIBE_RACE_MODE", "tiered") or "tiered").strip().lower() == "tiered"
+
+
+def _eligible_tiered_lanes(models_snapshot, duration_sec, circuit):
+    """يبني قائمة مسارات السباق المتدرج الصالحة حالياً مع استبعاد 3.5-transcribe دائماً (خط دفاع أخير)."""
+    raw_lanes = getattr(Config, "TRANSCRIBE_TIERED_LANES", ()) or ()
+    allowed = set(models_snapshot)
+    out = []
+    for item in raw_lanes:
+        if len(item) < 3:
+            continue
+        m, lvl, rank = item[0], item[1], int(item[2])
+        if m == "gemini-3.5-transcribe" or m not in allowed:
+            continue
+        if circuit.remaining(m):
+            continue
+        max_dur = effective_max_audio_duration_sec(m)
+        if duration_sec and max_dur and duration_sec > max_dur:
+            continue
+        lvl_norm = str(lvl).upper() if lvl else None
+        out.append((m, lvl_norm, rank))
+    return out
+
+
+def _assign_tiered_lane_keys(lane_specs, mode="random"):
+    """يوزّع المفاتيح على المسارات بحيث يأخذ كل مسار مشروعاً مختلفاً قدر الإمكان."""
+    used_groups = set()
+    used_keys = set()
+    assigned = []
+    for m, lvl, rank in lane_specs:
+        active = key_manager.get_active_keys(model=m)
+        if not active:
+            continue
+        pool = list(active)
+        if str(mode or "random").strip().lower() == "random":
+            random.shuffle(pool)
+        fresh_grp = [k for k in pool if _group_of(k) not in used_groups and k.get("key") not in used_keys]
+        fresh_key = [k for k in pool if k.get("key") not in used_keys]
+        chosen = fresh_grp[0] if fresh_grp else (fresh_key[0] if fresh_key else pool[0])
+        used_groups.add(_group_of(chosen))
+        used_keys.add(chosen.get("key"))
+        assigned.append((m, lvl, rank, chosen))
+    return assigned
+
+
+def _run_tiered_race(
+    tiered_specs, b64_data, mime_type, audio_bytes, duration_sec,
+    ctx, info, started, ladder, reasons, wake, job_id,
+    done_cb, ctx_retry_cb, last_holder,
+):
+    """
+    يشغّل كل مسارات السباق المتدرج بالتوازي من اللحظة 0 (بدون 3.5-transcribe)، ويختار الفائز حسب أولوية الفئة:
+    - فئة 0 (Helium/Hydrogen MEDIUM): أي رد سليم فيها يفوز فوراً.
+    - فئة k > 0: يفوز فوراً إذا انتهت كل الفئات الأعلى (r < k) بفشل/Timeout،
+      أو بعد انقضاء TRANSCRIBE_TIER_WAIT_SEC من جاهزية أول رد صالح في فئة أقل.
+    """
+    mode = getattr(Config, "TRANSCRIBE_PARALLEL_MODE", "random")
+    lanes = _assign_tiered_lane_keys(tiered_specs, mode=mode)
+    if not lanes:
+        return "DONE_NO_WIN", (set(), False, None)
+
+    labels = ", ".join(
+        f"{_short(m)}:{lvl or 'DEF'}[{ke.get('name', 'P')}]" for m, lvl, _r, ke in lanes
+    )
+    print(f"🏁 [tiered] إطلاق {len(lanes)} مسارات بالتوازي ({labels})")
+    info["race_mode"] = "tiered"
+
+    wait_cap = max(0.0, float(getattr(Config, "TRANSCRIBE_TIER_WAIT_SEC", 35) or 0.0))
+    race_lock = threading.Lock()
+    state = {"results": [], "done_indices": set(), "closed": False, "first_win_at": None}
+
+    def _lane_worker(idx, m, lvl, rank, ke):
+        set_current_job(job_id)
+        k_s = ke.get("key")
+        k_nm = ke.get("name", "Project")
+        uses_c = bool(ctx["text"]) and _model_uses_ctx(m)
+        payload_l = _build_payload(b64_data, mime_type, m, context_text=ctx["text"], thinking_level=lvl)
+        t_out = (
+            Config.GEMINI_CONNECT_TIMEOUT,
+            dynamic_read_timeout(len(audio_bytes), duration_sec=duration_sec, thinking_level=lvl),
+        )
+        try:
+            att_l = _attempt(m, k_s, payload_l, t_out)
+        except Exception as e:
+            att_l = Attempt(NETWORK, detail=f"bg: {e}"[:100])
+        is_clean_ok = (
+            att_l.outcome == SUCCESS
+            and bool((att_l.text or "").strip())
+            and not (uses_c and _is_echo(att_l.text, ctx["text"]))
+        )
+        with race_lock:
+            if state["closed"]:
+                return
+            state["done_indices"].add(idx)
+            state["results"].append((idx, m, lvl, rank, ke, k_s, k_nm, att_l, is_clean_ok, t_out, uses_c))
+            if is_clean_ok and state["first_win_at"] is None:
+                state["first_win_at"] = time.time()
+        wake.set()
+
+    for i, (m, lvl, rank, ke) in enumerate(lanes):
+        threading.Thread(
+            target=_lane_worker, args=(i, m, lvl, rank, ke),
+            daemon=True, name="tx-tier-race",
+        ).start()
+
+    winner = None
+    collected = []
+    min_rank = min(r for _, _, r, _ in lanes)
+    try:
+        while True:
+            wake.clear()
+            now = time.time()
+            with race_lock:
+                wins = [item for item in state["results"] if item[8]]
+                all_done = len(state["done_indices"]) >= len(lanes)
+                if wins:
+                    best = min(wins, key=lambda item: (item[3], item[0]))
+                    best_rank = best[3]
+                    higher_still_running = any(
+                        lanes[j][2] < best_rank and j not in state["done_indices"]
+                        for j in range(len(lanes))
+                    )
+                    waited_enough = (
+                        wait_cap > 0.0
+                        and state["first_win_at"] is not None
+                        and (now - state["first_win_at"]) >= wait_cap
+                    )
+                    if best_rank == min_rank or not higher_still_running or waited_enough or all_done:
+                        winner = best
+                        state["closed"] = True
+                        collected = list(state["results"])
+                        break
+                elif all_done:
+                    state["closed"] = True
+                    collected = list(state["results"])
+                    break
+                if wins and wait_cap > 0.0 and state["first_win_at"] is not None:
+                    rem = max(0.02, wait_cap - (now - state["first_win_at"]))
+                    sleep_w = min(0.25, rem)
+                else:
+                    sleep_w = 0.25
+            wake.wait(sleep_w)
+    finally:
+        with race_lock:
+            state["closed"] = True
+
+    last_att = None
+    by_model = {}
+    for _idx, m, lvl, _rank, _ke, k_s, k_nm, att_l, _ok, _tout, _uc in collected:
+        info["attempts"] += 1
+        model_circuit.record_attempt(m, k_nm, att_l.outcome, att_l.elapsed)
+        _log_attempt(m, k_nm, att_l, thinking_level=lvl)
+        last_att = att_l
+        by_model.setdefault(m, []).append((k_s, k_nm, att_l, _tout, _uc, lvl))
+        if att_l.outcome == KEY_EXHAUSTED_DAILY:
+            key_manager.mark_key_exhausted(k_s, model=m, daily=True)
+            reasons[m] = "الكوتا اليومية خلصت"
+        elif att_l.outcome == KEY_RATE_LIMITED:
+            key_manager.mark_key_exhausted(k_s, model=m, retry_after=att_l.retry_after)
+            reasons[m] = "تهدئة 429"
+        elif att_l.outcome == KEY_INVALID:
+            key_manager.mark_key_invalid(k_s, reason=att_l.detail)
+            reasons[m] = "مفتاح مرفوض من Google"
+
+    if winner is not None:
+        _wi, wm, wlvl, wrank, _wke, wks, wkn, watt, _wok, _wt, _wu = winner
+        info["winning_tier"] = wrank + 1
+        tag = f"{_short(wm)}:{wlvl}" if wlvl else _short(wm)
+        print(f"🏆 [tiered] فاز [{tag}] [{wkn}] (فئة #{wrank + 1}) في {round(time.time() - started, 1)} ث")
+        return "WIN", done_cb(watt, wm, wks, wkn, thinking_level=wlvl)
+
+    # لو كل المسارات خلصت بدون فائز مباشر: جرّب تصحيح سياق مرة واحدة إن وُجد مرشّح، وإلا احسب ضربة واحدة لكل موديل
+    saw_transient = False
+    for m, items in by_model.items():
+        for k_s, k_nm, att_l, t_out, uses_c, lvl in items:
+            if uses_c and att_l.outcome in (SUCCESS, BAD_REQUEST, BLOCKED) and not (att_l.outcome == BAD_REQUEST and _is_token_limit_error(att_l.detail)):
+                att_r = ctx_retry_cb(m, k_s, k_nm, att_l, t_out, thinking_level=lvl)
+                last_att = last_holder[0] or att_r
+                if att_r.outcome == SUCCESS:
+                    return "WIN", done_cb(att_r, m, k_s, k_nm, thinking_level=lvl)
+        non_key = [x[2] for x in items if x[2].outcome not in KEY_OUTCOMES]
+        if not non_key:
+            continue
+        if any(a.outcome == MODEL_SLOW for a in non_key):
+            saw_transient = True
+            if m == "gemini-4-hydrogen":
+                record_hydrogen_slowdown()
+            model_circuit.pause(m, Config.MODEL_PAUSE_ON_TIMEOUT, "timeout")
+            reasons[m] = f"بطيء (Timeout بعد {int(max(a.elapsed for a in non_key))} ث)"
+        elif any(a.outcome == MODEL_DOWN for a in non_key):
+            saw_transient = True
+            downs = [a for a in non_key if a.outcome == MODEL_DOWN]
+            worst = max(downs, key=lambda a: float(a.elapsed or 0.0))
+            if m == "gemini-4-hydrogen":
+                record_hydrogen_slowdown()
+            locked = model_circuit.strike_5xx(m, ladder, str(worst.status or "5xx"))
+            reasons[m] = f"Google مزدحمة ({worst.status}) — مقفول {_fmt_wait(locked)}"
+        elif any(a.outcome == MODEL_NOT_FOUND for a in non_key):
+            model_circuit.pause(m, Config.MODEL_PAUSE_ON_404, "404")
+            reasons[m] = "غير متاح لهذا المشروع (404)"
+        else:
+            reasons[m] = reasons.get(m) or f"فشل ({non_key[0].outcome})"
+
+    tried_models = {m for m, _, _, _ in lanes}
+    return "DONE_NO_WIN", (tried_models, saw_transient, last_att)
 
 
 def select_parallel_keys(keys, count, mode="random", group_fn=None):

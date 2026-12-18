@@ -48,7 +48,9 @@ SET_WHITELIST = {
     "flash_parallel_count":     ("int", (1, 8), "سباق مفاتيح فلاش"),
     "flash_parallel_mode":      ("choice", ("random", "order"), "وضع سباق فلاش"),
     "transcribe_parallel_count": ("int", (1, 8), "سباق مفاتيح التفريغ"),
-    "transcribe_parallel_mode":  ("choice", ("random", "order"), "وضع سباق التفريغ"),
+    "transcribe_parallel_mode":  ("choice", ("random", "order"), "وضع توزيع مفاتيح التفريغ"),
+    "transcribe_race_mode":      ("choice", ("tiered", "parallel_same", "off"), "وضع سباق الموديلات"),
+    "transcribe_tier_wait":      ("int", (0, 120), "انتظار الفئة الأعلى (ث)"),
     "pixverse_model":           ("choice", Config.PIXVERSE_CHAT_MODELS, "موديل PixVerse"),
 }
 # ممنوعة نهائياً (11 §4)
@@ -70,6 +72,8 @@ SET_CONFIG_ATTR = {
     "flash_parallel_mode": "TEXT_ASSIST_PARALLEL_MODE",
     "transcribe_parallel_count": "TRANSCRIBE_PARALLEL_KEYS",
     "transcribe_parallel_mode": "TRANSCRIBE_PARALLEL_MODE",
+    "transcribe_race_mode": "TRANSCRIBE_RACE_MODE",
+    "transcribe_tier_wait": "TRANSCRIBE_TIER_WAIT_SEC",
     "pixverse_model": "PIXVERSE_CHAT_MODEL",
 }
 
@@ -375,13 +379,13 @@ def setting_view(key):
         text += "اختَر الدور من قسم 🎭 الدور."
         rows.append([btn("🎭 الأدوار", "r:l")])
     elif typ == "models_order":
-        text += "اختر ترتيباً جاهزاً أو اكتب ترتيبك (مثل: 4h,3.6,1,3.5):"
+        text += "اختر ترتيباً جاهزاً أو اكتب ترتيبك (مثل: he,4h,3.6,1,3.5):"
         rows.append([
-            btn("🚀 4H>3.6>1>3.5", "S:s:models_order=4h,3.6,1,3.5"),
-            btn("3.6>4H>1>3.5", "S:s:models_order=3.6,4h,1,3.5"),
+            btn("🚀 HE>4H>3.6>1>3.5", "S:s:models_order=he,4h,3.6,1,3.5"),
+            btn("⚡ 4H>3.6>1>3.5", "S:s:models_order=4h,3.6,1,3.5"),
         ])
         rows.append([
-            btn("⚡ 1>4H>3.6>3.5", "S:s:models_order=1,4h,3.6,3.5"),
+            btn("⚡ 1>HE>4H>3.6>3.5", "S:s:models_order=1,he,4h,3.6,3.5"),
             btn("✏️ ترتيب مخصص", "S:e:models_order"),
         ])
     rows.append([btn("⬅️ الإعدادات", "S:l"), btn("🏠", "p:home")])
@@ -478,7 +482,7 @@ def validate_setting(key, raw):
         valid_known = set(getattr(Config, "_ALL_MODELS", [])) | set(getattr(Config, "MODEL_ALIASES", {}).keys())
         matched = [t for t in toks if t in valid_known or t.lower() in valid_known]
         if not matched:
-            return False, "لم يتم التعرف على أي موديل. المسموح: 4h | 3.6 | 1 | 3.5 (مثل: 4h,3.6,1,3.5)"
+            return False, "لم يتم التعرف على أي موديل. المسموح: he | 4h | 3.6 | 1 | 3.5 (مثل: he,4h,3.6,1,3.5)"
         resolved = Config.resolve_models_order(toks)
         return True, ",".join(resolved)
     return False, "نوع غير مدعوم."  # pragma: no cover

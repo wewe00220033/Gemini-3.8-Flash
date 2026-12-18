@@ -433,6 +433,32 @@ def test_panel_exposes_transcribe_parallel_settings(fresh_env):
     assert bad_ok is False
 
 
+def test_panel_exposes_tiered_race_settings(fresh_env):
+    """يتحقق من إتاحة transcribe_race_mode وtranscribe_tier_wait في لوحة الإعدادات وتطبيقهما عبر /set."""
+    import config
+    import panel
+    import settings
+
+    settings.reset_cache()
+    assert "transcribe_race_mode" in panel.SET_WHITELIST
+    assert "transcribe_tier_wait" in panel.SET_WHITELIST
+    assert panel.SET_CONFIG_ATTR["transcribe_race_mode"] == "TRANSCRIBE_RACE_MODE"
+    assert panel.SET_CONFIG_ATTR["transcribe_tier_wait"] == "TRANSCRIBE_TIER_WAIT_SEC"
+
+    ok1, val1 = panel.validate_setting("transcribe_race_mode", "tiered")
+    assert ok1 is True and val1 == "tiered"
+    panel.apply_setting("transcribe_race_mode", val1)
+    assert config.Config.TRANSCRIBE_RACE_MODE == "tiered"
+
+    ok2, val2 = panel.validate_setting("transcribe_tier_wait", "20")
+    assert ok2 is True and val2 == 20
+    panel.apply_setting("transcribe_tier_wait", val2)
+    assert config.Config.TRANSCRIBE_TIER_WAIT_SEC == 20
+
+    bad_ok, _ = panel.validate_setting("transcribe_tier_wait", "999")
+    assert bad_ok is False
+
+
 def test_pixverse_account_pool_cooldown_until_reset():
     """يتحقق أن الحساب المستهلك يُستبعد حتى 00:05 UTC ثم يعود تلقائياً للتجديد اليومي."""
     from datetime import datetime, timedelta, timezone
