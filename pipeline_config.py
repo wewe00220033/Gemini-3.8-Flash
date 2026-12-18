@@ -290,6 +290,15 @@ def get(force=False):
 
 def stage_deadline_sec(stage, providers=None):
     """سقف أمان زمني أعلى للمرحلة بالثواني (ليس تقديراً لزمن الاستجابة المعتاد)."""
+    if isinstance(stage, str):
+        target_name = stage.strip()
+        cfg_cur = get() or {}
+        if providers is None:
+            providers = cfg_cur.get("providers", {})
+        stage = next(
+            (s for s in (cfg_cur.get("stages") or []) if isinstance(s, dict) and s.get("name") == target_name),
+            None,
+        )
     if not isinstance(stage, dict) or not stage.get("enabled", True):
         return 0.0
     if stage.get("timeout_s") is not None:

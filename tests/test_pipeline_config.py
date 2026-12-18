@@ -88,6 +88,10 @@ def test_real_pipeline_example_loads_and_strips_underscore_examples(fresh_env, m
     assert stages_by_name["final"]["calls"][1]["only_if_previous_failed"] is True
     assert stages_by_name["final"]["calls"][2]["only_if_previous_failed"] is True
     # مرحلة نهائية مباشرة (final سلسلة بدائل متعاقبة pixverse 120 + shelby 180 + flash 40 = 340ث + 20 هامش = 360.0ث)
+    assert pipeline_config.stage_deadline_sec(stages_by_name["final"], cfg["providers"]) == 340.0
+    assert pipeline_config.stage_deadline_sec("final", cfg["providers"]) == 340.0
+    assert pipeline_config.stage_deadline_sec("nonexistent", cfg["providers"]) == 0.0
+    assert pipeline_config.stage_deadline_sec(None, cfg["providers"]) == 0.0
     assert pipeline_config.pipeline_deadline_sec(cfg) == 360.0
 
 

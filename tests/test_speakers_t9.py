@@ -296,7 +296,7 @@ def test_deliver_passes_speakers_enabled_to_polish_fn(tmp_path, monkeypatch):
             pass
 
     sender = DummySender()
-    delivery.deliver(
+    res = delivery.deliver(
         raw_text="نص خام للتجربة",
         model="gemini-3.6-flash",
         key_name="test_key",
@@ -305,6 +305,9 @@ def test_deliver_passes_speakers_enabled_to_polish_fn(tmp_path, monkeypatch):
         polish_fn=mock_polish,
         archive_entry=False,
     )
+    t = res.get("compare_thread")
+    if t is not None:
+        t.join(timeout=5.0)
     assert captured.get("speakers_enabled") is True
 
 

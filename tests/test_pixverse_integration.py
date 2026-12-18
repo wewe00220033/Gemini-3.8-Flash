@@ -799,3 +799,66 @@ def test_deliver_direct_final_skips_prelim_flash_and_runs_pixverse(fresh_env, mo
         assert len(polish_calls) == 1, "عند تفعيل proposers يجب استدعاء التمهيدي تلقائياً"
     finally:
         delivery.reset_pipeline_cancel()
+
+
+def test_delivery_passes_full_stage_deadline_340s_and_call_timeout_120s(fresh_env, monkeypatch):
+    """منع قص مهلة المرحلة إلى 60ث: التحقق أن delivery تمرر ميزانية final الكاملة (340ث) ومهلة pixverse الكاملة (120ث)."""
+    import shutil
+    import config
+    import delivery
+    import engines
+    import pipeline_config
+    import pipeline_runner
+
+    shutil.copyfile(os.path.join(ROOT, "pipeline.example.json"), config.Config.PIPELINE_FILE)
+    monkeypatch.setenv("PIXVERSE_POLISH_CMD", '"python" "pixverse_polish.py"')
+    monkeypatch.setenv("LOCAL_POLISH_CMD", '"python" "shelby_polish.py"')
+    pipeline_config.get(force=True)
+
+    seen_stage_deadlines = []
+    seen_call_timeouts = {}
+
+    orig_run_stage = pipeline_runner.run_stage
+
+    def wrapped_run_stage(*args, **kwargs):
+        seen_stage_deadlines.append((kwargs.get("stage_name"), kwargs.get("deadline_s")))
+        return orig_run_stage(*args, **kwargs)
+
+    def fake_complete(prov, cfg, sys_p, usr_p, **opts):
+        seen_call_timeouts[prov] = opts.get("timeout_s")
+        if prov == "pixverse":
+            return engines.EngineResult(
+                "ok",
+                text="نسخة ذهبية كاملة بمهلة 120ث غير مقصوصة.",
+                provider=prov,
+                model="gpt-6.3-astra",
+                elapsed_s=0.1,
+            )
+        raise AssertionError(f"unexpected fallback call: {prov}")
+
+    monkeypatch.setattr(pipeline_runner, "run_stage", wrapped_run_stage)
+    monkeypatch.setattr(engines, "complete", fake_complete)
+    delivery.reset_pipeline_cancel()
+    try:
+        sender = _DummySender()
+        res = delivery.deliver(
+            raw_text="ده نص خام طويل شوية للتأكد أن المرحلة النهائية تستلم مهلة 340ث ومهلة فيرس 120ث كاملة.",
+            model="gemini-4-hydrogen",
+            key_name="Project 1",
+            info={},
+            sender=sender,
+            title_fn=lambda *a, **k: "فحص المهلة الكاملة",
+            archive_entry=False,
+        )
+        t = res.get("compare_thread")
+        assert t is not None
+        t.join(timeout=6.0)
+
+        assert seen_stage_deadlines, "يجب تسجيل مهلة run_stage"
+        st_name, st_dl = seen_stage_deadlines[-1]
+        assert st_name == "final"
+        assert st_dl is not None and 330.0 <= st_dl <= 340.0, f"المهلة ما زالت مقصوصة! {st_dl}"
+        assert seen_call_timeouts.get("pixverse") is not None and seen_call_timeouts["pixverse"] >= 115.0, seen_call_timeouts
+        assert res["polished"] == "نسخة ذهبية كاملة بمهلة 120ث غير مقصوصة."
+    finally:
+        delivery.reset_pipeline_cancel()

@@ -1642,8 +1642,11 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 p_sys = _inject_ctx(p_sys, "polish")
                 p_usr = raw
 
-            st_deadline = min(rem_time, pipeline_config.stage_deadline_sec(st_name, providers))
             st_cfg_to_run = dict(stage, calls=st_calls_to_run)
+            st_budget = pipeline_config.stage_deadline_sec(st_cfg_to_run, providers)
+            if st_budget <= 0:
+                st_budget = pipeline_config.stage_deadline_sec(stage, providers)
+            st_deadline = min(rem_time, st_budget) if st_budget > 0 else rem_time
             with progress_lock:
                 active_stage_info["is_final"] = (stage_idx == len(enabled_stages) - 1)
                 active_stage_info["calls_cfg"] = {
