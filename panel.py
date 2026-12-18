@@ -47,6 +47,8 @@ SET_WHITELIST = {
     "transcribe_prompt":        ("bool", None, "برومبت Transcribe-1"),
     "flash_parallel_count":     ("int", (1, 8), "سباق مفاتيح فلاش"),
     "flash_parallel_mode":      ("choice", ("random", "order"), "وضع سباق فلاش"),
+    "transcribe_parallel_count": ("int", (1, 8), "سباق مفاتيح التفريغ"),
+    "transcribe_parallel_mode":  ("choice", ("random", "order"), "وضع سباق التفريغ"),
     "pixverse_model":           ("choice", Config.PIXVERSE_CHAT_MODELS, "موديل PixVerse"),
 }
 # ممنوعة نهائياً (11 §4)
@@ -66,6 +68,8 @@ SET_CONFIG_ATTR = {
     "progress_after_seconds": "PROGRESS_AFTER_SECONDS",
     "flash_parallel_count": "TEXT_ASSIST_PARALLEL_KEYS",
     "flash_parallel_mode": "TEXT_ASSIST_PARALLEL_MODE",
+    "transcribe_parallel_count": "TRANSCRIBE_PARALLEL_KEYS",
+    "transcribe_parallel_mode": "TRANSCRIBE_PARALLEL_MODE",
     "pixverse_model": "PIXVERSE_CHAT_MODEL",
 }
 

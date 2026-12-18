@@ -557,12 +557,12 @@ def _make_delivery_tracker(job_id, base_meta):
                 if res.get("mode"):
                     fields["mode"] = res["mode"]
                 if res.get("raw") is not None:
-                    fields["text"] = str(res["raw"])[:16000]
+                    fields["text"] = str(res["raw"])[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))]
                 jobs.record(
                     job_id,
                     "sent",
                     polished=True,
-                    polished_text=str(approved_text)[:16000],
+                    polished_text=str(approved_text)[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))],
                     **fields,
                 )
 
@@ -584,12 +584,12 @@ def _make_delivery_tracker(job_id, base_meta):
                     fields = dict(base_meta)
                     fields["mode"] = res.get("mode")
                     if res.get("raw") is not None:
-                        fields["text"] = str(res["raw"])[:16000]
+                        fields["text"] = str(res["raw"])[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))]
                     jobs.record(
                         job_id,
                         "sent",
                         polished=bool(_pol),
-                        polished_text=(_pol or "")[:16000] or None,
+                        polished_text=(_pol or "")[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))] or None,
                         draft=(True if is_draft else None),
                         **fields,
                     )
@@ -661,8 +661,8 @@ def process_job(job):
         # مرحلة 3: الويب يمر بالقاموس (هدف الخام) ويُؤرشف في ALL.md مثل تليجرام — بلا تنظيم (توفير حصة flash-lite)
         text, archived, polished, meta = delivery.prepare_for_web(text, model=model, key_name=key_name, info=info)
         jobs.record(job.job_id, "sent", model=model, key=str(key_name), elapsed=info.get("elapsed"),
-                    text=text[:16000], archived=archived, polished=bool(polished),
-                    polished_text=(polished or "")[:16000] or None, source="web", **_session_fields())
+                    text=text[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))], archived=archived, polished=bool(polished),
+                    polished_text=(polished or "")[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))] or None, source="web", **_session_fields())
         STATE["processed"] += 1
         return {"text": text, "model": model, "key_name": key_name, "info": info, "archived": archived,
                 "polished": polished, "role": meta["role"], "session": meta["session"], "polish_error": meta["polish_error"]}
@@ -679,7 +679,7 @@ def process_job(job):
         polish_fn = (lambda raw, role, gl: (cached_polished, None)) if cached_polished else None
         dedup_meta = {
             "dedup_of": cached.get("job_id"),
-            "text": cached["text"][:16000],
+            "text": cached["text"][:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))],
             "model": cached.get("model"),
             "key": cached.get("key"),
             "mode": settings.delivery_mode(),
@@ -761,7 +761,7 @@ def process_job(job):
         "model": model,
         "key": str(key_name),
         "elapsed": info.get("elapsed"),
-        "text": (text or "")[:16000],
+        "text": (text or "")[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))],
         "mode": settings.delivery_mode(),
         "pinned_session": True,
         "session_id": pinned_sid,

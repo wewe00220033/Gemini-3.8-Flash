@@ -255,6 +255,12 @@ class Config:
     HEDGE_PER_MIN_SEC = float(os.environ.get("HEDGE_PER_MIN_SEC", "2"))
     HEDGE_MAX_AFTER_SEC = float(os.environ.get("HEDGE_MAX_AFTER_SEC", "40"))
     HEDGE_ALLOW_IN_TESTS = False              # الاختبارات فقط (مثل VAD_ALLOW_IN_TESTS)
+    # سباق مفاتيح التفريغ الصوتي بالتوازي (1 = متسلسل؛ 2+ = تشغيل N مفاتيح من مشاريع مختلفة معاً وأول رد ينجح يُعتمد فوراً)
+    TRANSCRIBE_PARALLEL_KEYS = max(1, min(8, int(os.environ.get("TRANSCRIBE_PARALLEL_KEYS", "2") or 2)))
+    _tpm = os.environ.get("TRANSCRIBE_PARALLEL_MODE", "random").strip().lower()
+    TRANSCRIBE_PARALLEL_MODE = _tpm if _tpm in ("random", "order") else "random"
+    del _tpm
+    TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS = False
     # حفظ القاطع على القرص حتى لا نضرب موديلاً نعلم أنه مقفول بعد إعادة التشغيل (04 §2.5)
     CIRCUIT_FILE = os.path.join(DATA_DIR, "state", "circuit.json")
     # مجموعات المشاريع: project_group صريح → وسم project → كل مفتاح مجموعة مستقلة؛ دمج تلقائي عند 429 يومي متزامن
@@ -343,7 +349,8 @@ class Config:
     PIXVERSE_DAILY_REFRESH_ENABLED = os.environ.get("PIXVERSE_DAILY_REFRESH_ENABLED", "1") not in ("0", "false", "False", "")
     SYNTH_TOTAL_BUDGET_SEC = float(os.environ.get("SYNTH_TOTAL_BUDGET_SEC", "420.0"))
     MIN_SHELBY_EXEC_SEC = float(os.environ.get("MIN_SHELBY_EXEC_SEC", "5.0"))
-    SYNTH_PROMPT_MAX_CHARS = int(os.environ.get("SYNTH_PROMPT_MAX_CHARS", "28000"))
+    SYNTH_PROMPT_MAX_CHARS = int(os.environ.get("SYNTH_PROMPT_MAX_CHARS", "200000"))
+    JOB_TEXT_MAX_CHARS = int(os.environ.get("JOB_TEXT_MAX_CHARS", "200000"))
     COMPARE_MODE = os.environ.get("COMPARE_MODE", "synthesizer").strip().lower()   # synthesizer | merged | split | off
     POLISH_FILE_THRESHOLD = 12000          # 07 §4: نص > ~3 رسائل → يُرسل كملف .md + معاينة
     PANEL_PAGE_SIZE = 5
@@ -585,7 +592,7 @@ class Config:
     AGENT_NAME = os.environ.get("AGENT_NAME", "antigravity-preview-latest")
     AGENT_TIMEOUT = int(os.environ.get("AGENT_TIMEOUT", "180"))
     AGENT_ENVIRONMENT = "remote"
-    PLAN_MAX_INPUT_CHARS = 20000
+    PLAN_MAX_INPUT_CHARS = int(os.environ.get("PLAN_MAX_INPUT_CHARS", "200000"))
     PLAN_SYNC_FOR_TESTS = False               # الاختبارات فقط: تنفيذ /plan في نفس الخيط
     FEATURE_PLAN = os.environ.get("FEATURE_PLAN", "1") not in ("0", "false", "False", "")   # 13 §5: علم ميزة
     # الويب (13 §1): rate limit بالـ IP على /api/transcribe · توكن عبر cookie HttpOnly بعد ?token= مرة واحدة

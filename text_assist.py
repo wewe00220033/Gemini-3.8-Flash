@@ -17,7 +17,6 @@ import threading
 import re
 import difflib
 import os
-import random
 import signal
 import subprocess
 import shlex
@@ -190,39 +189,9 @@ def _payload(system_text, user_text, with_thinking=True, temperature=None, think
 
 def _select_parallel_keys(keys, count, mode="random"):
     """يختار حتى count مفتاحاً بتوزيع دائري على المجموعات (مشاريع مختلفة أولاً، عشوائياً أو بالترتيب)."""
-    if count <= 0 or not keys:
-        return []
-    groups_map = {}
-    group_order = []
-    for k in keys:
-        try:
-            g = key_manager.key_group(k)
-        except Exception:
-            g = None
-        g_id = g or k.get("project_group") or k.get("project") or k.get("key") or str(len(group_order))
-        if g_id not in groups_map:
-            groups_map[g_id] = []
-            group_order.append(g_id)
-        groups_map[g_id].append(k)
-
-    if str(mode or "random").strip().lower() == "random":
-        random.shuffle(group_order)
-        for g_id in group_order:
-            random.shuffle(groups_map[g_id])
-
-    selected = []
-    while len(selected) < count:
-        progressed = False
-        for g_id in group_order:
-            bucket = groups_map[g_id]
-            if bucket:
-                selected.append(bucket.pop(0))
-                progressed = True
-                if len(selected) >= count:
-                    break
-        if not progressed:
-            break
-    return selected
+    def _km_group(k):
+        return key_manager.key_group(k)
+    return transcriber.select_parallel_keys(keys, count, mode=mode, group_fn=_km_group)
 
 
 def _call_single_key(key_entry, url, model, system_text, user_text, timeout, temperature, thinking_budget, use_search):

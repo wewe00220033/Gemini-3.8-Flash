@@ -407,6 +407,32 @@ def test_panel_exposes_flash_parallel_settings(fresh_env):
     assert bad_ok is False
 
 
+def test_panel_exposes_transcribe_parallel_settings(fresh_env):
+    """يتحقق من إتاحة transcribe_parallel_count (1..8) وtranscribe_parallel_mode في لوحة الإعدادات وتطبيقهما عبر /set."""
+    import config
+    import panel
+    import settings
+
+    settings.reset_cache()
+    assert "transcribe_parallel_count" in panel.SET_WHITELIST
+    assert "transcribe_parallel_mode" in panel.SET_WHITELIST
+    assert panel.SET_CONFIG_ATTR["transcribe_parallel_count"] == "TRANSCRIBE_PARALLEL_KEYS"
+    assert panel.SET_CONFIG_ATTR["transcribe_parallel_mode"] == "TRANSCRIBE_PARALLEL_MODE"
+
+    ok1, val1 = panel.validate_setting("transcribe_parallel_count", "3")
+    assert ok1 is True and val1 == 3
+    panel.apply_setting("transcribe_parallel_count", val1)
+    assert config.Config.TRANSCRIBE_PARALLEL_KEYS == 3
+
+    ok2, val2 = panel.validate_setting("transcribe_parallel_mode", "order")
+    assert ok2 is True and val2 == "order"
+    panel.apply_setting("transcribe_parallel_mode", val2)
+    assert config.Config.TRANSCRIBE_PARALLEL_MODE == "order"
+
+    bad_ok, _ = panel.validate_setting("transcribe_parallel_count", "99")
+    assert bad_ok is False
+
+
 def test_pixverse_account_pool_cooldown_until_reset():
     """يتحقق أن الحساب المستهلك يُستبعد حتى 00:05 UTC ثم يعود تلقائياً للتجديد اليومي."""
     from datetime import datetime, timedelta, timezone

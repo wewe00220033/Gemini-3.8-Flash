@@ -639,6 +639,25 @@ def test_synth_payload_order_and_bounds_30k():
     assert c < out.rindex("المطلوب:")
 
 
+def test_limits_raised_to_200k_and_synth_bounds():
+    """يتحقق من رفع حدود البرومبت والخطط وسجل المهام إلى 200,000 حرف وتمرير 60 ألف حرف بدون بتر."""
+    import prompts
+    from config import Config
+
+    assert Config.SYNTH_PROMPT_MAX_CHARS >= 200000
+    assert Config.PLAN_MAX_INPUT_CHARS >= 200000
+    assert Config.JOB_TEXT_MAX_CHARS >= 200000
+
+    raw_60k = ("كلمة " * 12000).strip()  # ~60,000 حرف
+    sys_text, out = prompts.compose_synthesis_prompt(raw_60k, gemini_draft="مسودة 1", shelby_draft="مسودة 2")
+    assert raw_60k in out
+    assert len(sys_text) + len(out) <= Config.SYNTH_PROMPT_MAX_CHARS
+
+    raw_210k = ("حرفية " * 36000).strip()  # > 200,000 حرف
+    sys2, out2 = prompts.compose_synthesis_prompt(raw_210k, gemini_draft="مسودة 1", shelby_draft="مسودة 2")
+    assert len(sys2) + len(out2) <= Config.SYNTH_PROMPT_MAX_CHARS
+
+
 def test_silent_failure_rule_present_and_clean_markdown():
     from prompts import _POLISH_COMMON, DEFAULT_ROLES
     # 1. H-04 صامت الفشل موجود في القاعدة 11

@@ -20,6 +20,7 @@ Failover v2 (مرحلة 2 — مواصفة 04 §2):
 import os
 import re
 import sys
+import random
 import threading
 import time
 import base64
@@ -144,7 +145,7 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None, s
 
     hedge_model = str(getattr(Config, "HEDGE_MODEL", "gemini-transcribe-1") or "")
     hs = {"call": None, "key": None, "at": None, "tried": False, "logged": False,
-          "primary": None, "failed_keys": set()}
+          "primary": None, "failed_keys": set(), "busy_groups": set()}
     if hedge_enabled() and hedge_model in models_snapshot and models_snapshot and models_snapshot[0] != hedge_model:
         hs["at"] = started + hedge_delay_sec(len(audio_bytes), duration_sec)
     wake = threading.Event()
@@ -161,7 +162,17 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None, s
         keys_h = key_manager.get_active_keys(model=hedge_model)
         if not keys_h:
             return
-        k_str, k_name = keys_h[0].get("key"), keys_h[0].get("name", "Project")
+        busy_groups = hs.get("busy_groups") or set()
+        failed_h = hs["failed_keys"]
+        chosen_h = None
+        if busy_groups:
+            chosen_h = next(
+                (k for k in keys_h if k.get("key") not in failed_h and _group_of(k) not in busy_groups),
+                None,
+            )
+        if chosen_h is None:
+            chosen_h = next((k for k in keys_h if k.get("key") not in failed_h), keys_h[0])
+        k_str, k_name = chosen_h.get("key"), chosen_h.get("name", "Project")
         p_h = _build_payload(
             b64_data, mime_type, hedge_model,
             context_text=ctx["text"] if _model_uses_ctx(hedge_model) else "",
@@ -356,15 +367,238 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None, s
 
             down_groups = set()      # مجموعات مشاريع رجّعت 503 على هذا الموديل في هذه الجولة
             hops_used = 0
+            parallel_n = _transcribe_parallel_count()
+            parallel_mode = getattr(Config, "TRANSCRIBE_PARALLEL_MODE", "random")
+            eligible = [
+                k for k in keys
+                if not (model == hedge_model and k.get("key") in hs["failed_keys"])
+            ]
 
-            for idx, key_entry in enumerate(keys):
+            def _apply_key_outcome(k_str, att_k):
+                if att_k.outcome == KEY_EXHAUSTED_DAILY:
+                    key_manager.mark_key_exhausted(k_str, model=model, daily=True)
+                    reasons[model] = "الكوتا اليومية خلصت"
+                    return True
+                if att_k.outcome == KEY_RATE_LIMITED:
+                    key_manager.mark_key_exhausted(k_str, model=model, retry_after=att_k.retry_after)
+                    reasons[model] = "تهدئة 429"
+                    return True
+                if att_k.outcome == KEY_INVALID:
+                    key_manager.mark_key_invalid(k_str, reason=att_k.detail)
+                    reasons[model] = "مفتاح مرفوض من Google"
+                    return True
+                return False
+
+            def _classify_non_key(att_m, key_name_m, group_m, fast_503_override=None):
+                nonlocal hops_used, saw_transient
+                if att_m.outcome == MODEL_SLOW:
+                    if model == "gemini-4-hydrogen":
+                        record_hydrogen_slowdown()
+                    model_circuit.pause(model, Config.MODEL_PAUSE_ON_TIMEOUT, "timeout")
+                    reasons[model] = f"بطيء (Timeout بعد {int(att_m.elapsed)} ث)"
+                    saw_transient = True
+                    return False
+                if att_m.outcome == MODEL_DOWN:
+                    saw_transient = True
+                    down_groups.add(group_m)
+                    has_alt = any(_group_of(k) not in down_groups for k in eligible)
+                    fast_503 = (
+                        float(att_m.elapsed or 0.0) <= float(getattr(Config, "MODEL_503_FAST_HOP_SEC", 3.0))
+                        if fast_503_override is None
+                        else bool(fast_503_override)
+                    )
+                    if hops_used < max_hops and has_alt and fast_503:
+                        hops_used += 1
+                        info["hops"] += 1
+                        reasons[model] = f"Google مزدحمة ({att_m.status}) — جرّبنا مشروعاً آخر"
+                        print(f"↪️ [{_short(model)}] 503 على [{key_name_m}] — قفزة {hops_used}/{max_hops} لمفتاح من مشروع آخر")
+                        return True
+                    if has_alt and not fast_503:
+                        print(f"⏭️ [{_short(model)}] 503 بطيء ({att_m.elapsed:.1f} ث) — ضغط على الموديل نفسه، بلا قفز مفاتيح")
+                    if model == "gemini-4-hydrogen" and not fast_503:
+                        record_hydrogen_slowdown()
+                    locked = model_circuit.strike_5xx(model, ladder, str(att_m.status or "5xx"))
+                    reasons[model] = f"Google مزدحمة ({att_m.status}) — مقفول {_fmt_wait(locked)}"
+                    return False
+                if att_m.outcome == MODEL_NOT_FOUND:
+                    model_circuit.pause(model, Config.MODEL_PAUSE_ON_404, "404")
+                    reasons[model] = "غير متاح لهذا المشروع (404)"
+                elif att_m.outcome == BAD_REQUEST:
+                    reasons[model] = f"رفض الطلب (400): {att_m.detail[:80]}"
+                elif att_m.outcome == BLOCKED:
+                    reasons[model] = f"رجّع رداً فارغاً/محجوباً ({att_m.detail[:60]})"
+                return False
+
+            def _network_retry_one(k_str, k_name):
+                nonlocal network_retries, last
+                if network_retries > 0:
+                    raise RuntimeError(_NETWORK_MSG)
+                network_retries += 1
+                time.sleep(1)
+                att_r = _call(model, k_str, payload, req_timeout)
+                info["attempts"] += 1
+                model_circuit.record_attempt(model, k_name, att_r.outcome, att_r.elapsed)
+                _log_attempt(model, k_name, att_r, thinking_level=model_thinking)
+                last = att_r
+                if att_r.outcome == NETWORK:
+                    raise RuntimeError(_NETWORK_MSG)
+                return att_r
+
+            while eligible:
+                available = [k for k in eligible if not (down_groups and _group_of(k) in down_groups)]
+                if not available:
+                    break
+
+                # ---- المسار الموازي: سباق N مفاتيح من مشاريع مختلفة (أول SUCCESS يكسب فوراً) ----
+                if parallel_n >= 2 and len(available) >= 2:
+                    wave = select_parallel_keys(available, min(parallel_n, len(available)), mode=parallel_mode)
+                    wave_ids = {id(ke) for ke in wave}
+                    eligible = [k for k in eligible if id(k) not in wave_ids]
+                    wave_names = ", ".join(ke.get("name", "Project") for ke in wave)
+                    print(f"🏎️ [{_short(model)}] سباق {len(wave)} مفاتيح بالتوازي ({wave_names})")
+
+                    hs["primary"] = model
+                    hs["busy_groups"] = {_group_of(ke) for ke in wave}
+                    uses_ctx = bool(ctx["text"]) and _model_uses_ctx(model)
+
+                    race_lock = threading.Lock()
+                    wave_state = {"winner": None, "done_count": 0, "results": [], "closed": False}
+
+                    def _wave_worker(k_entry):
+                        set_current_job(job_id)
+                        k_s = k_entry.get("key")
+                        k_nm = k_entry.get("name", "Project")
+                        try:
+                            att_w = _attempt(model, k_s, payload, req_timeout)
+                        except Exception as e:
+                            att_w = Attempt(NETWORK, detail=f"bg: {e}"[:100])
+                        with race_lock:
+                            if wave_state["closed"]:
+                                return
+                            wave_state["done_count"] += 1
+                            is_clean_ok = (
+                                att_w.outcome == SUCCESS
+                                and bool((att_w.text or "").strip())
+                                and not (uses_ctx and _is_echo(att_w.text, ctx["text"]))
+                            )
+                            item = (k_entry, k_s, k_nm, att_w)
+                            wave_state["results"].append(item)
+                            if is_clean_ok and wave_state["winner"] is None:
+                                wave_state["winner"] = item
+                        wake.set()
+
+                    for ke in wave:
+                        threading.Thread(target=_wave_worker, args=(ke,), daemon=True, name="tx-race").start()
+
+                    collected = []
+                    win = None
+                    try:
+                        while True:
+                            wake.clear()
+                            _hedge_check()
+                            with race_lock:
+                                win = wave_state["winner"]
+                                all_done = wave_state["done_count"] >= len(wave)
+                                if win is not None or all_done:
+                                    wave_state["closed"] = True
+                                    collected = list(wave_state["results"])
+                            if win is not None or all_done:
+                                break
+                            now = time.time()
+                            if hs["at"] is not None and model != hedge_model and not hs["tried"] and now >= hs["at"]:
+                                _hedge_start()
+                                continue
+                            w = (
+                                0.25
+                                if (hs["tried"] or hs["at"] is None or model == hedge_model)
+                                else max(0.05, min(0.25, hs["at"] - now))
+                            )
+                            wake.wait(w)
+                    finally:
+                        hs["busy_groups"] = set()
+                        with race_lock:
+                            wave_state["closed"] = True
+
+                    for _ke, _ks, _kn, att_w in collected:
+                        info["attempts"] += 1
+                        model_circuit.record_attempt(model, _kn, att_w.outcome, att_w.elapsed)
+                        _log_attempt(model, _kn, att_w, thinking_level=model_thinking)
+                        last = att_w
+                        _apply_key_outcome(_ks, att_w)
+
+                    if win is not None:
+                        _wke, wks, wkn, watt = win
+                        return _done(watt, model, wks, wkn, thinking_level=model_thinking)
+
+                    if uses_ctx:
+                        ctx_cand = next(
+                            (
+                                (_ke, _ks, _kn, att_w)
+                                for _ke, _ks, _kn, att_w in collected
+                                if att_w.outcome in (SUCCESS, BAD_REQUEST, BLOCKED)
+                                and not (att_w.outcome == BAD_REQUEST and _is_token_limit_error(att_w.detail))
+                            ),
+                            None,
+                        )
+                        if ctx_cand is not None:
+                            _cke, _cks, _ckn, _catt = ctx_cand
+                            att_r = _context_retry(model, _cks, _ckn, _catt, req_timeout, thinking_level=model_thinking)
+                            last = last_holder[0] or att_r
+                            if att_r.outcome == SUCCESS:
+                                return _done(att_r, model, _cks, _ckn, thinking_level=model_thinking)
+                            if _apply_key_outcome(_cks, att_r):
+                                continue
+                            if not _classify_non_key(att_r, _ckn, _group_of(_cke)):
+                                break
+                            continue
+
+                    non_key = [(ke, ks, kn, att_w) for ke, ks, kn, att_w in collected if att_w.outcome not in KEY_OUTCOMES]
+                    if not non_key:
+                        continue
+
+                    if all(att_w.outcome == NETWORK for _, _, _, att_w in non_key):
+                        _nke, _nks, _nkn, _ = non_key[0]
+                        att_r = _network_retry_one(_nks, _nkn)
+                        if uses_ctx and att_r.outcome in (SUCCESS, BAD_REQUEST, BLOCKED):
+                            att_r = _context_retry(model, _nks, _nkn, att_r, req_timeout, thinking_level=model_thinking)
+                            last = last_holder[0] or att_r
+                        if att_r.outcome == SUCCESS:
+                            return _done(att_r, model, _nks, _nkn, thinking_level=model_thinking)
+                        if _apply_key_outcome(_nks, att_r):
+                            continue
+                        if not _classify_non_key(att_r, _nkn, _group_of(_nke)):
+                            break
+                        continue
+
+                    slow_items = [x for x in non_key if x[3].outcome == MODEL_SLOW]
+                    down_items = [x for x in non_key if x[3].outcome == MODEL_DOWN]
+                    if slow_items:
+                        _ske, _sks, _skn, _satt = max(slow_items, key=lambda x: float(x[3].elapsed or 0.0))
+                        _classify_non_key(_satt, _skn, _group_of(_ske))
+                        break
+                    if down_items:
+                        for _dke, _, _, _ in down_items:
+                            down_groups.add(_group_of(_dke))
+                        fast_503_ok = all(
+                            float(x[3].elapsed or 0.0) <= float(getattr(Config, "MODEL_503_FAST_HOP_SEC", 3.0))
+                            for x in down_items
+                        )
+                        _dke, _dks, _dkn, _datt = max(down_items, key=lambda x: float(x[3].elapsed or 0.0))
+                        if _classify_non_key(_datt, _dkn, _group_of(_dke), fast_503_override=fast_503_ok):
+                            continue
+                        break
+                    other_cand = next((x for x in non_key if x[3].outcome != NETWORK), non_key[0])
+                    _oke, _oks, _okn, _oatt = other_cand
+                    if not _classify_non_key(_oatt, _okn, _group_of(_oke)):
+                        break
+                    continue
+
+                # ---- المسار المتسلسل الافتراضي (مفتاح واحد أو بقية مفاتيح أقل من 2) ----
+                key_entry = available[0]
+                eligible = [k for k in eligible if id(k) != id(key_entry)]
                 key_str = key_entry.get("key")
                 key_name = key_entry.get("name", "Project")
                 group = _group_of(key_entry)
-                if model == hedge_model and key_str in hs["failed_keys"]:
-                    continue
-                if down_groups and group in down_groups:
-                    continue         # شقيق في مشروع رجّع 503 الآن — بلا فايدة (نفس الحمل)
 
                 att = _call(model, key_str, payload, req_timeout)
                 info["attempts"] += 1
@@ -374,18 +608,7 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None, s
 
                 # ---- مشكلة شبكة من عندنا: لا تلمس أي حالة، أعد مرة واحدة ثم ارفع ----
                 if att.outcome == NETWORK:
-                    if network_retries > 0:
-                        raise RuntimeError(_NETWORK_MSG)
-                    network_retries += 1
-                    time.sleep(1)
-                    att = _call(model, key_str, payload, req_timeout)
-                    info["attempts"] += 1
-                    model_circuit.record_attempt(model, key_name, att.outcome, att.elapsed)
-                    _log_attempt(model, key_name, att, thinking_level=model_thinking)
-                    last = att
-                    if att.outcome == NETWORK:
-                        raise RuntimeError(_NETWORK_MSG)
-                    # لو الإعادة رجّعت نوع تاني من الخطأ نكمّل بالتصنيف الجديد أدناه
+                    att = _network_retry_one(key_str, key_name)
 
                 uses_ctx = bool(ctx["text"]) and _model_uses_ctx(model)
                 if uses_ctx and att.outcome in (SUCCESS, BAD_REQUEST, BLOCKED):
@@ -395,54 +618,11 @@ def _transcribe_ex_impl(audio_bytes, mime_type="audio/mp4", duration_sec=None, s
                 if att.outcome == SUCCESS:
                     return _done(att, model, key_str, key_name, thinking_level=model_thinking)
 
-                # ---- مشكلة مفتاح: جرّب المفتاح التالي لنفس الموديل ----
-                if att.outcome == KEY_EXHAUSTED_DAILY:
-                    key_manager.mark_key_exhausted(key_str, model=model, daily=True)
-                    reasons[model] = "الكوتا اليومية خلصت"
-                    continue
-                if att.outcome == KEY_RATE_LIMITED:
-                    key_manager.mark_key_exhausted(key_str, model=model, retry_after=att.retry_after)
-                    reasons[model] = "تهدئة 429"
-                    continue
-                if att.outcome == KEY_INVALID:
-                    key_manager.mark_key_invalid(key_str, reason=att.detail)
-                    reasons[model] = "مفتاح مرفوض من Google"
+                if _apply_key_outcome(key_str, att):
                     continue
 
-                # ---- مشكلة موديل أو طلب: اخرج من حلقة المفاتيح فوراً → الموديل التالي ----
-                if att.outcome == MODEL_SLOW:
-                    if model == "gemini-4-hydrogen":
-                        record_hydrogen_slowdown()
-                    model_circuit.pause(model, Config.MODEL_PAUSE_ON_TIMEOUT, "timeout")
-                    reasons[model] = f"بطيء (Timeout بعد {int(att.elapsed)} ث)"
-                    saw_transient = True
-                elif att.outcome == MODEL_DOWN:
-                    saw_transient = True
-                    down_groups.add(group)
-                    # 04 §2.1: قبل قفل الموديل جرّب مفتاحاً من مشروع مختلف فقط إذا كان 503 سريعاً (≤ MODEL_503_FAST_HOP_SEC)
-                    has_alt = any(_group_of(k) not in down_groups for k in keys[idx + 1:])
-                    fast_503 = float(att.elapsed or 0.0) <= float(getattr(Config, "MODEL_503_FAST_HOP_SEC", 3.0))
-                    if hops_used < max_hops and has_alt and fast_503:
-                        hops_used += 1
-                        info["hops"] += 1
-                        reasons[model] = f"Google مزدحمة ({att.status}) — جرّبنا مشروعاً آخر"
-                        print(f"↪️ [{_short(model)}] 503 على [{key_name}] — قفزة {hops_used}/{max_hops} لمفتاح من مشروع آخر")
-                        continue
-                    if has_alt and not fast_503:
-                        print(f"⏭️ [{_short(model)}] 503 بطيء ({att.elapsed:.1f} ث) — ضغط على الموديل نفسه، بلا قفز مفاتيح")
-                    if model == "gemini-4-hydrogen" and not fast_503:
-                        record_hydrogen_slowdown()
-                    # 04 §2.2: كل المشاريع المتاحة (حتى الحد) 503 → قفل متدرج 20/45/90/180
-                    locked = model_circuit.strike_5xx(model, ladder, str(att.status or "5xx"))
-                    reasons[model] = f"Google مزدحمة ({att.status}) — مقفول {_fmt_wait(locked)}"
-                elif att.outcome == MODEL_NOT_FOUND:
-                    model_circuit.pause(model, Config.MODEL_PAUSE_ON_404, "404")
-                    reasons[model] = "غير متاح لهذا المشروع (404)"
-                elif att.outcome == BAD_REQUEST:
-                    reasons[model] = f"رفض الطلب (400): {att.detail[:80]}"
-                elif att.outcome == BLOCKED:
-                    reasons[model] = f"رجّع رداً فارغاً/محجوباً ({att.detail[:60]})"
-                break  # أي حالة من اللي فوق (أو غير متوقعة): لا تحرق مفاتيح تانية
+                if not _classify_non_key(att, key_name, group):
+                    break  # أي حالة نموذج/طلب غير قابلة للقفز: لا تحرق مفاتيح تانية
 
         # نهاية جولة: هل يستحق الأمر جولة تانية؟ (04 §2.3 — انتظار ذكي داخل الميزانية)
         if not saw_transient or rnd == rounds - 1:
@@ -474,6 +654,52 @@ def _group_of(key_entry):
     if fn is None:
         return "key:" + str(key_entry.get("key"))
     return fn(key_entry)
+
+
+def _transcribe_parallel_count():
+    """عدد المفاتيح المتسابقَة بالتوازي لتفريغ الصوت (1 = متسلسل، معزول داخل الاختبارات)."""
+    in_pytest = ("PYTEST_CURRENT_TEST" in os.environ) or ("pytest" in sys.modules)
+    if in_pytest and not getattr(Config, "TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS", False):
+        return 1
+    return max(1, min(8, int(getattr(Config, "TRANSCRIBE_PARALLEL_KEYS", 2) or 1)))
+
+
+def select_parallel_keys(keys, count, mode="random", group_fn=None):
+    """يختار حتى count مفتاحاً بتوزيع دائري على المجموعات (مشاريع مختلفة أولاً، عشوائياً أو بالترتيب)."""
+    if count <= 0 or not keys:
+        return []
+    gfn = group_fn or _group_of
+    groups_map = {}
+    group_order = []
+    for k in keys:
+        try:
+            g = gfn(k)
+        except Exception:
+            g = None
+        g_id = g or k.get("project_group") or k.get("project") or k.get("key") or str(len(group_order))
+        if g_id not in groups_map:
+            groups_map[g_id] = []
+            group_order.append(g_id)
+        groups_map[g_id].append(k)
+
+    if str(mode or "random").strip().lower() == "random":
+        random.shuffle(group_order)
+        for g_id in group_order:
+            random.shuffle(groups_map[g_id])
+
+    selected = []
+    while len(selected) < count:
+        progressed = False
+        for g_id in group_order:
+            bucket = groups_map[g_id]
+            if bucket:
+                selected.append(bucket.pop(0))
+                progressed = True
+                if len(selected) >= count:
+                    break
+        if not progressed:
+            break
+    return selected
 
 
 def _smart_wait(rnd, started, budget, models=None):

@@ -374,7 +374,7 @@ def compose_synthesis_prompt(raw_text, gemini_draft=None, shelby_draft=None, rol
         f"تنبيه قاطع: لا تُخرج سطر #topic في ناتجك نهائياً."
     )
 
-    max_chars = max_chars or getattr(Config, "SYNTH_PROMPT_MAX_CHARS", 28000)
+    max_chars = max_chars or getattr(Config, "SYNTH_PROMPT_MAX_CHARS", 200000)
     raw = str(raw_text or "").strip()
     if 0 < len(raw.split()) < int(getattr(Config, "SHORT_VOICE_WORDS", 45) or 45):
         sys_text += "\nتوجيه النص القصير (< 45 كلمة): نظّم النص ببساطة في سطر أو سطرين دون إضافة خريطة ذهنية."
@@ -523,7 +523,7 @@ def compose_polish_multi_prompt(raw_text, drafts, role_id="general", roles=None,
         f"تنبيه قاطع: لا تُخرج سطر #topic في ناتجك نهائياً."
     )
 
-    max_chars = max_chars or getattr(Config, "SYNTH_PROMPT_MAX_CHARS", 28000)
+    max_chars = max_chars or getattr(Config, "SYNTH_PROMPT_MAX_CHARS", 200000)
     raw = str(raw_text or "").strip()
     if 0 < len(raw.split()) < int(getattr(Config, "SHORT_VOICE_WORDS", 45) or 45):
         sys_text += "\nتوجيه النص القصير (< 45 كلمة): نظّم النص ببساطة في سطر أو سطرين دون إضافة خريطة ذهنية."

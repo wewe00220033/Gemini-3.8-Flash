@@ -740,3 +740,115 @@ def test_session_id_pinning_and_slowdown_timestamp_guard(engine, monkeypatch):
     assert engine._is_hydrogen_slow() is False
 
 
+def test_transcribe_parallel_keys_wins_on_503_and_timeout_distinct_groups(engine, monkeypatch):
+    """سباق مفتاحين للتفريغ: ينتقي مجموعتين مختلفتين، ولو الأول رجّع 503 أو علّق الثاني يكسب فوراً بلا قفل الموديل."""
+    import threading
+    import time as _t
+
+    k_a1 = VALID_A
+    k_a2 = "AIzaSy" + "C" * 33
+    k_b = VALID_B
+    engine.key_manager.add_key(k_a1, "P1a")
+    engine.key_manager.add_key(k_a2, "P1b")
+    engine.key_manager.add_key(k_b, "P2")
+    engine.key_manager.set_project_group("P1a", "G1")
+    engine.key_manager.set_project_group("P1b", "G1")
+    engine.key_manager.set_project_group("P2", "G2")
+
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_KEYS", 2, raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_MODE", "order", raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS", True, raising=False)
+
+    seen_wave = []
+    lk = threading.Lock()
+    a1_started = threading.Event()
+
+    def handler(c):
+        k = _key_of(c)
+        with lk:
+            seen_wave.append(k)
+        if k == k_a1:
+            a1_started.set()
+            _t.sleep(0.05)
+            return _err(503, "busy", "UNAVAILABLE")
+        a1_started.wait(timeout=1.0)
+        return ok_text("تفريغ فوري من المشروع التاني")
+
+    _install_post(monkeypatch, engine, handler)
+    text, model, key_name, info = engine.transcribe_audio_bytes_ex(b"abc")
+    assert text == "تفريغ فوري من المشروع التاني"
+    assert model == M1
+    assert key_name == "P2"
+    assert set(seen_wave) == {k_a1, k_b}
+    assert engine.model_circuit.remaining(M1) == 0
+    assert info["attempts"] >= 1
+
+
+def test_transcribe_parallel_keys_all_503_charges_single_strike_and_fails_over(engine, monkeypatch):
+    """عند فشل جميع مفاتيح الموجة بـ 503 بطيء، تُحسب ضربة واحدة فقط للموديل وينتقل فوراً للاحتياطي."""
+    import time as _t
+
+    engine.key_manager.add_key(VALID_A, "P1")
+    engine.key_manager.add_key(VALID_B, "P2")
+    engine.key_manager.set_project_group("P1", "G1")
+    engine.key_manager.set_project_group("P2", "G2")
+
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_KEYS", 2, raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_MODE", "order", raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS", True, raising=False)
+    monkeypatch.setattr(engine.Config, "MODEL_503_FAST_HOP_SEC", 0.01, raising=False)
+
+    def handler(c):
+        if M1 in c["url"]:
+            _t.sleep(0.03)
+            return _err(503, "overloaded", "UNAVAILABLE")
+        return ok_text("نجح البديل السريع")
+
+    _install_post(monkeypatch, engine, handler)
+    text, model, _kname, _info = engine.transcribe_audio_bytes_ex(b"abc")
+    assert text == "نجح البديل السريع"
+    assert model == M2
+    assert engine.model_circuit.strikes(M1) == 1
+    assert engine.model_circuit.remaining(M1) > 0
+
+
+def test_transcribe_parallel_keys_scalable_n3(engine, monkeypatch):
+    """مرونة التوسيع إلى 3 مفاتيح بالتوازي عبر 3 مجموعات مشاريع مختلفة."""
+    import threading
+    import time as _t
+
+    k1 = VALID_A
+    k2 = VALID_B
+    k3 = "AIzaSy" + "D" * 33
+    k4 = "AIzaSy" + "E" * 33
+    engine.key_manager.add_key(k1, "P1a")
+    engine.key_manager.add_key(k4, "P1b")
+    engine.key_manager.add_key(k2, "P2")
+    engine.key_manager.add_key(k3, "P3")
+    engine.key_manager.set_project_group("P1a", "G1")
+    engine.key_manager.set_project_group("P1b", "G1")
+    engine.key_manager.set_project_group("P2", "G2")
+    engine.key_manager.set_project_group("P3", "G3")
+
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_KEYS", 3, raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_MODE", "random", raising=False)
+    monkeypatch.setattr(engine.Config, "TRANSCRIBE_PARALLEL_ALLOW_IN_TESTS", True, raising=False)
+
+    barrier = threading.Barrier(3, timeout=1.5)
+    seen = []
+    lk = threading.Lock()
+
+    def handler(c):
+        with lk:
+            seen.append(_key_of(c))
+        barrier.wait()
+        return ok_text("نجح السباق الثلاثي")
+
+    _install_post(monkeypatch, engine, handler)
+    text, model, _kname, _info = engine.transcribe_audio_bytes_ex(b"abc")
+    _t.sleep(0.03)
+    assert text == "نجح السباق الثلاثي" and model == M1
+    assert len(seen) == 3
+    assert len(set(seen)) == 3
+
+

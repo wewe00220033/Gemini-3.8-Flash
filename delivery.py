@@ -1055,7 +1055,7 @@ def _deliver_shelby_rescue(raw, model, role_id, gl, l2, reason, mode, footer_htm
             extra_f.pop("polished_text", None)
             extra_f.pop("draft", None)
             if "text" in extra_f and extra_f["text"] is not None:
-                extra_f["text"] = str(extra_f["text"])[:16000]
+                extra_f["text"] = str(extra_f["text"])[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))]
             jobs.record(job_id, "sent", polished=False, **extra_f)
         else:
             jobs.record(job_id, "failed", error=f"send failed (archived — /last): {err_txt}"[:200])
@@ -1970,7 +1970,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                     extra_f.pop("polished_text", None)
                     extra_f.pop("draft", None)
                     if "text" in extra_f and extra_f["text"] is not None:
-                        extra_f["text"] = str(extra_f["text"])[:16000]
+                        extra_f["text"] = str(extra_f["text"])[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))]
                     if raw_mid is not None:
                         jobs.record(job_id, "sent", polished=False, **extra_f)
                     else:
@@ -2653,7 +2653,7 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                         extra_fields.pop("polished_text", None)
                         extra_fields.pop("draft", None)
                         if "text" in extra_fields and extra_fields["text"] is not None:
-                            extra_fields["text"] = str(extra_fields["text"])[:16000]
+                            extra_fields["text"] = str(extra_fields["text"])[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))]
                         if is_golden:
                             extra_fields["synth_golden"] = True
                             if synth_elapsed is not None:
@@ -2662,7 +2662,7 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                             job_id,
                             "sent",
                             polished=True,
-                            polished_text=str(approved_text)[:16000],
+                            polished_text=str(approved_text)[:int(getattr(Config, "JOB_TEXT_MAX_CHARS", 200000))],
                             **extra_fields,
                         )
                         result["_synth_recorded"] = True
