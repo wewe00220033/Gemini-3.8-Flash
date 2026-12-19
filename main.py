@@ -600,6 +600,15 @@ def main():
         rt.start_watchdog()
         rt.start_pixverse_refresh()
         rt.start_model_watcher()
+        try:
+            _dg_min = max(1, int(getattr(Config, "MEMORY_DIGEST_INTERVAL_MIN", 30) or 30))
+            _dg_models = ", ".join(getattr(Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2")))
+            _dg_mode = getattr(Config, "MEMORY_DIGEST_MODEL_MODE", "order")
+            _dg_to = int(getattr(Config, "MEMORY_DIGEST_TIMEOUT_SEC", 180.0) or 180)
+            _dg_pv = "مفعّل" if getattr(Config, "PIXVERSE_POLISH_CMD", "") else "غير مهيأ"
+            print(f"🧭 معالج الذاكرة (PixVerse فقط — {_dg_pv}): كل {_dg_min} د ({_dg_models} · {_dg_mode} · مهلة {_dg_to}ث)")
+        except Exception:
+            pass
         time.sleep(1.5)
         _startup_ping(bot_token, chat_id, web_error=web_error, web_token=(web_token if web_token_mode == "generated" else None),
                       web_open=(web_token_mode == "open"))

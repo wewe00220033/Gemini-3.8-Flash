@@ -589,7 +589,7 @@ def _format_brief_provider_label(prov: str, model: str) -> str:
     return f"{icon} {label}{m_txt}"
 
 
-def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn=None):
+def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn=None, on_progress=None):
     """
     يشغّل سلسلة الرسالة التالتة بنفس ترتيب السبك:
       1) PixVerse (مهلة 180ث افتراضياً — AGENT_BRIEF_PIXVERSE_TIMEOUT)
@@ -600,7 +600,15 @@ def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn
     import time
     import guards
 
+    def _emit(msg: str):
+        if on_progress is not None:
+            try:
+                on_progress(msg)
+            except Exception:
+                pass
+
     if generate_fn is not None:
+        _emit("⏳ جاري تجهيز الرسالة التالتة...")
         t0 = time.monotonic()
         try:
             ans, err = _call_llm(system_prompt, user_prompt, generate_fn=generate_fn, use_search=False)
@@ -627,6 +635,7 @@ def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn
     if pv_cmd and _remaining() >= 5.0:
         pv_model = str(getattr(Config, "PIXVERSE_CHAT_MODEL", "gpt-6.3-astra") or "gpt-6.3-astra").strip()
         pv_timeout = min(float(getattr(Config, "AGENT_BRIEF_PIXVERSE_TIMEOUT", 180.0) or 180.0), _remaining())
+        _emit(f"⏳ جاري تجهيز الرسالة التالتة بـ 🎬 PixVerse ({pv_model} · مهلة {int(pv_timeout)}ث)...")
         try:
             res = engines.LocalCliDriver().complete(
                 "pixverse",
@@ -645,6 +654,8 @@ def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn
     sh_cmd = str(getattr(Config, "LOCAL_POLISH_CMD", "") or "").strip()
     if sh_cmd and _remaining() >= 5.0:
         sh_timeout = min(float(getattr(Config, "LOCAL_POLISH_TIMEOUT", 180.0) or 180.0), _remaining())
+        prefix = f"تعذر {skipped[-1]} — " if skipped else ""
+        _emit(f"⏳ {prefix}جاري تجهيز الرسالة التالتة بـ 🦙 شلبي (مهلة {int(sh_timeout)}ث)...")
         try:
             res = engines.LocalCliDriver().complete(
                 "shelby",
@@ -663,6 +674,8 @@ def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn
     if _remaining() >= 3.0:
         fl_model = str(getattr(Config, "TEXT_ASSIST_MODEL", "gemini-3.5-flash-lite") or "gemini-3.5-flash-lite")
         fl_timeout = min(float(getattr(Config, "TEXT_ASSIST_TIMEOUT", 40.0) or 40.0), _remaining())
+        prefix = f"تعذر {skipped[-1]} — " if skipped else ""
+        _emit(f"⏳ {prefix}جاري تجهيز الرسالة التالتة بـ ⚡ فلاش ({fl_model} · مهلة {int(fl_timeout)}ث)...")
         try:
             res = engines.GeminiApiDriver().complete(
                 "flash_lite",
@@ -689,6 +702,7 @@ def build_agent_brief(
     generate_fn=None,
     use_llm: bool = True,
     record_review: bool = True,
+    on_progress=None,
 ) -> dict:
     """
     يبني الرسالة التالتة الجاهزة للنسخ للوكيل الخارجي (لا تُرسل تلقائياً أبداً لأي وكيل خارجي).
@@ -738,7 +752,7 @@ def build_agent_brief(
     skipped = []
     if use_llm:
         try:
-            chain_res = _call_agent_brief_chain(SYSTEM_AGENT_BRIEF, user_payload, generate_fn=generate_fn)
+            chain_res = _call_agent_brief_chain(SYSTEM_AGENT_BRIEF, user_payload, generate_fn=generate_fn, on_progress=on_progress)
             skipped = list(chain_res.get("skipped") or [])
             elapsed_s = float(chain_res.get("elapsed_s") or 0.0)
             if chain_res.get("text"):
@@ -789,10 +803,13 @@ def build_agent_brief(
     if unexpected:
         footer_notes.append(f"⚠️ مراجعة أرقام/مصطلحات مستحدثة: {', '.join(unexpected[:6])}")
 
-    final_out = brief_text + ("\n\n" + "\n".join(footer_notes) if footer_notes else "")
+    footer_text = "\n".join(footer_notes)
+    final_out = brief_text + ("\n\n" + footer_text if footer_text else "")
     return {
         "ok": True,
         "text": final_out.strip(),
+        "copy_text": brief_text.strip(),
+        "footer": footer_text.strip(),
         "warnings": unexpected,
         "new_glossary": new_gl,
         "new_suggestions": new_sg,
@@ -803,6 +820,17 @@ def build_agent_brief(
         "skipped": skipped,
         "hits": len(hits),
     }
+
+
+def _agent_brief_html(copy_text: str, footer_text: str = "") -> str:
+    """
+    ينسّق الرسالة التالتة بحيث يكون نص الرسالة الجاهز للوكيل وحده داخل كتلة <pre> (زر copy بنقرة واحدة)،
+    بينما عنوان الرسالة واسم المزود/الموديل/الثواني وملاحظات المراجعة كلها خارج كتلة النسخ!
+    """
+    body = f"<b>🧭 تجهيز للوكيل</b>\n<pre>{html.escape(str(copy_text or '').strip())}</pre>"
+    if footer_text and footer_text.strip():
+        body += f"\n{html.escape(footer_text.strip())}"
+    return body
 
 
 def send_agent_brief(
@@ -816,18 +844,37 @@ def send_agent_brief(
     generate_fn=None,
     use_llm: bool = True,
 ):
-    """يرسل الرسالة التالتة (🧭 تجهيز للوكيل) للمالك على تليجرام — مستقلة عن SMART_PARTNER_ENABLED."""
+    """يرسل الرسالة التالتة (🧭 تجهيز للوكيل) مع رسالة انتظار حية بالمهلة وتحديث حي وكتلة نسخ منفصلة <pre>."""
     if not getattr(Config, "AGENT_BRIEF_ENABLED", True) or sender is None:
         return None
+
+    wait_mid = None
+    can_edit = getattr(sender, "edit_text", None) is not None
+
+    def _on_progress(msg: str):
+        nonlocal wait_mid
+        wait_html = f"<b>{html.escape(msg)}</b>"
+        if wait_mid is None:
+            try:
+                wait_mid = sender.send_text(wait_html, reply_to_id, "HTML")
+            except Exception:
+                wait_mid = None
+        elif can_edit:
+            try:
+                sender.edit_text(wait_mid, wait_html, "HTML")
+            except Exception:
+                pass
+
     res = build_agent_brief(
         raw_text,
         polished_text,
         entry_id=entry_id,
         generate_fn=generate_fn,
         use_llm=use_llm,
+        on_progress=_on_progress,
     )
     if not res.get("ok") or not res.get("text"):
-        return None
+        return wait_mid
     if res.get("used_llm"):
         logger.info(
             "🧭 [AGENT_BRIEF] %s (%s) في %.1fث (مراجعة: %d مصطلح · %d اقتراح%s)",
@@ -838,5 +885,14 @@ def send_agent_brief(
             int(res.get("new_suggestions") or 0),
             f" · تخطي: {', '.join(res.get('skipped') or [])}" if res.get("skipped") else "",
         )
-    body_html = f"<b>🧭 تجهيز للوكيل (نسخ يدوي)</b>\n{html.escape(res['text'])}"
+    copy_part = res.get("copy_text") or res.get("text")
+    footer_part = res.get("footer") or ""
+    body_html = _agent_brief_html(copy_part, footer_part)
+    limit = int(getattr(Config, "TELEGRAM_MAX_MSG", 4000) or 4000) - 50
+    if wait_mid is not None and can_edit and len(body_html) <= limit:
+        try:
+            if sender.edit_text(wait_mid, body_html, "HTML"):
+                return wait_mid
+        except Exception:
+            pass
     return _send_smart_html(sender, body_html, reply_to_id)

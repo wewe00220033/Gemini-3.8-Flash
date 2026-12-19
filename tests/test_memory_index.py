@@ -422,6 +422,57 @@ def test_agent_brief_chain_pixverse_180_shelby_flash_with_proof(tmp_path, monkey
     assert res3["provider"] == "flash_lite" and "RuntimeError" in res3["text"]
 
 
+def test_send_agent_brief_live_waiting_180_and_clean_copy_block(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    import engines
+
+    monkeypatch.setattr(config.Config, "PIXVERSE_POLISH_CMD", "pixverse_fake")
+    monkeypatch.setattr(config.Config, "LOCAL_POLISH_CMD", "shelby_fake")
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_PIXVERSE_TIMEOUT", 180.0)
+    monkeypatch.setattr(config.Config, "PIXVERSE_CHAT_MODEL", "gpt-6.3-astra")
+
+    class _Sender:
+        def __init__(self):
+            self.sent = []
+            self.edited = []
+        def send_text(self, text, reply_to_id=None, parse_mode="HTML"):
+            self.sent.append(text)
+            return len(self.sent)
+        def edit_text(self, message_id, text, parse_mode="HTML"):
+            self.edited.append((message_id, text))
+            return True
+
+    def _pv_ok(self, prov_name, prov_cfg, sys_p, usr_p, **opts):
+        return engines.EngineResult(
+            "ok",
+            text="السياق: بوت تليجرام\n\nالرسالة للوكيل: نفّذ المطلوب.",
+            provider="pixverse",
+            model="gpt-6.3-astra",
+            elapsed_s=12.3,
+        )
+
+    monkeypatch.setattr(engines.LocalCliDriver, "complete", _pv_ok)
+    sender = _Sender()
+    mid = assistant.send_agent_brief(
+        chat_id="1",
+        entry_id="v_copy_1",
+        raw_text="نفّذ المطلوب",
+        sender=sender,
+        reply_to_id=50,
+    )
+    assert mid == 1
+    assert len(sender.sent) == 1
+    assert "مهلة 180ث" in sender.sent[0] and "gpt-6.3-astra" in sender.sent[0]
+    final_html = sender.edited[-1][1]
+    assert "<pre>" in final_html and "</pre>" in final_html
+    inside_pre = final_html.split("<pre>", 1)[1].split("</pre>", 1)[0]
+    outside_pre = final_html.split("</pre>", 1)[1]
+    # نص النسخ نقي تماماً، واسم المزود/الموديل/الثواني خارجه فقط!
+    assert "نفّذ المطلوب" in inside_pre
+    assert "PixVerse" not in inside_pre and "12.3ث" not in inside_pre and "⚡" not in inside_pre
+    assert "PixVerse" in outside_pre and "gpt-6.3-astra" in outside_pre and "12.3ث" in outside_pre
+
+
 def test_pixverse_only_digest_rotation_noop_and_retry_proof(tmp_path, monkeypatch):
     mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))
