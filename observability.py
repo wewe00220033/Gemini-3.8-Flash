@@ -409,6 +409,12 @@ def doctor_report(bot_state=None, queue=None, watchdog=None, now=None, check_tel
         try:
             import memory_index
             fts_info = " · FTS5 متاح" if memory_index.check_fts5() else " · بحث نصي بديل"
+            dlog = memory_index.read_digest_log()
+            if dlog:
+                last_d = dlog[-1]
+                ok_cnt = sum(1 for r in dlog if r.get("status") in ("applied", "noop"))
+                ref_cnt = sum(1 for r in dlog if r.get("status") == "refusal")
+                fts_info += f" · digest({ok_cnt}✓/{ref_cnt}رفض · آخر: {last_d.get('model','?')} {last_d.get('elapsed_s','?')}ث)"
         except Exception:
             fts_info = ""
         return OK, f"الكتابة سليمة · events={'نعم' if ev_ok else 'لا'} · index={'نعم' if idx_ok else 'لا'}{fts_info}"

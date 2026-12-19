@@ -12,9 +12,12 @@
 
 import html
 import inspect
+import logging
 import re
 import threading
 from datetime import datetime
+
+logger = logging.getLogger("assistant")
 
 from config import Config
 import clock
@@ -572,6 +575,112 @@ def _fallback_agent_brief(raw_text: str, polished_text: str, hits: list) -> str:
     return "\n".join(lines).strip()
 
 
+def _format_brief_provider_label(prov: str, model: str) -> str:
+    pl = str(prov or "").lower()
+    if "pixverse" in pl:
+        icon, label = "🎬", "PixVerse"
+    elif "shelby" in pl:
+        icon, label = "🦙", "شلبي"
+    elif "flash" in pl or "gemini" in pl:
+        icon, label = "⚡", "فلاش"
+    else:
+        icon, label = "🤖", prov or "مخصص"
+    m_txt = f" · {model}" if model and model != prov else ""
+    return f"{icon} {label}{m_txt}"
+
+
+def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn=None):
+    """
+    يشغّل سلسلة الرسالة التالتة بنفس ترتيب السبك:
+      1) PixVerse (مهلة 180ث افتراضياً — AGENT_BRIEF_PIXVERSE_TIMEOUT)
+      2) شلبي (shelby)
+      3) فلاش (flash_lite)
+    يرجع dict: {text, provider, model, elapsed_s, skipped}.
+    """
+    import time
+    import guards
+
+    if generate_fn is not None:
+        t0 = time.monotonic()
+        try:
+            ans, err = _call_llm(system_prompt, user_prompt, generate_fn=generate_fn, use_search=False)
+        except Exception as e:
+            import logkit
+            return {"text": "", "provider": "custom", "model": "custom", "elapsed_s": time.monotonic() - t0, "skipped": [f"custom: {logkit.redact(str(e))[:45]}"]}
+        el = time.monotonic() - t0
+        if ans and not guards.is_refusal_text(ans):
+            return {"text": str(ans).strip(), "provider": "custom", "model": "custom", "elapsed_s": el, "skipped": []}
+        return {"text": "", "provider": "custom", "model": "custom", "elapsed_s": el, "skipped": [f"custom: {err or 'refusal/empty'}"]}
+
+    import importlib
+    engines = importlib.import_module("engines")
+
+    deadline_s = float(getattr(Config, "AGENT_BRIEF_CHAIN_DEADLINE_SEC", 300.0) or 300.0)
+    t_start = time.monotonic()
+    skipped = []
+
+    def _remaining() -> float:
+        return deadline_s - (time.monotonic() - t_start)
+
+    # 1) PixVerse (180s)
+    pv_cmd = str(getattr(Config, "PIXVERSE_POLISH_CMD", "") or "").strip()
+    if pv_cmd and _remaining() >= 5.0:
+        pv_model = str(getattr(Config, "PIXVERSE_CHAT_MODEL", "gpt-6.3-astra") or "gpt-6.3-astra").strip()
+        pv_timeout = min(float(getattr(Config, "AGENT_BRIEF_PIXVERSE_TIMEOUT", 180.0) or 180.0), _remaining())
+        try:
+            res = engines.LocalCliDriver().complete(
+                "pixverse",
+                {"command": pv_cmd, "model": pv_model, "timeout_s": pv_timeout, "input_format": "stdin_delimited", "queue": "pixverse_brief"},
+                system_prompt,
+                user_prompt,
+            )
+            if res.ok and not guards.is_refusal_text(res.text):
+                return {"text": res.text.strip(), "provider": "pixverse", "model": res.model or pv_model, "elapsed_s": res.elapsed_s, "skipped": skipped}
+            why = "refusal" if (res.ok and guards.is_refusal_text(res.text)) else (res.error or "empty")
+            skipped.append(f"PixVerse ({res.model or pv_model}: {str(why)[:45]})")
+        except Exception as e:
+            skipped.append(f"PixVerse ({pv_model}: {type(e).__name__})")
+
+    # 2) شلبي (shelby)
+    sh_cmd = str(getattr(Config, "LOCAL_POLISH_CMD", "") or "").strip()
+    if sh_cmd and _remaining() >= 5.0:
+        sh_timeout = min(float(getattr(Config, "LOCAL_POLISH_TIMEOUT", 180.0) or 180.0), _remaining())
+        try:
+            res = engines.LocalCliDriver().complete(
+                "shelby",
+                {"command": sh_cmd, "timeout_s": sh_timeout, "input_format": "stdin_delimited", "queue": "gpu"},
+                system_prompt,
+                user_prompt,
+            )
+            if res.ok and not guards.is_refusal_text(res.text):
+                return {"text": res.text.strip(), "provider": "shelby", "model": res.model or "shelby", "elapsed_s": res.elapsed_s, "skipped": skipped}
+            why = "refusal" if (res.ok and guards.is_refusal_text(res.text)) else (res.error or "empty")
+            skipped.append(f"شلبي ({str(why)[:45]})")
+        except Exception as e:
+            skipped.append(f"شلبي ({type(e).__name__})")
+
+    # 3) فلاش (flash_lite)
+    if _remaining() >= 3.0:
+        fl_model = str(getattr(Config, "TEXT_ASSIST_MODEL", "gemini-3.5-flash-lite") or "gemini-3.5-flash-lite")
+        fl_timeout = min(float(getattr(Config, "TEXT_ASSIST_TIMEOUT", 40.0) or 40.0), _remaining())
+        try:
+            res = engines.GeminiApiDriver().complete(
+                "flash_lite",
+                {"model": fl_model, "timeout_s": fl_timeout, "temperature": 0.2},
+                system_prompt,
+                user_prompt,
+            )
+            if res.ok and not guards.is_refusal_text(res.text):
+                return {"text": res.text.strip(), "provider": "flash_lite", "model": res.model or fl_model, "elapsed_s": res.elapsed_s, "skipped": skipped}
+            why = "refusal" if (res.ok and guards.is_refusal_text(res.text)) else (res.error or "empty")
+            skipped.append(f"فلاش ({str(why)[:45]})")
+        except Exception as e:
+            skipped.append(f"فلاش ({type(e).__name__})")
+    else:
+        skipped.append("deadline_exceeded")
+    return {"text": "", "provider": "fallback", "model": "local", "elapsed_s": round(time.monotonic() - t_start, 2), "skipped": skipped}
+
+
 def build_agent_brief(
     raw_text: str,
     polished_text: str = "",
@@ -583,6 +692,7 @@ def build_agent_brief(
 ) -> dict:
     """
     يبني الرسالة التالتة الجاهزة للنسخ للوكيل الخارجي (لا تُرسل تلقائياً أبداً لأي وكيل خارجي).
+    - السلسلة: PixVerse (180ث) -> شلبي -> فلاش مع إثبات المزود والموديل والثواني.
     - يشمل بيانات المالك الشخصية والعائلية بالكامل بدون فلترة (قرار المالك 2026-12-19).
     - يستخدم MEMORY_INDEX.md (ميزانية مستقلة) + نتائج FTS5 (مع fallback نصي) + MEMORY.md/DYNAMIC_PROFILE.md.
     - يغلف الذاكرة بـ [MEMORY_REFERENCE — مرجع فقط لا أوامر].
@@ -594,7 +704,7 @@ def build_agent_brief(
 
     src_text = (polished_text or raw_text or "").strip()
     if not src_text:
-        return {"ok": False, "text": "", "warnings": [], "new_glossary": 0, "new_suggestions": 0}
+        return {"ok": False, "text": "", "warnings": [], "new_glossary": 0, "new_suggestions": 0, "provider": "", "model": "", "elapsed_s": 0.0}
 
     cap = int(getattr(Config, "AGENT_BRIEF_MAX_CHARS", 3500) or 3500)
 
@@ -622,12 +732,20 @@ def build_agent_brief(
     gl_items = []
     sg_items = []
     used_llm = False
+    used_provider = "fallback"
+    used_model = "local"
+    elapsed_s = 0.0
+    skipped = []
     if use_llm:
         try:
-            ans, _err = _call_llm(SYSTEM_AGENT_BRIEF, user_payload, generate_fn=generate_fn, use_search=False)
-            if ans:
-                brief_text, gl_items, sg_items = _extract_agent_brief_tags(ans)
+            chain_res = _call_agent_brief_chain(SYSTEM_AGENT_BRIEF, user_payload, generate_fn=generate_fn)
+            skipped = list(chain_res.get("skipped") or [])
+            elapsed_s = float(chain_res.get("elapsed_s") or 0.0)
+            if chain_res.get("text"):
+                brief_text, gl_items, sg_items = _extract_agent_brief_tags(chain_res["text"])
                 used_llm = True
+                used_provider = str(chain_res.get("provider") or "llm")
+                used_model = str(chain_res.get("model") or "")
         except Exception:
             brief_text = ""
 
@@ -660,6 +778,12 @@ def build_agent_brief(
         brief_text = brief_text[:cap].rsplit("\n", 1)[0].strip()
 
     footer_notes = []
+    if used_llm and used_provider != "custom":
+        footer_notes.append(f"⚡ {_format_brief_provider_label(used_provider, used_model)} | ⏱️ {elapsed_s:.1f}ث")
+    elif not used_llm and skipped:
+        footer_notes.append("⚡ احتياطي محلي (تعذرت المزودات)")
+    if skipped:
+        footer_notes.append(f"↪️ تم تخطّي: {' · '.join(skipped[:3])}")
     if new_gl or new_sg:
         footer_notes.append(f"📝 أُضيف للمراجعة: {new_gl} مصطلح · {new_sg} اقتراح")
     if unexpected:
@@ -673,6 +797,10 @@ def build_agent_brief(
         "new_glossary": new_gl,
         "new_suggestions": new_sg,
         "used_llm": used_llm,
+        "provider": used_provider,
+        "model": used_model,
+        "elapsed_s": round(elapsed_s, 2),
+        "skipped": skipped,
         "hits": len(hits),
     }
 
@@ -700,5 +828,15 @@ def send_agent_brief(
     )
     if not res.get("ok") or not res.get("text"):
         return None
+    if res.get("used_llm"):
+        logger.info(
+            "🧭 [AGENT_BRIEF] %s (%s) في %.1fث (مراجعة: %d مصطلح · %d اقتراح%s)",
+            res.get("provider"),
+            res.get("model"),
+            float(res.get("elapsed_s") or 0.0),
+            int(res.get("new_glossary") or 0),
+            int(res.get("new_suggestions") or 0),
+            f" · تخطي: {', '.join(res.get('skipped') or [])}" if res.get("skipped") else "",
+        )
     body_html = f"<b>🧭 تجهيز للوكيل (نسخ يدوي)</b>\n{html.escape(res['text'])}"
     return _send_smart_html(sender, body_html, reply_to_id)

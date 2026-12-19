@@ -54,7 +54,10 @@ SET_WHITELIST = {
     "pixverse_model":           ("choice", Config.PIXVERSE_CHAT_MODELS, "موديل PixVerse"),
     "agent_brief_enabled":      ("bool", None, "الرسالة التالتة للوكيل"),
     "agent_brief_max_chars":    ("int", (500, 12000), "سقف الرسالة التالتة"),
+    "agent_brief_pixverse_timeout": ("int", (30, 300), "مهلة PixVerse للرسالة التالتة (ث)"),
     "memory_digest_interval":   ("int", (5, 360), "فاصل تنظيم الذاكرة (د)"),
+    "memory_digest_model_mode": ("choice", ("order", "random"), "وضع اختيار موديل الذاكرة"),
+    "memory_digest_timeout":    ("int", (30, 300), "مهلة PixVerse للذاكرة (ث)"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -80,7 +83,10 @@ SET_CONFIG_ATTR = {
     "pixverse_model": "PIXVERSE_CHAT_MODEL",
     "agent_brief_enabled": "AGENT_BRIEF_ENABLED",
     "agent_brief_max_chars": "AGENT_BRIEF_MAX_CHARS",
+    "agent_brief_pixverse_timeout": "AGENT_BRIEF_PIXVERSE_TIMEOUT",
     "memory_digest_interval": "MEMORY_DIGEST_INTERVAL_MIN",
+    "memory_digest_model_mode": "MEMORY_DIGEST_MODEL_MODE",
+    "memory_digest_timeout": "MEMORY_DIGEST_TIMEOUT_SEC",
 }
 
 

@@ -446,8 +446,12 @@ def _memory_digest_tick(rt):
         def _bg():
             try:
                 res = memory_index.digest_new_entries()
-                if res.get("processed"):
-                    print(f"🧭 memory_digest: فهرسة {res['processed']} مدخل جديد (0 LLM)")
+                if res.get("processed") or res.get("failed"):
+                    models_s = ",".join(dict.fromkeys(res.get("models_used") or [])) or "local"
+                    print(
+                        f"🧭 memory_digest: processed={res.get('processed',0)} failed={res.get('failed',0)} "
+                        f"llm={res.get('llm_calls',0)} models={models_s}"
+                    )
             except Exception as e:
                 print(f"⚠️ memory_digest: {logkit.redact(e)}")
 

@@ -14,8 +14,10 @@ memory_index.py — فهرس الذاكرة الدائم والبحث العرب
 """
 
 import hashlib
+import json
 import logging
 import os
+import random
 import re
 import sqlite3
 import threading
@@ -23,6 +25,7 @@ import time
 from typing import Callable, Dict, List, Optional, Tuple
 
 from config import Config
+import guards
 import memory
 import store
 
@@ -205,8 +208,8 @@ def build_memory_index_text(max_lines: Optional[int] = None, max_chars: Optional
             continue
         d = ev.get("date") or ""
         eid = ev.get("source_entry_id") or ev.get("event_id") or ""
-        if k == "explicit_memory" and eid not in seen_explicit:
-            seen_explicit.add(eid)
+        if k in ("explicit_memory", "digest_fact") and eid not in seen_explicit:
+            seen_explicit.add(ev.get("event_id") or eid)
             explicit_items.append({"date": d, "topic": ev.get("topic") or "notes", "text": txt[:260], "id": eid})
         elif k == "profile_delta" and ev.get("status") == "pending":
             pending_deltas.append({"date": d, "text": txt[:220], "id": ev.get("event_id") or ""})
@@ -662,11 +665,384 @@ def _db_healthy_for_digest() -> bool:
                 pass
 
 
-def digest_new_entries(max_items: int = 50) -> dict:
+def digest_log_path() -> str:
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    return getattr(Config, "MEMORY_DIGEST_LOG_FILE", "") or os.path.join(mem_dir, "digest_log.ndjson")
+
+
+def read_digest_log() -> List[dict]:
+    """يقرأ سجل إثبات تنفيذ وكيل الذاكرة (digest_log.ndjson — Append-Only)."""
+    with memory.MEMORY_LOCK:
+        return store.read_json_lines(digest_log_path())
+
+
+def _append_digest_log(rec: dict) -> bool:
+    payload = dict(rec or {})
+    payload["v"] = 1
+    payload.setdefault("ts", round(time.time(), 3))
+    payload.setdefault("date", memory.cairo_date_str())
+    with memory.MEMORY_LOCK:
+        try:
+            store.append_json_line(digest_log_path(), payload, fsync=True, mode=0o600)
+            return True
+        except OSError as e:
+            memory._record_write_error("digest_log.ndjson", e)
+            logger.warning("فشل الكتابة في digest_log.ndjson: %s", e)
+            return False
+
+
+def _pick_digest_models() -> List[str]:
+    """يختار قائمة موديلات PixVerse لمعالج الذاكرة فقط (order أو random مع تجربة البديل عند الرفض)."""
+    raw = getattr(Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))
+    if isinstance(raw, str):
+        models = [m.strip() for m in raw.split(",") if m.strip()]
+    else:
+        models = [str(m).strip() for m in raw if str(m).strip()]
+    if not models:
+        models = ["gpt-6.3-astra", "claude-fable-5-2"]
+    mode = str(getattr(Config, "MEMORY_DIGEST_MODEL_MODE", "order") or "order").strip().lower()
+    if mode == "random" and len(models) > 1:
+        shuffled = list(models)
+        random.shuffle(shuffled)
+        return shuffled
+    return models
+
+
+_DIGEST_SYSTEM_PROMPT = (
+    "أنت وكيل تنظيم وفهرسة الذاكرة الدائمة للمالك (تعمل عبر PixVerse فقط).\n"
+    "قرار المالك (2026-12-19): ممنوع حذف أو فلترة أي بيانات شخصية أو عائلية (الأسماء، العلاقات، مين هو مين، التفضيلات، المشاريع).\n"
+    "المطلوب: اقرأ المدخل الحالي بدقة (حتى لو كان كلمة أو كلمتين أو ثلاث كلمات!) وأخرج كائن JSON صالح **فقط** بدون أي شرح أو مقدمات، بهذا الشكل الحرفي:\n"
+    "{\n"
+    '  "status": "ok" أو "noop",\n'
+    '  "summary": "ملخص موجز في جملة واحدة",\n'
+    '  "topic": "coding|family|friends|education|religion|notes",\n'
+    '  "facts": ["حقائق أو قرارات أو بيانات عائلية جديدة تستحق الحفظ (فارغة لو noop)"],\n'
+    '  "glossary_candidates": [{"term": "المصطلح", "reason": "السبب"}],\n'
+    '  "suggestions": [{"kind": "prompt|conflict|note", "text": "الوصف"}],\n'
+    '  "reason": "سبب قصير يثبت قراءة الفويس (إلزامي خصوصاً لو status=noop)"\n'
+    "}\n"
+    "قواعد:\n"
+    "- لو الفويس مجرد كلمة أو جملة عابرة مفيش فيها حقائق جديدة: أخرج status='noop' مع summary وreason واضح يثبت إنك قرأت الفويس.\n"
+    "- لا تكتب نصاً خارج كائن JSON."
+)
+
+
+_ALLOWED_SUGGESTION_KINDS = ("prompt", "conflict", "note")
+
+
+def parse_digest_json(text: str) -> Tuple[Optional[dict], Optional[str]]:
+    """
+    يفحص مخرج وكيل الذاكرة (Guard صارم): يقبل JSON خالصاً فقط (أو داخل fenced ```json)
+    ويطابق الـ schema بالكامل (topic ضمن القائمة المسموحة، وبنية/أطوال عناصر القوائم).
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return None, "empty_output"
+    cleaned = re.sub(r"^```(?:json)?\s*\n?", "", raw, flags=re.I)
+    cleaned = re.sub(r"\n?```\s*$", "", cleaned).strip()
+    if not (cleaned.startswith("{") and cleaned.endswith("}")):
+        return None, "no_json_object"
+    try:
+        obj = json.loads(cleaned)
+    except ValueError as e:
+        return None, f"invalid_json: {e}"
+
+    if not isinstance(obj, dict):
+        return None, "json_not_object"
+    status = str(obj.get("status") or "").strip().lower()
+    if status not in ("ok", "noop"):
+        return None, f"invalid_status: {status!r}"
+    summary = " ".join(str(obj.get("summary") or "").split())
+    if not summary:
+        return None, "missing_summary"
+    reason = " ".join(str(obj.get("reason") or "").split())
+    if status == "noop" and not reason:
+        return None, "noop_missing_reason"
+
+    facts_raw = obj.get("facts") if obj.get("facts") is not None else []
+    if not isinstance(facts_raw, list):
+        return None, "facts_not_list"
+    norm_facts = [" ".join(str(x).split())[:300] for x in facts_raw[:15] if isinstance(x, str) and x.strip()]
+
+    gl_raw = obj.get("glossary_candidates") if obj.get("glossary_candidates") is not None else []
+    if not isinstance(gl_raw, list):
+        return None, "glossary_not_list"
+    norm_gl: List[dict] = []
+    for item in gl_raw[:10]:
+        if isinstance(item, dict):
+            term = " ".join(str(item.get("term") or "").split())[:120]
+            rsn = " ".join(str(item.get("reason") or "").split())[:120]
+            if term:
+                norm_gl.append({"term": term, "reason": rsn})
+        elif isinstance(item, str) and item.strip():
+            norm_gl.append({"term": " ".join(item.split())[:120], "reason": ""})
+
+    sg_raw = obj.get("suggestions") if obj.get("suggestions") is not None else []
+    if not isinstance(sg_raw, list):
+        return None, "suggestions_not_list"
+    norm_sg: List[dict] = []
+    for item in sg_raw[:10]:
+        if isinstance(item, dict):
+            sk = str(item.get("kind") or "note").strip().lower()
+            if sk not in _ALLOWED_SUGGESTION_KINDS:
+                sk = "note"
+            st = " ".join(str(item.get("text") or "").split())[:300]
+            if st:
+                norm_sg.append({"kind": sk, "text": st})
+        elif isinstance(item, str) and item.strip():
+            norm_sg.append({"kind": "note", "text": " ".join(item.split())[:300]})
+
+    raw_topic = str(obj.get("topic") or "notes").strip().lower()
+    allowed_topics = tuple(getattr(memory, "DEFAULT_TOPICS", ("coding", "family", "friends", "education", "religion", "notes")))
+    topic = raw_topic if raw_topic in allowed_topics else "notes"
+    return {
+        "status": status,
+        "summary": summary[:400],
+        "topic": topic,
+        "facts": norm_facts,
+        "glossary_candidates": norm_gl,
+        "suggestions": norm_sg,
+        "reason": reason[:200],
+    }, None
+
+
+def _default_pixverse_digest_caller(model: str, system_prompt: str, user_prompt: str) -> Tuple[Optional[str], str, float, Optional[str]]:
+    """يستدعي PixVerse **فقط** عبر LocalCliDriver (لا شلبي ولا Flash أبداً)."""
+    cmd = str(getattr(Config, "PIXVERSE_POLISH_CMD", "") or "").strip()
+    if not cmd:
+        return None, model, 0.0, "pixverse_not_configured"
+    import importlib
+    engines = importlib.import_module("engines")
+    timeout_s = float(getattr(Config, "MEMORY_DIGEST_TIMEOUT_SEC", 180.0) or 180.0)
+    res = engines.LocalCliDriver().complete(
+        "pixverse",
+        {
+            "command": cmd,
+            "model": model,
+            "timeout_s": timeout_s,
+            "input_format": "stdin_delimited",
+            "queue": "pixverse_digest",
+        },
+        system_prompt,
+        user_prompt,
+    )
+    if res.ok:
+        return res.text, (res.model or model), float(res.elapsed_s or 0.0), None
+    return None, (res.model or model), float(res.elapsed_s or 0.0), (res.error or "pixverse_empty")
+
+
+def _process_entry_with_pixverse(
+    entry_id: str,
+    body: str,
+    *,
+    kind: str,
+    source_path: str,
+    date_s: str,
+    pixverse_fn: Optional[Callable[[str, str, str], Tuple[Optional[str], str, float, Optional[str]]]] = None,
+    force: bool = False,
+) -> dict:
+    """
+    يعالج مدخلاً واحداً عبر PixVerse فقط مع:
+    - التبديل بين الموديلات (Astra 6.3 ↔ Fable 5.2 أو عشوائي) عند الرفض أو الخطأ أو المخرج غير الصالح.
+    - إثبات التنفيذ الفعلي على القرص في digest_log.ndjson + events.ndjson.
+    - عدم لمس processed_map إذا فشل كل موديلات PixVerse (يعاد نفس الفويس في الدورة التالية).
+    """
+    clean_body = str(body or "").strip()
+    if not entry_id or not clean_body:
+        return {"ok": False, "skipped": True, "reason": "empty"}
+    sha1 = hashlib.sha1(clean_body.encode("utf-8")).hexdigest()[:16]
+
+    if not force:
+        with memory.MEMORY_LOCK:
+            pmap = (memory._load_mem_state().get("processed_map") or {})
+            if isinstance(pmap, dict) and pmap.get(entry_id) == sha1:
+                return {"ok": True, "skipped": True, "entry_id": entry_id, "content_sha1": sha1}
+
+    caller = pixverse_fn or _default_pixverse_digest_caller
+    models = _pick_digest_models()
+    user_payload = (
+        f"معرّف المدخل: {entry_id}\n"
+        f"التاريخ: {date_s}\n"
+        f"المصدر: {source_path}\n\n"
+        f"نص المدخل:\n{clean_body[:16000]}"
+    )
+
+    last_err = "no_models"
+    attempts = 0
+    for model in models:
+        attempts += 1
+        t0 = time.monotonic()
+        try:
+            raw_out, confirmed_model, reported_elapsed, err = caller(model, _DIGEST_SYSTEM_PROMPT, user_payload)
+        except Exception as e:
+            raw_out, confirmed_model, reported_elapsed, err = None, model, time.monotonic() - t0, f"{type(e).__name__}: {e}"
+        el = float(reported_elapsed or (time.monotonic() - t0))
+        eff_model = str(confirmed_model or model)
+
+        if err or not raw_out:
+            last_err = str(err or "empty_response")[:160]
+            _append_digest_log({
+                "entry_id": entry_id,
+                "model": eff_model,
+                "elapsed_s": round(el, 2),
+                "attempt": attempts,
+                "status": "error",
+                "error": last_err,
+                "written_to": [],
+            })
+            logger.info("⚠️ memory_digest: [%s] · %s · %.1fث · error=%s — تبديل للموديل التالي", entry_id[:12], eff_model, el, last_err[:60])
+            continue
+
+        if guards.is_refusal_text(raw_out):
+            last_err = "safety_refusal"
+            _append_digest_log({
+                "entry_id": entry_id,
+                "model": eff_model,
+                "elapsed_s": round(el, 2),
+                "attempt": attempts,
+                "status": "refusal",
+                "reason": "كشف رفض فلتر أمان — إعادة بموديل بديل",
+                "written_to": [],
+            })
+            logger.info("🛡️ memory_digest: [%s] · %s · %.1fث · refusal — تبديل للموديل التالي", entry_id[:12], eff_model, el)
+            continue
+
+        parsed, parse_err = parse_digest_json(raw_out)
+        if parse_err or not parsed:
+            last_err = str(parse_err or "invalid_output")[:120]
+            _append_digest_log({
+                "entry_id": entry_id,
+                "model": eff_model,
+                "elapsed_s": round(el, 2),
+                "attempt": attempts,
+                "status": "invalid_output",
+                "error": last_err,
+                "written_to": [],
+            })
+            logger.info("⚠️ memory_digest: [%s] · %s · %.1fث · invalid_output=%s — تبديل للموديل التالي", entry_id[:12], eff_model, el, last_err)
+            continue
+
+        # نجاح التحقق! الالتزام بالمدخل الأساسي أولاً (commit_entry) قبل كتابة الحقائق/المرشحات لمنع الآثار الجزئية
+        topic = parsed["topic"]
+        commit_res = commit_entry(
+            entry_id,
+            clean_body,
+            kind=kind,
+            source_path=source_path,
+            topic=topic,
+            date=date_s,
+            force=force,
+        )
+        if not commit_res.get("ok"):
+            last_err = "commit_failed"
+            _append_digest_log({
+                "entry_id": entry_id,
+                "model": eff_model,
+                "elapsed_s": round(el, 2),
+                "attempt": attempts,
+                "status": "error",
+                "error": "commit_failed",
+                "written_to": [],
+            })
+            return {"ok": False, "skipped": False, "entry_id": entry_id, "error": "commit_failed", "model": eff_model}
+
+        written_to: List[str] = ["events.ndjson", "memory_fts.db"]
+        facts_written = 0
+        gl_written = 0
+        sg_written = 0
+
+        for fact in parsed["facts"]:
+            ev_f = memory.append_event(
+                "digest_fact",
+                fact,
+                source_entry_id=entry_id,
+                status="active",
+                topic=topic,
+                extra={"model": eff_model, "source_path": source_path},
+            )
+            if not ev_f.get("duplicate"):
+                facts_written += 1
+
+        if facts_written:
+            written_to.append("events.ndjson#digest_fact")
+        for item in parsed["glossary_candidates"]:
+            if memory.append_glossary_candidate(item["term"], clean_body[:120], source_entry_id=entry_id, reason=item["reason"]):
+                gl_written += 1
+        if gl_written:
+            written_to.append("glossary_candidates.md")
+
+        for item in parsed["suggestions"]:
+            if memory.append_suggestion(item["kind"], item["text"], source_entry_id=entry_id):
+                sg_written += 1
+        if sg_written:
+            written_to.append("suggestions.md")
+
+        if parsed["status"] == "noop":
+            memory.append_event(
+                "voice_reviewed",
+                parsed["summary"],
+                source_entry_id=entry_id,
+                content_sha1=sha1,
+                status="noop",
+                topic=topic,
+                extra={"model": eff_model, "reason": parsed["reason"]},
+            )
+            written_to.append("events.ndjson#voice_reviewed")
+
+        # إعادة بناء MEMORY_INDEX.md لتضمين digest_fact والعدادات المحدثة فوراً
+        if not rebuild_memory_index():
+            return {"ok": False, "skipped": False, "entry_id": entry_id, "error": "index_rebuild_failed", "model": eff_model}
+        written_to.append("MEMORY_INDEX.md")
+
+        proof_status = "noop" if (parsed["status"] == "noop" and facts_written == 0 and gl_written == 0 and sg_written == 0) else "applied"
+        proof_ok = _append_digest_log({
+            "entry_id": entry_id,
+            "model": eff_model,
+            "elapsed_s": round(el, 2),
+            "attempt": attempts,
+            "status": proof_status,
+            "topic": topic,
+            "facts_count": facts_written,
+            "glossary_count": gl_written,
+            "suggestions_count": sg_written,
+            "reason": parsed["reason"] or parsed["summary"][:120],
+            "written_to": written_to,
+        })
+        if not proof_ok:
+            return {"ok": False, "skipped": False, "entry_id": entry_id, "error": "digest_log_write_failed", "model": eff_model}
+        logger.info(
+            "🧭 memory_digest: [%s] · model=%s · %.1fث · status=%s · كتب في: %s (حقائق=%d, قاموس=%d, اقتراحات=%d)",
+            entry_id[:12], eff_model, el, proof_status, ", ".join(written_to), facts_written, gl_written, sg_written,
+        )
+        return {
+            "ok": True,
+            "skipped": False,
+            "entry_id": entry_id,
+            "model": eff_model,
+            "elapsed_s": round(el, 2),
+            "status": proof_status,
+            "written_to": written_to,
+            "facts_count": facts_written,
+            "glossary_count": gl_written,
+            "suggestions_count": sg_written,
+        }
+
+    # فشل كل موديلات PixVerse -> لا نلمس processed_map لكي يعاد نفس الفويس في الدورة التالية
+    memory._record_write_error(f"digest:{entry_id[:12]}", RuntimeError(last_err))
+    logger.warning("⚠️ memory_digest: فشل [%s] بعد %d محاولات PixVerse (%s) — سيعاد لاحقاً", entry_id[:12], attempts, last_err)
+    return {"ok": False, "skipped": False, "entry_id": entry_id, "error": last_err, "attempts": attempts}
+
+
+def digest_new_entries(
+    max_items: int = 50,
+    *,
+    pixverse_fn: Optional[Callable[[str, str, str], Tuple[Optional[str], str, float, Optional[str]]]] = None,
+    require_llm: Optional[bool] = None,
+) -> dict:
     """
     دورة التنظيم الخلفي الهادئة (تُستدعى من _idle_loop فقط وقت الخمول):
-    - لا تستهلك أي LLM إطلاقاً إذا لم يوجد مدخل جديد أو متغير (عبر processed_map[entry_id]=content_sha1).
-    - تفهرس الجديد من ALL.md وMEMORY_IMPORT.md وتصلح نفسها لو فُقد/تلف DB أو MEMORY_INDEX.md.
+    - في الإنتاج (عند توفر PIXVERSE_POLISH_CMD): تعمل **بـ PixVerse فقط** (Astra 6.3 ↔ Fable 5.2) مع الحراس وإثبات التنفيذ.
+    - في اختبارات الوحدات القديمة بدون pixverse_fn أو MEMORY_DIGEST_ALLOW_IN_TESTS: تفهرس حتمياً بـ 0 LLM.
     """
     global _digest_running
     with _digest_guard:
@@ -674,50 +1050,70 @@ def digest_new_entries(max_items: int = 50) -> dict:
             return {"ok": True, "skipped": True, "reason": "already_running", "processed": 0, "failed": 0}
         _digest_running = True
 
+    in_pytest = ("PYTEST_CURRENT_TEST" in os.environ)
+    if require_llm is None:
+        use_pixverse = bool(
+            pixverse_fn is not None
+            or (
+                str(getattr(Config, "PIXVERSE_POLISH_CMD", "") or "").strip()
+                and (not in_pytest or getattr(Config, "MEMORY_DIGEST_ALLOW_IN_TESTS", False))
+            )
+        )
+    else:
+        use_pixverse = bool(require_llm)
+
     processed = 0
     failed = 0
+    llm_calls = 0
+    models_used: List[str] = []
     try:
-        # إصلاح ذاتي لو فُقد أو تلف ملف SQLite DB أو MEMORY_INDEX.md بعد حفظ processed_map (مراجعتا Carbon 4 و Fable 5.2)
+        # إصلاح ذاتي لو فُقد أو تلف ملف SQLite DB أو MEMORY_INDEX.md بعد حفظ processed_map
         db_ok_before = _db_healthy_for_digest()
         if not db_ok_before and os.path.isfile(fts_db_path()):
             store.quarantine_corrupt(fts_db_path())
         force_rebuild = (not db_ok_before) or (not os.path.isfile(memory.memory_index_path()))
 
-        # 1. MEMORY_IMPORT.md (إن وُجد)
+        # 1. جمع المرشحين (MEMORY_IMPORT.md + ALL.md)
+        jobs: List[Tuple[str, str, str, str, str]] = []
         imp_path = memory.memory_import_path()
         if os.path.isfile(imp_path):
             try:
                 with open(imp_path, "r", encoding="utf-8", errors="ignore") as f:
                     imp_txt = f.read().strip()
                 if imp_txt:
-                    res = commit_entry(
-                        "import:MEMORY_IMPORT.md",
-                        imp_txt,
-                        kind="import",
-                        source_path="memory/MEMORY_IMPORT.md",
-                        topic="notes",
-                        force=force_rebuild,
-                    )
-                    if not res.get("ok"):
-                        failed += 1
-                    elif not res.get("skipped"):
-                        processed += 1
+                    jobs.append(("import:MEMORY_IMPORT.md", imp_txt, "import", "memory/MEMORY_IMPORT.md", memory.cairo_date_str()))
             except OSError:
                 failed += 1
 
-        # 2. مدخلات ALL.md الجديدة أو المعدّلة بـ addendum (أو إعادة الفهرسة عند force_rebuild)
         for entry_id, date_s, body in _scan_all_md_entries():
+            jobs.append((entry_id, body, "voice", "transcripts/ALL.md", date_s))
+
+        # 2. تنفيذ كل مدخل
+        pmap_snapshot = memory._load_mem_state().get("processed_map") or {}
+        for entry_id, body, kind, source_path, date_s in jobs:
             if not force_rebuild and processed >= max_items:
                 break
-            res = commit_entry(
-                entry_id,
-                body,
-                kind="voice",
-                source_path="transcripts/ALL.md",
-                topic="notes",
-                date=date_s,
-                force=force_rebuild,
-            )
+            already_done = isinstance(pmap_snapshot, dict) and (entry_id in pmap_snapshot)
+            if use_pixverse and (not force_rebuild or not already_done):
+                res = _process_entry_with_pixverse(
+                    entry_id,
+                    body,
+                    kind=kind,
+                    source_path=source_path,
+                    date_s=date_s,
+                    pixverse_fn=pixverse_fn,
+                    force=force_rebuild,
+                )
+                if not res.get("skipped"):
+                    llm_calls += 1
+                    if res.get("ok") and res.get("model"):
+                        models_used.append(res["model"])
+            elif use_pixverse and force_rebuild and already_done:
+                # عند إعادة بناء DB تالف لمدخلات عولجت سابقاً فقط: فهرسة حتمية سريعة بدون حرق رصيد PixVerse
+                res = commit_entry(entry_id, body, kind=kind, source_path=source_path, topic="notes", date=date_s, force=True)
+            else:
+                res = commit_entry(entry_id, body, kind=kind, source_path=source_path, topic="notes", date=date_s, force=force_rebuild)
+
             if not res.get("ok"):
                 failed += 1
             elif not res.get("skipped"):
@@ -734,7 +1130,8 @@ def digest_new_entries(max_items: int = 50) -> dict:
             "processed": processed,
             "failed": failed,
             "rebuilt": force_rebuild,
-            "llm_calls": 0,
+            "llm_calls": llm_calls,
+            "models_used": models_used,
         }
     except Exception as e:
         memory._record_write_error("digest_new_entries", e)

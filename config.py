@@ -318,6 +318,17 @@ class Config:
     MEMORY_SUGGESTIONS_FILE = os.path.join(MEMORY_DIR, "suggestions.md")
     MEMORY_ENABLED = os.environ.get("MEMORY_ENABLED", "1") not in ("0", "false", "False", "")
     MEMORY_DIGEST_INTERVAL_MIN = int(os.environ.get("MEMORY_DIGEST_INTERVAL_MIN", "30"))
+    MEMORY_DIGEST_MODELS = tuple(
+        m.strip()
+        for m in os.environ.get("MEMORY_DIGEST_MODELS", "gpt-6.3-astra,claude-fable-5-2").split(",")
+        if m.strip()
+    )
+    _mdm = os.environ.get("MEMORY_DIGEST_MODEL_MODE", "order").strip().lower()
+    MEMORY_DIGEST_MODEL_MODE = _mdm if _mdm in ("order", "random") else "order"
+    del _mdm
+    MEMORY_DIGEST_TIMEOUT_SEC = float(os.environ.get("MEMORY_DIGEST_TIMEOUT_SEC", "180.0"))
+    MEMORY_DIGEST_LOG_FILE = os.environ.get("MEMORY_DIGEST_LOG_FILE", "").strip() or os.path.join(MEMORY_DIR, "digest_log.ndjson")
+    MEMORY_DIGEST_ALLOW_IN_TESTS = False
     MEMORY_INDEX_MAX_LINES = int(os.environ.get("MEMORY_INDEX_MAX_LINES", "300"))
     MEMORY_INDEX_MAX_CHARS = int(os.environ.get("MEMORY_INDEX_MAX_CHARS", "14000"))
     BACKUP_INCLUDE_MEMORY = os.environ.get("BACKUP_INCLUDE_MEMORY", "1") not in ("0", "false", "False", "")
@@ -435,6 +446,8 @@ class Config:
     SMART_PARTNER_ENABLED = os.environ.get("SMART_PARTNER_ENABLED", "1") not in ("0", "false", "False", "")
     AGENT_BRIEF_ENABLED = os.environ.get("AGENT_BRIEF_ENABLED", "1") not in ("0", "false", "False", "")
     AGENT_BRIEF_MAX_CHARS = int(os.environ.get("AGENT_BRIEF_MAX_CHARS", "3500"))
+    AGENT_BRIEF_PIXVERSE_TIMEOUT = float(os.environ.get("AGENT_BRIEF_PIXVERSE_TIMEOUT", "180.0"))
+    AGENT_BRIEF_CHAIN_DEADLINE_SEC = float(os.environ.get("AGENT_BRIEF_CHAIN_DEADLINE_SEC", "300.0"))
     AGENT_BRIEF_ALLOW_IN_TESTS = False
     WEB_SEARCH_IN_CHAT = os.environ.get("WEB_SEARCH_IN_CHAT", "1") not in ("0", "false", "False", "")
 

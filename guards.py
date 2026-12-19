@@ -340,4 +340,34 @@ def annotations_to_tagged_text(text: str, annotations: list, tag_fmt: str = "�
     return "\n".join(lines)
 
 
+_REFUSAL_STRONG_RE = re.compile(
+    r"(?:"
+    r"مش\s+قادر\s+(?:أ|ا)ساعدك|"
+    r"لا\s+أستطيع\s+(?:المساعدة|تنفيذ\s+هذا|تلبية\s+هذا|الإجابة)|"
+    r"لا\s+يمكنني\s+(?:المساعدة|تنفيذ\s+هذا|تلبية\s+هذا|الإجابة)|"
+    r"آسف[,،]?\s+(?:لا\s+أستطيع|لا\s+يمكنني|مش\s+هقدر|مش\s+قادر)|"
+    r"أعتذر[,،]?\s+(?:لا\s+أستطيع|لا\s+يمكنني)|"
+    r"i\s+(?:can'?t|cannot|am\s+unable\s+to)\s+(?:help|assist|fulfill|comply)|"
+    r"i'?m\s+sorry[,!]?\s+(?:i\s+can'?t|i\s+cannot|but\s+i\s+can'?t)|"
+    r"against\s+my\s+(?:safety\s+)?(?:guidelines|policies|policy)|"
+    r"i\s+must\s+decline\s+to"
+    r")",
+    re.I,
+)
+
+
+def is_refusal_text(text: str) -> bool:
+    """
+    يكشف رفض فلاتر الأمان / الاعتذار عن المساعدة بالعربي والإنجليزي.
+    - إذا كان الرد قصيراً (≤ 650 حرف): يفحص النص كله.
+    - إذا كان طويلاً: يفحص مطلع الرد (أول 280 حرف) لرصد الرفض الطويل دون الإنذار الكاذب على نص يناقش الفلاتر.
+    """
+    s = str(text or "").strip()
+    if not s:
+        return True
+    if len(s) <= 650:
+        return bool(_REFUSAL_STRONG_RE.search(s))
+    return bool(_REFUSAL_STRONG_RE.search(s[:280]))
+
+
 

@@ -39,6 +39,8 @@ def _bind_mem_paths(monkeypatch, tmp_path):
     monkeypatch.setattr(config.Config, "MEMORY_FTS_DB", str(state_dir / "memory_fts.db"))
     monkeypatch.setattr(config.Config, "MEMORY_GLOSSARY_CANDIDATES_FILE", str(mem_dir / "glossary_candidates.md"))
     monkeypatch.setattr(config.Config, "MEMORY_SUGGESTIONS_FILE", str(mem_dir / "suggestions.md"))
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_LOG_FILE", str(mem_dir / "digest_log.ndjson"))
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_ALLOW_IN_TESTS", False)
     monkeypatch.setattr(config.Config, "MEMORY_ENABLED", True)
     memory.reset_state()
     return mem_dir, state_dir
@@ -341,3 +343,150 @@ def test_delivery_record_voice_turn_always_runs_even_with_smart_partner(tmp_path
         reply_anchor=10,
     )
     assert recorded == ["يا بوت فكرني ببيانات العائلة"]
+
+
+def test_refusal_guard_and_digest_json_schema():
+    import guards
+    assert guards.is_refusal_text("مش قادر أساعدك في الطلب ده") is True
+    assert guards.is_refusal_text("آسف، لا أستطيع المساعدة في هذا الموضوع") is True
+    assert guards.is_refusal_text("I'm sorry, I can't help with that request.") is True
+    assert guards.is_refusal_text("I cannot assist with this.") is True
+    assert guards.is_refusal_text("") is True
+    # رفض طويل (> 650 حرف) يبدأ بصيغة رفض يُرصد أيضاً؛ وفويس طويل يناقش الفلاتر بمنتصفه لا يُصنف رفضاً
+    long_refusal = "آسف، لا أستطيع المساعدة في هذا الطلب. " + ("تفاصيل إضافية عن السياسة " * 40)
+    assert guards.is_refusal_text(long_refusal) is True
+    long_talk = "بداية طبيعية عن الشغل والمشروع " * 15 + "ممكن في كلام فلاتر أمان في الذاكرة فالموديل يقول مش قادر أساعدك " * 10
+    assert guards.is_refusal_text(long_talk) is False
+
+    # parse_digest_json
+    parsed, err = memory_index.parse_digest_json(
+        '```json\n{"status":"ok","summary":"معلومة عن أحمد","topic":"unknown_topic","facts":["أخويا أحمد مهندس"],'
+        '"glossary_candidates":[{"term":"PixVerse","reason":"اسم أداة"}],"suggestions":[{"kind":"weird","text":"ملاحظة"}],"reason":"تمت القراءة"}\n```'
+    )
+    assert err is None and parsed["status"] == "ok" and parsed["facts"] == ["أخويا أحمد مهندس"]
+    assert parsed["topic"] == "notes"
+    assert parsed["suggestions"] == [{"kind": "note", "text": "ملاحظة"}]
+    assert memory_index.parse_digest_json('مقدمة نصية {"status":"ok","summary":"x","facts":[]}')[1] == "no_json_object"
+    assert memory_index.parse_digest_json('{"status":"noop","summary":"تحية قصيرة","facts":[],"reason":""}')[1] == "noop_missing_reason"
+    assert memory_index.parse_digest_json("كلام عادي بدون JSON")[1] == "no_json_object"
+    assert memory_index.parse_digest_json('{"status":"maybe","summary":"x"}')[1].startswith("invalid_status")
+
+
+def test_agent_brief_chain_pixverse_180_shelby_flash_with_proof(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    import engines
+
+    monkeypatch.setattr(config.Config, "PIXVERSE_POLISH_CMD", "pixverse_fake")
+    monkeypatch.setattr(config.Config, "LOCAL_POLISH_CMD", "shelby_fake")
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_PIXVERSE_TIMEOUT", 180.0)
+    monkeypatch.setattr(config.Config, "PIXVERSE_CHAT_MODEL", "gpt-6.3-astra")
+
+    seen_calls = []
+
+    def _fake_local_complete(self, prov_name, prov_cfg, sys_p, usr_p, **opts):
+        seen_calls.append((prov_name, prov_cfg.get("model"), prov_cfg.get("timeout_s")))
+        if prov_name == "pixverse":
+            return engines.EngineResult("ok", text="مش قادر أساعدك في هذا الطلب", provider="pixverse", model="gpt-6.3-astra", elapsed_s=3.2)
+        if prov_name == "shelby":
+            return engines.EngineResult("ok", text="السياق / المشروع: متابعة البوت.\n\nالرسالة الجاهزة للوكيل: عدّل الملف.", provider="shelby", model="shelby-local", elapsed_s=7.5)
+        return engines.EngineResult("try_next", error="unknown")
+
+    monkeypatch.setattr(engines.LocalCliDriver, "complete", _fake_local_complete)
+    res = assistant.build_agent_brief("عدّل ملف الكونفيج", "عدّل ملف config.py", entry_id="v_chain_1")
+    assert res["ok"] is True
+    assert res["provider"] == "shelby" and res["model"] == "shelby-local" and res["elapsed_s"] == 7.5
+    assert seen_calls[0] == ("pixverse", "gpt-6.3-astra", 180.0)
+    assert seen_calls[1][0] == "shelby"
+    assert "شلبي" in res["text"] and "7.5ث" in res["text"]
+    assert "refusal" in res["text"]
+
+    # عند فشل PixVerse و شلبي -> يرتد تلقائياً إلى فلاش ويعرض الثواني والموديل
+    def _all_local_fail(self, prov_name, prov_cfg, sys_p, usr_p, **opts):
+        return engines.EngineResult("try_next", error="timeout", provider=prov_name, model=prov_cfg.get("model") or prov_name, elapsed_s=1.0)
+
+    def _fake_gem_complete(self, prov_name, prov_cfg, sys_p, usr_p, **opts):
+        return engines.EngineResult("ok", text="الرسالة الجاهزة للوكيل: اختبر فلاش.", provider="flash_lite", model="gemini-3.5-flash-lite", elapsed_s=2.4)
+
+    monkeypatch.setattr(engines.LocalCliDriver, "complete", _all_local_fail)
+    monkeypatch.setattr(engines.GeminiApiDriver, "complete", _fake_gem_complete)
+    res2 = assistant.build_agent_brief("اختبر فلاش", entry_id="v_chain_2")
+    assert res2["provider"] == "flash_lite" and res2["model"] == "gemini-3.5-flash-lite"
+    assert "2.4ث" in res2["text"]
+
+    # استثناء غير متوقع من PixVerse/شلبي لا يكسر السلسلة ويرتد إلى فلاش بأمان
+    def _boom_local(self, prov_name, prov_cfg, sys_p, usr_p, **opts):
+        raise RuntimeError("subprocess boom")
+
+    monkeypatch.setattr(engines.LocalCliDriver, "complete", _boom_local)
+    res3 = assistant.build_agent_brief("اختبر تحمل الاستثناء", entry_id="v_chain_3")
+    assert res3["provider"] == "flash_lite" and "RuntimeError" in res3["text"]
+
+
+def test_pixverse_only_digest_rotation_noop_and_retry_proof(tmp_path, monkeypatch):
+    mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODEL_MODE", "order")
+
+    # 1. الفويس الأول: Astra يرفض (فلتر أمان) -> Fable ينجح ويكتب دليلاً كاملاً + digest_fact في MEMORY_INDEX.md
+    archive.append("أختي مريم طبيبة أطفال وتفضل القهوة", model="gemini-helium", entry_id="pv_e1")
+    called_models = []
+
+    def _pv_refuse_then_ok(model, sys_p, usr_p):
+        called_models.append(model)
+        if model == "gpt-6.3-astra":
+            return "I'm sorry, I can't assist with this.", model, 2.1, None
+        return json.dumps({
+            "status": "ok",
+            "summary": "معلومة عن أخت المالك مريم",
+            "topic": "family",
+            "facts": ["أخت المالك مريم طبيبة أطفال"],
+            "glossary_candidates": [{"term": "مريم", "reason": "اسم أخت المالك"}],
+            "suggestions": [{"kind": "note", "text": "حفظ تفاصيل العائلة"}],
+            "reason": "تم استخلاص حقيقة عائلية واضحة",
+        }, ensure_ascii=False), "claude-fable-5-2", 6.4, None
+
+    r1 = memory_index.digest_new_entries(pixverse_fn=_pv_refuse_then_ok)
+    assert r1["ok"] is True and r1["processed"] == 1 and r1["llm_calls"] == 1
+    assert called_models == ["gpt-6.3-astra", "claude-fable-5-2"]
+    assert "أخت المالك مريم" in memory_index.get_index_context()
+    dlog = memory_index.read_digest_log()
+    assert len(dlog) == 2
+    assert dlog[0]["status"] == "refusal" and dlog[0]["model"] == "gpt-6.3-astra"
+    assert dlog[1]["status"] == "applied" and dlog[1]["model"] == "claude-fable-5-2"
+    assert "events.ndjson" in dlog[1]["written_to"] and "glossary_candidates.md" in dlog[1]["written_to"]
+
+    # 2. فويس قصير جداً (كلمتين) -> status="noop" يُثبَت في digest_log و events.ndjson ويُعلّم processed
+    archive.append("تمام ماشي", model="gemini-helium", entry_id="pv_noop")
+
+    def _pv_noop(model, sys_p, usr_p):
+        return json.dumps({
+            "status": "noop",
+            "summary": "تأكيد قصير من كلمتين",
+            "topic": "notes",
+            "facts": [],
+            "glossary_candidates": [],
+            "suggestions": [],
+            "reason": "لا توجد حقائق جديدة في العبارة القصيرة",
+        }, ensure_ascii=False), model, 1.8, None
+
+    r2 = memory_index.digest_new_entries(pixverse_fn=_pv_noop)
+    assert r2["ok"] is True and r2["processed"] == 1
+    assert any(ev.get("kind") == "voice_reviewed" and ev.get("status") == "noop" for ev in memory.read_events())
+    assert memory_index.read_digest_log()[-1]["status"] == "noop"
+
+    # 3. فشل كل موديلات PixVerse -> لا يُلمس processed_map ويعاد نفس الفويس في الدورة التالية
+    archive.append("فويس يجب أن يُعاد عند فشل الكل", model="gemini-helium", entry_id="pv_retry")
+
+    def _pv_all_bad(model, sys_p, usr_p):
+        return "رد غير مفهوم ليس JSON", model, 1.2, None
+
+    r3 = memory_index.digest_new_entries(pixverse_fn=_pv_all_bad)
+    assert r3["ok"] is False and r3["failed"] == 1
+    assert "pv_retry" not in (memory._load_mem_state().get("processed_map") or {})
+    assert memory.write_health()["errors"] >= 1
+
+    # 4. الوضع العشوائي random + إعادة نفس الفويس pv_retry بنجاح
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODEL_MODE", "random")
+    r4 = memory_index.digest_new_entries(pixverse_fn=_pv_noop)
+    assert r4["ok"] is True and r4["processed"] == 1
+    assert "pv_retry" in (memory._load_mem_state().get("processed_map") or {})

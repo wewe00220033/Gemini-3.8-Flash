@@ -24,7 +24,7 @@ _CONFIG_MODULES = (
     "sessions", "delivery", "logkit", "observability", "incidents", "watchdog",
     "jobs", "voice_queue", "backup", "audit", "panel", "fsm", "assistant",
     "interactions_client", "web_service", "key_manager", "telegram_bot", "autothread",
-    "main", "supervisor", "model_state", "pipeline_defaults", "pipeline_config", "pipeline_runner", "engines_openai", "engines", "hot_reload", "drafts", "memory",
+    "main", "supervisor", "model_state", "pipeline_defaults", "pipeline_config", "pipeline_runner", "engines_openai", "engines", "hot_reload", "drafts", "memory", "memory_index",
 )
 
 
@@ -34,6 +34,7 @@ def _apply_tmp_paths(mp, cfg_cls, base_dir):
         "DATA_DIR": base,
         "KEYS_JSON_FILE": os.path.join(base, "keys.json"),
         "KEYS_TXT_FILE": os.path.join(base, "keys.txt"),
+        "KEYS_REMOVED_FILE": os.path.join(base, "keys_removed.json"),
         "JOBS_FILE": os.path.join(base, "state", "jobs.ndjson"),
         "CIRCUIT_FILE": os.path.join(base, "state", "circuit.json"),
         "KEY_GROUPS_FILE": os.path.join(base, "state", "key_groups.json"),
@@ -49,6 +50,13 @@ def _apply_tmp_paths(mp, cfg_cls, base_dir):
         "MEMORY_FILE": os.path.join(base, "memory", "MEMORY.md"),
         "DYNAMIC_PROFILE_FILE": os.path.join(base, "memory", "DYNAMIC_PROFILE.md"),
         "MEMORY_STATE_FILE": os.path.join(base, "memory", "state.json"),
+        "MEMORY_INDEX_FILE": os.path.join(base, "memory", "MEMORY_INDEX.md"),
+        "MEMORY_IMPORT_FILE": os.path.join(base, "memory", "MEMORY_IMPORT.md"),
+        "MEMORY_EVENTS_FILE": os.path.join(base, "memory", "events.ndjson"),
+        "MEMORY_FTS_DB": os.path.join(base, "state", "memory_fts.db"),
+        "MEMORY_GLOSSARY_CANDIDATES_FILE": os.path.join(base, "memory", "glossary_candidates.md"),
+        "MEMORY_SUGGESTIONS_FILE": os.path.join(base, "memory", "suggestions.md"),
+        "MEMORY_DIGEST_LOG_FILE": os.path.join(base, "memory", "digest_log.ndjson"),
         "DRAFTS_DIR": os.path.join(base, "drafts"),
         "SESSIONS_DIR": os.path.join(base, "sessions"),
         "SESSIONS_INDEX_FILE": os.path.join(base, "sessions", "sessions_index.json"),
