@@ -975,6 +975,50 @@ def coverage_stats() -> dict:
     }
 
 
+_POOL_EXHAUSTED_MARKERS = ("no eligible account", "لا توجد حسابات")
+
+
+def _is_pool_exhausted_error(err: object) -> bool:
+    s = str(err or "").lower()
+    return any(m in s for m in _POOL_EXHAUSTED_MARKERS)
+
+
+def next_pixverse_reset_cairo_str(now_utc: Optional[float] = None) -> str:
+    """يرجع موعد التصفير اليومي القادم لحسابات PixVerse (00:05 UTC) بصيغة HH:MM بتوقيت القاهرة."""
+    import datetime as _dt
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(str(getattr(Config, "DISPLAY_TZ", "Africa/Cairo") or "Africa/Cairo"))
+    except Exception:
+        tz = _dt.timezone(_dt.timedelta(hours=2))
+    now = _dt.datetime.fromtimestamp(now_utc, tz=_dt.timezone.utc) if now_utc is not None else _dt.datetime.now(_dt.timezone.utc)
+    reset_utc = now.replace(hour=0, minute=5, second=0, microsecond=0)
+    if now >= reset_utc:
+        reset_utc = reset_utc + _dt.timedelta(days=1)
+    return reset_utc.astimezone(tz).strftime("%H:%M")
+
+
+def format_digest_notification(res: dict) -> str:
+    """يبني رسالة تليجرام واضحة ومختصرة لدورة معالج الذاكرة (مع الحفاظ على إرسالها كل 30 دقيقة)."""
+    cov = res.get("coverage") or {}
+    cov_s = f"{cov.get('digested', 0)}/{cov.get('total', 0)} (متبقٍ {cov.get('pending', 0)})" if cov else "?"
+    processed = int(res.get("processed") or 0)
+    failed = int(res.get("failed") or 0)
+    if res.get("pool_exhausted"):
+        reset_hm = next_pixverse_reset_cairo_str()
+        part = f" · عولجت {processed}" if processed else ""
+        return (
+            f"⏸️ دورة الذاكرة: حسابات PixVerse خلصت (في التبريد حتى {reset_hm} القاهرة){part}\n"
+            f"📊 التغطية: {cov_s}"
+        )
+    models_s = ",".join(dict.fromkeys(res.get("models_used") or [])) or "—"
+    return (
+        f"🧭 دورة الذاكرة ({models_s}): راجعت {processed}"
+        + (f" · فشل {failed}" if failed else "")
+        + f"\n📊 التغطية: {cov_s}"
+    )
+
+
 def _process_entry_with_pixverse(
     entry_id: str,
     body: str,
@@ -1013,6 +1057,7 @@ def _process_entry_with_pixverse(
 
     last_err = "no_models"
     attempts = 0
+    pool_exhausted = False
     for model in models:
         attempts += 1
         t0 = time.monotonic()
@@ -1035,6 +1080,10 @@ def _process_entry_with_pixverse(
                 "error": last_err,
                 "written_to": [],
             })
+            if _is_pool_exhausted_error(last_err):
+                pool_exhausted = True
+                logger.info("⏸️ memory_digest: [%s] · %s · %.1fث · نفدت حسابات PixVerse — إيقاف فوري للدورة", entry_id[:12], eff_model, el)
+                break
             logger.info("⚠️ memory_digest: [%s] · %s · %.1fث · error=%s — تبديل للموديل التالي", entry_id[:12], eff_model, el, last_err[:60])
             continue
 
@@ -1180,9 +1229,11 @@ def _process_entry_with_pixverse(
         }
 
     # فشل كل موديلات PixVerse -> لا نلمس digested_map لكي يعاد نفس الفويس في الدورة التالية
+    if pool_exhausted:
+        return {"ok": False, "skipped": False, "entry_id": entry_id, "error": last_err, "attempts": attempts, "pool_exhausted": True}
     memory._record_write_error(f"digest:{entry_id[:12]}", RuntimeError(last_err))
     logger.warning("⚠️ memory_digest: فشل [%s] بعد %d محاولات PixVerse (%s) — سيعاد لاحقاً", entry_id[:12], attempts, last_err)
-    return {"ok": False, "skipped": False, "entry_id": entry_id, "error": last_err, "attempts": attempts}
+    return {"ok": False, "skipped": False, "entry_id": entry_id, "error": last_err, "attempts": attempts, "pool_exhausted": False}
 
 
 def digest_new_entries(
@@ -1219,6 +1270,7 @@ def digest_new_entries(
     processed = 0
     failed = 0
     llm_calls = 0
+    pool_exhausted = False
     models_used: List[str] = []
     try:
         # 1. جمع جميع المدخلات المؤهلة من ALL.md وMEMORY_IMPORT.md
@@ -1261,6 +1313,9 @@ def digest_new_entries(
                         models_used.append(res["model"])
                 if not res.get("ok"):
                     failed += 1
+                    if res.get("pool_exhausted"):
+                        pool_exhausted = True
+                        break
                 elif not res.get("skipped"):
                     processed += 1
 
@@ -1275,6 +1330,7 @@ def digest_new_entries(
             "skipped": processed == 0 and failed == 0,
             "processed": processed,
             "failed": failed,
+            "pool_exhausted": pool_exhausted,
             "rebuilt": force_rebuild,
             "llm_calls": llm_calls,
             "models_used": models_used,

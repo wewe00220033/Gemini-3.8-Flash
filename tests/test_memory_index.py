@@ -561,6 +561,73 @@ def test_digested_map_migrates_legacy_log_without_sha1(tmp_path, monkeypatch):
     assert cov["total"] == 1 and cov["digested"] == 1 and cov["pending"] == 0
 
 
+def test_pool_exhausted_short_circuits_immediately_and_formats_clear_tg_note(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_BACKFILL_BATCH", 5)
+
+    for i in range(1, 6):
+        archive.append(f"فويس {i} لاختبار الفرملة الفورية", model="gemini-helium", entry_id=f"pe_{i}")
+
+    # 1. نفاد فوري من أول محاولة: يجب استدعاء موديل واحد فقط على مدخل واحد فقط (بدل 10 محاولات!)
+    calls = []
+
+    def _pv_no_acc(model, sys_p, usr_p):
+        eid = usr_p.split("معرّف المدخل: ", 1)[1].splitlines()[0].strip()
+        calls.append((eid, model))
+        return None, model, 0.5, "فشل المحرك المحلي: [pixverse] failed: فشل شات PixVerse بعد 0 محاولة: no eligible account"
+
+    r1 = memory_index.digest_new_entries(pixverse_fn=_pv_no_acc)
+    assert r1["ok"] is False and r1["pool_exhausted"] is True
+    assert r1["processed"] == 0 and r1["failed"] == 1 and r1["llm_calls"] == 1
+    assert len(calls) == 1
+    assert memory.write_health()["errors"] == 0
+    assert memory_index.coverage_stats()["digested"] == 0
+
+    note_empty = memory_index.format_digest_notification(r1)
+    assert "حسابات PixVerse خلصت" in note_empty and "في التبريد حتى" in note_empty
+    assert "0/5" in note_empty and "متبقٍ 5" in note_empty
+    assert "local" not in note_empty
+
+    # 2. دورة جزئية: مدخل 1 ينجح، مدخل 2 يصطدم بنفاد الحسابات -> تتوقف فوراً ولا تلمس الباقين
+    calls.clear()
+
+    def _pv_one_then_empty(model, sys_p, usr_p):
+        eid = usr_p.split("معرّف المدخل: ", 1)[1].splitlines()[0].strip()
+        calls.append((eid, model))
+        if len(calls) == 1:
+            return json.dumps({
+                "status": "noop",
+                "summary": "تمت قراءة المدخل الأول",
+                "topic": "notes",
+                "facts": [],
+                "glossary_candidates": [],
+                "suggestions": [],
+                "reason": "مراجعة اختبارية",
+            }, ensure_ascii=False), model, 1.2, None
+        return None, model, 0.4, "no eligible account"
+
+    r2 = memory_index.digest_new_entries(pixverse_fn=_pv_one_then_empty)
+    assert r2["ok"] is False and r2["pool_exhausted"] is True
+    assert r2["processed"] == 1 and r2["failed"] == 1 and len(calls) == 2
+    assert r2["coverage"]["digested"] == 1 and r2["coverage"]["pending"] == 4
+    note_partial = memory_index.format_digest_notification(r2)
+    assert "عولجت 1" in note_partial and "1/5" in note_partial
+
+    # 3. رسالة النجاح العادية والخطأ العادي (ليس نفاد حسابات)
+    note_ok = memory_index.format_digest_notification({
+        "processed": 5, "failed": 0, "pool_exhausted": False,
+        "models_used": ["gpt-6.3-astra"], "coverage": {"digested": 5, "total": 5, "pending": 0},
+    })
+    assert "gpt-6.3-astra" in note_ok and "راجعت 5" in note_ok and "فشل" not in note_ok
+
+    note_err = memory_index.format_digest_notification({
+        "processed": 0, "failed": 2, "pool_exhausted": False,
+        "models_used": [], "coverage": {"digested": 1, "total": 5, "pending": 4},
+    })
+    assert "فشل 2" in note_err and "local" not in note_err
+
+
 def test_pixverse_only_digest_rotation_noop_and_retry_proof(tmp_path, monkeypatch):
     mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))
