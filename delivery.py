@@ -86,6 +86,23 @@ class RateLimitError(Exception):
         super().__init__(message or f"Telegram rate limit: retry after {self.retry_after:.1f}s")
 
 
+def _live_replace_enabled() -> bool:
+    if not getattr(Config, "LIVE_REPLACE_ON_FINAL", True):
+        return False
+    if "PYTEST_CURRENT_TEST" in os.environ and not getattr(Config, "LIVE_REPLACE_ALLOW_IN_TESTS", False):
+        return False
+    return True
+
+
+def _send_text_quiet(sender, text, anchor, parse_mode="HTML", silent=False):
+    if not silent:
+        return sender.send_text(text, anchor, parse_mode)
+    try:
+        return sender.send_text(text, anchor, parse_mode, disable_notification=True)
+    except TypeError:
+        return sender.send_text(text, anchor, parse_mode)
+
+
 class LiveMessageController:
     """
     منسق الرسالة الحية الفردية (Single-Writer) لمسار السبك (Synthesizer).
@@ -96,7 +113,7 @@ class LiveMessageController:
     - يقسم المخرجات النهائية الطويلة (> 4000 UTF-16) وفق إعدادات display وحفظ المسودات آلياً.
     """
     def __init__(self, sender, anchor, title=None, session_name=None, role_id=None, min_edit_interval=1.5,
-                 chat_id=None, user_id=None, entry_id=None, thread_badge=None):
+                 chat_id=None, user_id=None, entry_id=None, thread_badge=None, replace_on_final=False):
         self.sender = sender
         self.anchor = anchor
         self.title = title
@@ -107,6 +124,7 @@ class LiveMessageController:
         self.user_id = user_id
         self.entry_id = entry_id
         self.thread_badge = thread_badge
+        self.replace_on_final = bool(replace_on_final)
         self.icons = None
         self._writer_lock = threading.Lock()
         self.live_mid = None
@@ -114,13 +132,14 @@ class LiveMessageController:
         self._last_edit_time = 0.0
         self._rate_limited_until = 0.0
 
-    def start_live(self, initial_html):
-        """إرسال الرسالة الحية الأولى في الشات وحجز live_mid."""
+    def start_live(self, initial_html, silent=None):
+        """إرسال الرسالة الحية الأولى في الشات وحجز live_mid (صامتة افتراضياً عند تفعيل replace_on_final)."""
+        use_silent = self.replace_on_final if silent is None else bool(silent)
         with self._writer_lock:
             if self.live_mid is not None or self.finalized:
                 return self.live_mid
             try:
-                self.live_mid = self.sender.send_text(initial_html, self.anchor, "HTML")
+                self.live_mid = _send_text_quiet(self.sender, initial_html, self.anchor, "HTML", silent=use_silent)
             except Exception as e:
                 logger.warning("⚠️ فشل فتح الرسالة الحية: %s", e)
                 self.live_mid = None
@@ -247,7 +266,7 @@ class LiveMessageController:
 
             html_chunks_fn = tg_format.html_chunks
 
-            can_edit = self.live_mid is not None and getattr(self.sender, "edit_text", None) is not None
+            can_edit = (not self.replace_on_final) and self.live_mid is not None and getattr(self.sender, "edit_text", None) is not None
             can_delete = self.live_mid is not None and getattr(self.sender, "delete_text", None) is not None
 
             def _try_edit_text(mid, text_body, parse_mode="HTML", markup=None):
@@ -1266,7 +1285,7 @@ def _sync_autothread_result(
         and (raw_text or polished_text)
         and (not in_pytest or getattr(Config, "AGENT_BRIEF_ALLOW_IN_TESTS", False))
     )
-    if allow_brief and intent not in ("ask_bot", "memory_update"):
+    if allow_brief:
         try:
             import assistant
             brief_mid = assistant.send_agent_brief(
@@ -1335,7 +1354,8 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
     no_prelim = bool(prelim_failed or direct_mode)
     controller = LiveMessageController(
         sender, anchor, title=result.get("title"), session_name=session_name, role_id=role_id,
-        chat_id=chat_id, user_id=user_id, entry_id=entry_id, thread_badge=thread_badge
+        chat_id=chat_id, user_id=user_id, entry_id=entry_id, thread_badge=thread_badge,
+        replace_on_final=_live_replace_enabled(),
     )
     if no_prelim:
         with res_lock:

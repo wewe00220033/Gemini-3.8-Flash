@@ -58,6 +58,8 @@ SET_WHITELIST = {
     "memory_digest_interval":   ("int", (5, 360), "فاصل تنظيم الذاكرة (د)"),
     "memory_digest_model_mode": ("choice", ("order", "random"), "وضع اختيار موديل الذاكرة"),
     "memory_digest_timeout":    ("int", (30, 300), "مهلة PixVerse للذاكرة (ث)"),
+    "live_replace_on_final":    ("bool", None, "مسح رسالة الانتظار بالسبك"),
+    "agent_brief_replace_on_final": ("bool", None, "مسح رسالة الانتظار بالرسالة التالتة"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -87,6 +89,8 @@ SET_CONFIG_ATTR = {
     "memory_digest_interval": "MEMORY_DIGEST_INTERVAL_MIN",
     "memory_digest_model_mode": "MEMORY_DIGEST_MODEL_MODE",
     "memory_digest_timeout": "MEMORY_DIGEST_TIMEOUT_SEC",
+    "live_replace_on_final": "LIVE_REPLACE_ON_FINAL",
+    "agent_brief_replace_on_final": "AGENT_BRIEF_REPLACE_ON_FINAL",
 }
 
 

@@ -628,6 +628,102 @@ def test_pool_exhausted_short_circuits_immediately_and_formats_clear_tg_note(tmp
     assert "فشل 2" in note_err and "local" not in note_err
 
 
+def test_agent_brief_clean_copy_strips_headings_and_replace_mode_order(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(config.Config, "LIVE_REPLACE_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_REPLACE_ON_FINAL", True)
+    monkeypatch.setattr(config.Config, "LIVE_REPLACE_ON_FINAL", True)
+
+    # 1. فصل العناوين العربية القديمة + إخفاء الملاحظة الفارغة
+    body, ctx, note = assistant._split_agent_brief_sections(
+        "**السياق / المشروع:** بوت تليجرام\n\n"
+        "**الرسالة الجاهزة للوكيل:** راجع ملف الكونفيج وظبط الإشعارات.\n\n"
+        "### ملاحظة / مصطلح للقاموس:\n"
+    )
+    assert body == "راجع ملف الكونفيج وظبط الإشعارات."
+    assert ctx == "بوت تليجرام"
+    assert note == ""
+    assert "السياق" not in body and "الرسالة الجاهزة" not in body and "ملاحظة" not in body
+
+    # 2. الوسوم الجديدة <brief_context>/<brief_note>
+    body2, ctx2, note2 = assistant._split_agent_brief_sections(
+        "<brief_context>متابعة البوت</brief_context>\n"
+        "نفّذ التعديل المطلوب فقط.\n"
+        "<brief_note>تأكد من كلمة Orchestrator</brief_note>"
+    )
+    assert body2 == "نفّذ التعديل المطلوب فقط."
+    assert ctx2 == "متابعة البوت" and note2 == "تأكد من كلمة Orchestrator"
+
+    # 3. وضع replace في الرسالة التالتة: انتظار صامت -> إرسال النهائية بإشعار -> مسح الانتظار
+    events = []
+
+    class _OrderedSender:
+        def __init__(self):
+            self.sent = []
+            self.edited = []
+            self.deleted = []
+        def send_text(self, text, reply_to_id=None, parse_mode="HTML", disable_notification=False, **kw):
+            mid = len(self.sent) + 1
+            self.sent.append({"mid": mid, "text": text, "silent": disable_notification})
+            events.append(("send", mid, disable_notification))
+            return mid
+        def edit_text(self, message_id, text, parse_mode="HTML", **kw):
+            self.edited.append((message_id, text))
+            events.append(("edit", message_id))
+            return True
+        def delete_text(self, message_id):
+            self.deleted.append(message_id)
+            events.append(("delete", message_id))
+            return True
+
+    sender = _OrderedSender()
+    mid = assistant.send_agent_brief(
+        chat_id="1",
+        entry_id="v_rep_1",
+        raw_text="راجع الكونفيج",
+        sender=sender,
+        reply_to_id=77,
+        generate_fn=lambda s, u, use_search=False: ("**السياق / المشروع:** بوت\n**الرسالة الجاهزة للوكيل:** اعمل المطلوب.", None),
+    )
+    assert mid == 2
+    assert events[0] == ("send", 1, True)   # انتظار صامت
+    assert events[1] == ("send", 2, False)  # النهائية بإشعار حقيقي
+    assert events[2] == ("delete", 1)       # مسح الانتظار بعد تأكيد وصول النهائية
+    inside_pre = sender.sent[1]["text"].split("<pre>", 1)[1].split("</pre>", 1)[0]
+    assert inside_pre == "اعمل المطلوب."
+
+    # 4. وضع replace في السبك (LiveMessageController)
+    ctrl_sender = _OrderedSender()
+    events.clear()
+    ctrl = delivery.LiveMessageController(ctrl_sender, anchor=10, replace_on_final=True)
+    live_mid = ctrl.start_live("⏳ جاري السبك...")
+    assert live_mid == 1 and events[-1] == ("send", 1, True)
+    mids = ctrl.finalize("النسخة الذهبية النهائية", is_golden=False)
+    assert mids == [2]
+    assert events[1] == ("send", 2, False)
+    assert events[2] == ("delete", 1)
+
+    # 5. AGENT_BRIEF لم يعد يتخطى intent='ask_bot' أو 'memory_update'
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_ALLOW_IN_TESTS", True)
+    brief_calls = []
+    monkeypatch.setattr(assistant, "send_agent_brief", lambda **kw: brief_calls.append(kw["entry_id"]) or 55)
+    monkeypatch.setattr(assistant, "on_voice_turn_complete", lambda **kw: 66)
+    delivery._sync_autothread_result(
+        chat_id="1",
+        thread_res={"thread_id": "t1", "count": 2},
+        entry_id="e_ask_brief",
+        polished_msg_id=10,
+        polished_text="منظم",
+        topic="coding",
+        leak_blocked=False,
+        raw_text="شوف إيه الصح في التعديل ده",
+        intent="ask_bot",
+        sender=ctrl_sender,
+        reply_anchor=10,
+    )
+    assert brief_calls == ["e_ask_brief"]
+
+
 def test_pixverse_only_digest_rotation_noop_and_retry_proof(tmp_path, monkeypatch):
     mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))
