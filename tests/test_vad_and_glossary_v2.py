@@ -71,7 +71,7 @@ def test_bundled_glossary_json_has_141_entries_and_guest_vs_gist(tmp_path):
     copy_p = tmp_path / "glossary.json"
     shutil.copy2(ROOT / "glossary.json", copy_p)
     g = glossary.Glossary(str(copy_p))
-    assert len(g.doc["entries"]) == 151
+    assert len(g.doc["entries"]) == 156
 
     guest_out, _ = g.apply("حساب جيست على البلايستيشن", target="polished", count_hits=False)
     assert "Guest" in guest_out and "Gist" not in guest_out
