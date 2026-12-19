@@ -809,7 +809,9 @@
       "patterns": [
         "جيميني",
         "جيمناي",
-        "جيمني"
+        "جيمني",
+        "جمني",
+        "جمناي"
       ],
       "replacement": "Gemini",
       "kind": "spelling",
@@ -817,7 +819,7 @@
       "status": "confirmed",
       "context_rules": [],
       "id": "g_046",
-      "hits": 0,
+      "hits": 2,
       "created": "2026-12-01T00:00:00Z"
     },
     {
@@ -2834,6 +2836,166 @@
       "context_rules": [],
       "hits": 0,
       "created": "2026-12-13T01:30:00Z"
+    },
+    {
+      "id": "g_152",
+      "patterns": [
+        "كاربون",
+        "كربون",
+        "جيميني كاربون",
+        "جيمني كاربون",
+        "جمني كاربون",
+        "جمناي كاربون",
+        "gemini carbon"
+      ],
+      "replacement": "Gemini Carbon",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "ورق",
+            "بطارية",
+            "فحم",
+            "كيمياء",
+            "سيارة",
+            "عربية",
+            "ثاني أكسيد"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: Gemini Carbon",
+      "hits": 4,
+      "created": "2026-12-19T22:33:00Z"
+    },
+    {
+      "id": "g_153",
+      "patterns": [
+        "نيون",
+        "جيميني نيون",
+        "جيمني نيون",
+        "جمني نيون",
+        "جمناي نيون",
+        "gemini neon"
+      ],
+      "replacement": "Gemini Neon",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "لمبة",
+            "لمبه",
+            "نور",
+            "إضاءة",
+            "اضاءة",
+            "كهرباء",
+            "لون"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: Gemini Neon",
+      "hits": 1,
+      "created": "2026-12-19T22:33:00Z"
+    },
+    {
+      "id": "g_154",
+      "patterns": [
+        "هيليوم",
+        "هليوم",
+        "جيميني هيليوم",
+        "جيمني هيليوم",
+        "جمني هيليوم",
+        "جمناي هيليوم",
+        "gemini helium"
+      ],
+      "replacement": "Gemini Helium",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "بالون",
+            "بالونة",
+            "غاز",
+            "طيارة"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: Gemini Helium",
+      "hits": 1,
+      "created": "2026-12-19T22:33:00Z"
+    },
+    {
+      "id": "g_155",
+      "patterns": [
+        "هيدروجين",
+        "هيدروچين",
+        "جيميني هيدروجين",
+        "جيمني هيدروجين",
+        "جمني هيدروجين",
+        "جمناي هيدروجين",
+        "gemini hydrogen"
+      ],
+      "replacement": "Gemini Hydrogen",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "غاز",
+            "وقود",
+            "قنبلة",
+            "ماء",
+            "كيمياء"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: Gemini Hydrogen",
+      "hits": 1,
+      "created": "2026-12-19T22:33:00Z"
+    },
+    {
+      "id": "g_156",
+      "patterns": [
+        "اوركسترا",
+        "أوركسترا",
+        "اوركستريتور",
+        "أوركستريتور",
+        "اوركستراتور",
+        "أوركستراتور",
+        "اوركيستراتور",
+        "أوركيستراتور"
+      ],
+      "replacement": "Orchestrator",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "موسيقى",
+            "موسيقي",
+            "حفلة",
+            "أوبرا",
+            "اوبرا",
+            "عزف",
+            "فرقة"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: Orchestrator",
+      "hits": 2,
+      "created": "2026-12-19T22:33:00Z"
     }
   ]
 }
