@@ -473,6 +473,94 @@ def test_send_agent_brief_live_waiting_180_and_clean_copy_block(tmp_path, monkey
     assert "PixVerse" in outside_pre and "gpt-6.3-astra" in outside_pre and "12.3ث" in outside_pre
 
 
+def test_facts_guard_moves_uncertain_and_temporary_to_suggestions():
+    raw_json = json.dumps({
+        "status": "ok",
+        "summary": "مراجعة جودة الحقائق",
+        "topic": "coding",
+        "facts": [
+            "أخو المالك عمر يعمل مبرمجاً",
+            "المالك يذكر أن الساعة كانت 11:50 وتوقع التنفيذ 12:20",
+            "نموذج قسطرة 63 [؟] لا يدعم استقبال الصور",
+            "لا يوجد زر نسخ للرسالة المطلوب إرسالها",
+            "هل سيرد الموديل بعد نصف ساعة؟",
+        ],
+        "glossary_candidates": [],
+        "suggestions": [],
+        "reason": "اختبار فصل الدائم عن المؤقت",
+    }, ensure_ascii=False)
+    parsed, err = memory_index.parse_digest_json(raw_json)
+    assert err is None
+    assert parsed["facts"] == ["أخو المالك عمر يعمل مبرمجاً"]
+    sg_texts = " | ".join(s["text"] for s in parsed["suggestions"])
+    assert "11:50" in sg_texts and "قسطرة 63 [؟]" in sg_texts and "لا يوجد زر نسخ" in sg_texts and "نصف ساعة؟" in sg_texts
+
+
+def test_digested_map_separation_backfill_anti_starvation_and_sha_invalidation(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_BACKFILL_BATCH", 5)
+
+    # إنشاء 8 فويسات في ALL.md: كلها مفهرسة بحثياً فقط (processed_map)، ولا واحد اتراجع بـ AI بعد!
+    for i in range(1, 9):
+        archive.append(f"فويس رقم {i} عن موضوع عام", model="gemini-helium", entry_id=f"old_{i}")
+    memory_index.digest_new_entries(require_llm=False, max_items=50)
+    cov0 = memory_index.coverage_stats()
+    assert cov0["total"] == 8 and cov0["indexed"] == 8 and cov0["digested"] == 0 and cov0["pending"] == 8
+
+    # دفعة Backfill = 5: تختار 3 من الأحدث (old_8, old_7, old_6) + 2 من الأقدم (old_1, old_2) لمنع تجويع الأقدم!
+    seen_ids = []
+
+    def _pv_ok(model, sys_p, usr_p):
+        eid = usr_p.split("معرّف المدخل: ", 1)[1].splitlines()[0].strip()
+        seen_ids.append(eid)
+        return json.dumps({
+            "status": "noop",
+            "summary": f"تمت مراجعة {eid}",
+            "topic": "notes",
+            "facts": [],
+            "glossary_candidates": [],
+            "suggestions": [],
+            "reason": "مراجعة اختبارية",
+        }, ensure_ascii=False), "gpt-6.3-astra", 1.1, None
+
+    r1 = memory_index.digest_new_entries(pixverse_fn=_pv_ok)
+    assert r1["ok"] is True and r1["processed"] == 5
+    assert seen_ids == ["old_8", "old_7", "old_6", "old_1", "old_2"]
+    assert r1["coverage"]["digested"] == 5 and r1["coverage"]["pending"] == 3
+    assert "5 / 8" in memory_index.get_index_context()
+
+    # الدورة التانية تكمل الـ 3 المتبقين (old_5, old_4, old_3) -> تغطية 8/8!
+    seen_ids.clear()
+    r2 = memory_index.digest_new_entries(pixverse_fn=_pv_ok)
+    assert r2["ok"] is True and r2["processed"] == 3
+    assert set(seen_ids) == {"old_5", "old_4", "old_3"}
+    assert r2["coverage"]["digested"] == 8 and r2["coverage"]["pending"] == 0
+
+    # تعديل مدخل قديم بـ addendum يغيّر content_sha1 -> يعود pending ويُراجع تلقائياً!
+    archive.append_polished("تحديث منظم لمدخل old_1 بتفاصيل جديدة", entry_id="old_1")
+    cov_after_edit = memory_index.coverage_stats()
+    assert cov_after_edit["digested"] == 7 and cov_after_edit["pending"] == 1
+
+    # فشل كتابة digest_log.ndjson -> لا يُحدّث digested_map!
+    with monkeypatch.context() as mp:
+        mp.setattr(memory_index, "_append_digest_log", lambda rec: False)
+        r_fail = memory_index.digest_new_entries(pixverse_fn=_pv_ok)
+        assert r_fail["ok"] is False and r_fail["failed"] == 1
+        assert memory_index.coverage_stats()["digested"] == 7
+
+
+def test_digested_map_migrates_legacy_log_without_sha1(tmp_path, monkeypatch):
+    mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
+    archive.append("فويس قديم اتعالج قبل الترقية", model="gemini-helium", entry_id="leg_1")
+    # سجل قديم بدون content_sha1 كما في Bot-Hosting الساعة 12:19
+    (mem_dir / "digest_log.ndjson").write_text(
+        json.dumps({"entry_id": "leg_1", "model": "gpt-6.3-astra", "status": "applied", "v": 1}) + "\n",
+        encoding="utf-8",
+    )
+    cov = memory_index.coverage_stats()
+    assert cov["total"] == 1 and cov["digested"] == 1 and cov["pending"] == 0
+
+
 def test_pixverse_only_digest_rotation_noop_and_retry_proof(tmp_path, monkeypatch):
     mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))

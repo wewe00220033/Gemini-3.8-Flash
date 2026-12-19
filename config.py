@@ -327,6 +327,8 @@ class Config:
     MEMORY_DIGEST_MODEL_MODE = _mdm if _mdm in ("order", "random") else "order"
     del _mdm
     MEMORY_DIGEST_TIMEOUT_SEC = float(os.environ.get("MEMORY_DIGEST_TIMEOUT_SEC", "180.0"))
+    MEMORY_DIGEST_BACKFILL_BATCH = max(1, min(25, int(os.environ.get("MEMORY_DIGEST_BACKFILL_BATCH", "5") or 5)))
+    MEMORY_DIGEST_NOTIFY_TG = os.environ.get("MEMORY_DIGEST_NOTIFY_TG", "1") not in ("0", "false", "False", "")
     MEMORY_DIGEST_LOG_FILE = os.environ.get("MEMORY_DIGEST_LOG_FILE", "").strip() or os.path.join(MEMORY_DIR, "digest_log.ndjson")
     MEMORY_DIGEST_ALLOW_IN_TESTS = False
     MEMORY_INDEX_MAX_LINES = int(os.environ.get("MEMORY_INDEX_MAX_LINES", "300"))

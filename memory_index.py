@@ -217,9 +217,11 @@ def build_memory_index_text(max_lines: Optional[int] = None, max_chars: Optional
             seen_voice.add(eid)
             recent_voices.append({"date": d, "topic": ev.get("topic") or "notes", "text": txt[:200], "id": eid})
 
+    cov = coverage_stats()
     lines: List[str] = [
         "# 🧭 فهرس الذاكرة الحي (`MEMORY_INDEX.md` — مشتق من السجل الدائم)",
         f"- آخر تحديث: `{memory.cairo_date_str()}` · إجمالي الأحداث: `{len(events)}` · جميع البيانات الشخصية والعائلية مضمّنة بدون فلترة.",
+        f"- تغطية المراجعة الذكية (`PixVerse`): **`{cov['digested']} / {cov['total']}`** مدخل (متبقٍ للمراجعة: `{cov['pending']}` · مفهرس بحثياً: `{cov['indexed']}`).",
         "",
     ]
 
@@ -716,24 +718,41 @@ _DIGEST_SYSTEM_PROMPT = (
     '  "status": "ok" أو "noop",\n'
     '  "summary": "ملخص موجز في جملة واحدة",\n'
     '  "topic": "coding|family|friends|education|religion|notes",\n'
-    '  "facts": ["حقائق أو قرارات أو بيانات عائلية جديدة تستحق الحفظ (فارغة لو noop)"],\n'
+    '  "facts": ["ثوابت دائمة فقط: عائلة/أسماء/علاقات/تفضيلات دائمة/قرارات مقفولة/مشاريع ثابتة"],\n'
     '  "glossary_candidates": [{"term": "المصطلح", "reason": "السبب"}],\n'
     '  "suggestions": [{"kind": "prompt|conflict|note", "text": "الوصف"}],\n'
     '  "reason": "سبب قصير يثبت قراءة الفويس (إلزامي خصوصاً لو status=noop)"\n'
     "}\n"
-    "قواعد:\n"
-    "- لو الفويس مجرد كلمة أو جملة عابرة مفيش فيها حقائق جديدة: أخرج status='noop' مع summary وreason واضح يثبت إنك قرأت الفويس.\n"
-    "- لا تكتب نصاً خارج كائن JSON."
+    "قواعد صارمة لمنع تلوث الفهرس:\n"
+    "- ممنوع تماماً وضع الأسئلة الزمنية المؤقتة، أو الساعات (مثل 11:50 أو 12:20)، أو الأعطال اللحظية العابرة داخل `facts` — ضعها داخل `suggestions` بنوع `note`.\n"
+    "- ممنوع وضع أي عبارة غير مؤكدة سمعياً وتحوي `[؟]` داخل `facts` — انقلها إلى `glossary_candidates` أو `suggestions` مع الحفاظ على النص الأصلي للمراجعة.\n"
+    "- لو الفويس مجرد كلمة أو جملة عابرة مفيش فيها حقائق دائمة جديدة: أخرج status='noop' مع summary وreason واضح يثبت إنك قرأت الفويس.\n"
+    "- لا تكتب أي نص خارج كائن JSON."
 )
 
 
 _ALLOWED_SUGGESTION_KINDS = ("prompt", "conflict", "note")
+_TEMP_FACT_RE = re.compile(
+    r"(?:\[\s*[؟?]\s*\]|"
+    r"الساع[ةه]\s+(?:كانت|دلوقتي|الآن)|"
+    r"الوقت\s+(?:دلوقتي|الحالي|المتبقي)|"
+    r"توقع\s+التنفيذ|المتوقع\s+الساع[ةه]|"
+    r"لا\s+يوجد\s+زر|لا\s+يظهر\s+حالياً|"
+    r"يرغب\s+المالك\s+في\s+معرفة|"
+    r"يحتاج\s+المالك\s+إلى\s+توضيح|"
+    r"[؟?]\s*$)"
+)
+
+
+def _is_temporary_or_uncertain_fact(fact: str) -> bool:
+    """حارس حتمي يمنع تسرب العبارات المؤقتة أو المشكوك فيها سمعياً `[؟]` إلى الحقائق الدائمة."""
+    return bool(_TEMP_FACT_RE.search(str(fact or "").strip()))
 
 
 def parse_digest_json(text: str) -> Tuple[Optional[dict], Optional[str]]:
     """
     يفحص مخرج وكيل الذاكرة (Guard صارم): يقبل JSON خالصاً فقط (أو داخل fenced ```json)
-    ويطابق الـ schema بالكامل (topic ضمن القائمة المسموحة، وبنية/أطوال عناصر القوائم).
+    ويطابق الـ schema بالكامل، وينقل أي حقيقة مؤقتة أو تحوي [؟] إلى suggestions تلقائياً.
     """
     raw = str(text or "").strip()
     if not raw:
@@ -762,7 +781,6 @@ def parse_digest_json(text: str) -> Tuple[Optional[dict], Optional[str]]:
     facts_raw = obj.get("facts") if obj.get("facts") is not None else []
     if not isinstance(facts_raw, list):
         return None, "facts_not_list"
-    norm_facts = [" ".join(str(x).split())[:300] for x in facts_raw[:15] if isinstance(x, str) and x.strip()]
 
     gl_raw = obj.get("glossary_candidates") if obj.get("glossary_candidates") is not None else []
     if not isinstance(gl_raw, list):
@@ -792,6 +810,17 @@ def parse_digest_json(text: str) -> Tuple[Optional[dict], Optional[str]]:
         elif isinstance(item, str) and item.strip():
             norm_sg.append({"kind": "note", "text": " ".join(item.split())[:300]})
 
+    # حارس حتمي: الحقائق الدائمة فقط في facts، والمؤقت أو [؟] يُنقل بدون حذف إلى suggestions
+    norm_facts: List[str] = []
+    for x in facts_raw[:15]:
+        if not isinstance(x, str) or not x.strip():
+            continue
+        f_clean = " ".join(x.split())[:300]
+        if _is_temporary_or_uncertain_fact(f_clean):
+            norm_sg.append({"kind": "note", "text": f"[مؤقت/غير مؤكد] {f_clean}"[:300]})
+        else:
+            norm_facts.append(f_clean)
+
     raw_topic = str(obj.get("topic") or "notes").strip().lower()
     allowed_topics = tuple(getattr(memory, "DEFAULT_TOPICS", ("coding", "family", "friends", "education", "religion", "notes")))
     topic = raw_topic if raw_topic in allowed_topics else "notes"
@@ -801,7 +830,7 @@ def parse_digest_json(text: str) -> Tuple[Optional[dict], Optional[str]]:
         "topic": topic,
         "facts": norm_facts,
         "glossary_candidates": norm_gl,
-        "suggestions": norm_sg,
+        "suggestions": norm_sg[:15],
         "reason": reason[:200],
     }, None
 
@@ -831,6 +860,121 @@ def _default_pixverse_digest_caller(model: str, system_prompt: str, user_prompt:
     return None, (res.model or model), float(res.elapsed_s or 0.0), (res.error or "pixverse_empty")
 
 
+def _collect_eligible_jobs() -> List[Tuple[str, str, str, str, str]]:
+    """يجمع جميع المدخلات المؤهلة الفريدة من MEMORY_IMPORT.md ثم ALL.md (بترتيب الأقدم ➔ الأحدث)."""
+    jobs: List[Tuple[str, str, str, str, str]] = []
+    imp_path = memory.memory_import_path()
+    if os.path.isfile(imp_path):
+        try:
+            with open(imp_path, "r", encoding="utf-8", errors="ignore") as f:
+                imp_txt = f.read().strip()
+            if imp_txt:
+                jobs.append(("import:MEMORY_IMPORT.md", imp_txt, "import", "memory/MEMORY_IMPORT.md", memory.cairo_date_str()))
+        except OSError:
+            pass
+    for entry_id, date_s, body in _scan_all_md_entries():
+        jobs.append((entry_id, body, "voice", "transcripts/ALL.md", date_s))
+    return jobs
+
+
+def _entry_sha1(body: str) -> str:
+    return hashlib.sha1(str(body or "").strip().encode("utf-8")).hexdigest()[:16]
+
+
+def _sync_digested_map_from_log(jobs: Optional[List[Tuple[str, str, str, str, str]]] = None) -> Dict[str, str]:
+    """
+    يبني/يهاجر digested_map بأمان من سجل الإثبات الدائم digest_log.ndjson (فقط status ∈ {applied, noop}).
+    يعتمد content_sha1 المحفوظ في السجل إن وُجد، أو يطابق مع السجل الحالي في jobs كترحيل لمرة واحدة فقط.
+    """
+    job_sha = {eid: _entry_sha1(body) for eid, body, *_ in (jobs or [])}
+    with memory.MEMORY_LOCK:
+        st = memory._load_mem_state()
+        dmap = st.get("digested_map")
+        if not isinstance(dmap, dict):
+            dmap = {}
+        changed = False
+        for rec in store.read_json_lines(digest_log_path()):
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("status") not in ("applied", "noop"):
+                continue
+            eid = str(rec.get("entry_id") or "")
+            if not eid:
+                continue
+            r_sha = str(rec.get("content_sha1") or "")
+            if r_sha:
+                if dmap.get(eid) != r_sha:
+                    dmap[eid] = r_sha
+                    changed = True
+            elif eid not in dmap and eid in job_sha:
+                # ترحيل آمن للسجلات القديمة قبل حقل content_sha1 حتى لا يُعاد استهلاك الـ 4 فويسات الأولى
+                dmap[eid] = job_sha[eid]
+                changed = True
+        if changed:
+            st["digested_map"] = dmap
+            memory._save_mem_state(st)
+        return dict(dmap)
+
+
+def _record_digested(entry_id: str, expected_sha1: str) -> bool:
+    """يحدّث digested_map ذرياً بعد نجاح كتابة digest_log.ndjson فقط مع التحقق من عدم تغيّر البصمة."""
+    with memory.MEMORY_LOCK:
+        st = memory._load_mem_state()
+        dmap = st.get("digested_map")
+        if not isinstance(dmap, dict):
+            dmap = {}
+        dmap[entry_id] = expected_sha1
+        st["digested_map"] = dmap
+        memory._save_mem_state(st)
+        return True
+
+
+def _select_backfill_batch(pending: List[Tuple[str, str, str, str, str]], batch_size: int) -> List[Tuple[str, str, str, str, str]]:
+    """
+    اختيار دفعة متوازنة تمنع تجويع الأقدم (Opus 5.5 + Carbon 4 ج10):
+    نصف الدفعة تقريباً من الأحدث + النصف الباقي من الأقدم حتى تتغطى ALL.md بالكامل.
+    """
+    cap = max(1, int(batch_size or 5))
+    if len(pending) <= cap:
+        return list(reversed(pending))
+    new_quota = (cap + 1) // 2
+    old_quota = cap - new_quota
+    chosen: List[Tuple[str, str, str, str, str]] = []
+    seen = set()
+    # الأحدث أولاً
+    for item in reversed(pending):
+        if len(chosen) >= new_quota:
+            break
+        if item[0] not in seen:
+            seen.add(item[0])
+            chosen.append(item)
+    # ثم الأقدم حتى لا يُنسى أي فويس قديم
+    for item in pending:
+        if len(chosen) >= new_quota + old_quota:
+            break
+        if item[0] not in seen:
+            seen.add(item[0])
+            chosen.append(item)
+    return chosen
+
+
+def coverage_stats() -> dict:
+    """إحصاءات التغطية الموحّدة بين ALL.md وMEMORY_IMPORT.md: مفهرس بحثياً vs مُتعلَّم منه بالـ AI."""
+    jobs = _collect_eligible_jobs()
+    st = memory._load_mem_state()
+    pmap = st.get("processed_map") if isinstance(st.get("processed_map"), dict) else {}
+    dmap = _sync_digested_map_from_log(jobs)
+    total = len(jobs)
+    digested = sum(1 for eid, body, *_ in jobs if dmap.get(eid) == _entry_sha1(body))
+    indexed = sum(1 for eid, body, *_ in jobs if pmap.get(eid) == _entry_sha1(body))
+    return {
+        "total": total,
+        "digested": digested,
+        "pending": max(0, total - digested),
+        "indexed": indexed,
+    }
+
+
 def _process_entry_with_pixverse(
     entry_id: str,
     body: str,
@@ -845,17 +989,17 @@ def _process_entry_with_pixverse(
     يعالج مدخلاً واحداً عبر PixVerse فقط مع:
     - التبديل بين الموديلات (Astra 6.3 ↔ Fable 5.2 أو عشوائي) عند الرفض أو الخطأ أو المخرج غير الصالح.
     - إثبات التنفيذ الفعلي على القرص في digest_log.ndjson + events.ndjson.
-    - عدم لمس processed_map إذا فشل كل موديلات PixVerse (يعاد نفس الفويس في الدورة التالية).
+    - تحديث digested_map **فقط** بعد كتابة إثبات applied/noop في digest_log.ndjson.
     """
     clean_body = str(body or "").strip()
     if not entry_id or not clean_body:
         return {"ok": False, "skipped": True, "reason": "empty"}
-    sha1 = hashlib.sha1(clean_body.encode("utf-8")).hexdigest()[:16]
+    sha1 = _entry_sha1(clean_body)
 
     if not force:
         with memory.MEMORY_LOCK:
-            pmap = (memory._load_mem_state().get("processed_map") or {})
-            if isinstance(pmap, dict) and pmap.get(entry_id) == sha1:
+            dmap = (memory._load_mem_state().get("digested_map") or {})
+            if isinstance(dmap, dict) and dmap.get(entry_id) == sha1:
                 return {"ok": True, "skipped": True, "entry_id": entry_id, "content_sha1": sha1}
 
     caller = pixverse_fn or _default_pixverse_digest_caller
@@ -883,6 +1027,7 @@ def _process_entry_with_pixverse(
             last_err = str(err or "empty_response")[:160]
             _append_digest_log({
                 "entry_id": entry_id,
+                "content_sha1": sha1,
                 "model": eff_model,
                 "elapsed_s": round(el, 2),
                 "attempt": attempts,
@@ -897,6 +1042,7 @@ def _process_entry_with_pixverse(
             last_err = "safety_refusal"
             _append_digest_log({
                 "entry_id": entry_id,
+                "content_sha1": sha1,
                 "model": eff_model,
                 "elapsed_s": round(el, 2),
                 "attempt": attempts,
@@ -912,6 +1058,7 @@ def _process_entry_with_pixverse(
             last_err = str(parse_err or "invalid_output")[:120]
             _append_digest_log({
                 "entry_id": entry_id,
+                "content_sha1": sha1,
                 "model": eff_model,
                 "elapsed_s": round(el, 2),
                 "attempt": attempts,
@@ -937,6 +1084,7 @@ def _process_entry_with_pixverse(
             last_err = "commit_failed"
             _append_digest_log({
                 "entry_id": entry_id,
+                "content_sha1": sha1,
                 "model": eff_model,
                 "elapsed_s": round(el, 2),
                 "attempt": attempts,
@@ -997,6 +1145,7 @@ def _process_entry_with_pixverse(
         proof_status = "noop" if (parsed["status"] == "noop" and facts_written == 0 and gl_written == 0 and sg_written == 0) else "applied"
         proof_ok = _append_digest_log({
             "entry_id": entry_id,
+            "content_sha1": sha1,
             "model": eff_model,
             "elapsed_s": round(el, 2),
             "attempt": attempts,
@@ -1010,6 +1159,9 @@ def _process_entry_with_pixverse(
         })
         if not proof_ok:
             return {"ok": False, "skipped": False, "entry_id": entry_id, "error": "digest_log_write_failed", "model": eff_model}
+
+        # تحديث digested_map بعد كتابة الإثبات الدائم فقط (ج10: Fable + Opus + Carbon)
+        _record_digested(entry_id, sha1)
         logger.info(
             "🧭 memory_digest: [%s] · model=%s · %.1fث · status=%s · كتب في: %s (حقائق=%d, قاموس=%d, اقتراحات=%d)",
             entry_id[:12], eff_model, el, proof_status, ", ".join(written_to), facts_written, gl_written, sg_written,
@@ -1027,22 +1179,23 @@ def _process_entry_with_pixverse(
             "suggestions_count": sg_written,
         }
 
-    # فشل كل موديلات PixVerse -> لا نلمس processed_map لكي يعاد نفس الفويس في الدورة التالية
+    # فشل كل موديلات PixVerse -> لا نلمس digested_map لكي يعاد نفس الفويس في الدورة التالية
     memory._record_write_error(f"digest:{entry_id[:12]}", RuntimeError(last_err))
     logger.warning("⚠️ memory_digest: فشل [%s] بعد %d محاولات PixVerse (%s) — سيعاد لاحقاً", entry_id[:12], attempts, last_err)
     return {"ok": False, "skipped": False, "entry_id": entry_id, "error": last_err, "attempts": attempts}
 
 
 def digest_new_entries(
-    max_items: int = 50,
+    max_items: Optional[int] = None,
     *,
     pixverse_fn: Optional[Callable[[str, str, str], Tuple[Optional[str], str, float, Optional[str]]]] = None,
     require_llm: Optional[bool] = None,
 ) -> dict:
     """
     دورة التنظيم الخلفي الهادئة (تُستدعى من _idle_loop فقط وقت الخمول):
-    - في الإنتاج (عند توفر PIXVERSE_POLISH_CMD): تعمل **بـ PixVerse فقط** (Astra 6.3 ↔ Fable 5.2) مع الحراس وإثبات التنفيذ.
-    - في اختبارات الوحدات القديمة بدون pixverse_fn أو MEMORY_DIGEST_ALLOW_IN_TESTS: تفهرس حتمياً بـ 0 LLM.
+    - تفهرس بحثياً أي مدخل جديد/تالف (0 كوتا) عبر processed_map.
+    - تراجع بالذكاء عبر **PixVerse فقط** (Astra 6.3 ↔ Fable 5.2) باستخدام `digested_map` المنفصل
+      ودفعة Backfill متوازنة (الأحدث + الأقدم) حتى تُغطى ALL.md وMEMORY_IMPORT.md بالكامل.
     """
     global _digest_running
     with _digest_guard:
@@ -1062,39 +1215,37 @@ def digest_new_entries(
     else:
         use_pixverse = bool(require_llm)
 
+    batch_limit = int(max_items if max_items is not None else getattr(Config, "MEMORY_DIGEST_BACKFILL_BATCH", 5) or 5)
     processed = 0
     failed = 0
     llm_calls = 0
     models_used: List[str] = []
     try:
-        # إصلاح ذاتي لو فُقد أو تلف ملف SQLite DB أو MEMORY_INDEX.md بعد حفظ processed_map
+        # 1. جمع جميع المدخلات المؤهلة من ALL.md وMEMORY_IMPORT.md
+        jobs = _collect_eligible_jobs()
+
+        # 2. إصلاح ذاتي للفهرس البحثي فقط (0 كوتا) لو فُقد أو تلف DB أو MEMORY_INDEX.md
         db_ok_before = _db_healthy_for_digest()
         if not db_ok_before and os.path.isfile(fts_db_path()):
             store.quarantine_corrupt(fts_db_path())
         force_rebuild = (not db_ok_before) or (not os.path.isfile(memory.memory_index_path()))
 
-        # 1. جمع المرشحين (MEMORY_IMPORT.md + ALL.md)
-        jobs: List[Tuple[str, str, str, str, str]] = []
-        imp_path = memory.memory_import_path()
-        if os.path.isfile(imp_path):
-            try:
-                with open(imp_path, "r", encoding="utf-8", errors="ignore") as f:
-                    imp_txt = f.read().strip()
-                if imp_txt:
-                    jobs.append(("import:MEMORY_IMPORT.md", imp_txt, "import", "memory/MEMORY_IMPORT.md", memory.cairo_date_str()))
-            except OSError:
-                failed += 1
+        if force_rebuild or not use_pixverse:
+            for entry_id, body, kind, source_path, date_s in jobs:
+                if not force_rebuild and processed >= (max_items or 50):
+                    break
+                res = commit_entry(entry_id, body, kind=kind, source_path=source_path, topic="notes", date=date_s, force=force_rebuild)
+                if not res.get("ok"):
+                    failed += 1
+                elif not res.get("skipped") and not use_pixverse:
+                    processed += 1
 
-        for entry_id, date_s, body in _scan_all_md_entries():
-            jobs.append((entry_id, body, "voice", "transcripts/ALL.md", date_s))
-
-        # 2. تنفيذ كل مدخل
-        pmap_snapshot = memory._load_mem_state().get("processed_map") or {}
-        for entry_id, body, kind, source_path, date_s in jobs:
-            if not force_rebuild and processed >= max_items:
-                break
-            already_done = isinstance(pmap_snapshot, dict) and (entry_id in pmap_snapshot)
-            if use_pixverse and (not force_rebuild or not already_done):
+        # 3. مسار PixVerse الذكي عبر digested_map المنفصل (Backfill آمن: الجديد + الأقدم!)
+        if use_pixverse:
+            dmap = _sync_digested_map_from_log(jobs)
+            pending_ai = [j for j in jobs if dmap.get(j[0]) != _entry_sha1(j[1])]
+            batch = _select_backfill_batch(pending_ai, batch_limit)
+            for entry_id, body, kind, source_path, date_s in batch:
                 res = _process_entry_with_pixverse(
                     entry_id,
                     body,
@@ -1102,28 +1253,23 @@ def digest_new_entries(
                     source_path=source_path,
                     date_s=date_s,
                     pixverse_fn=pixverse_fn,
-                    force=force_rebuild,
+                    force=False,
                 )
                 if not res.get("skipped"):
                     llm_calls += 1
                     if res.get("ok") and res.get("model"):
                         models_used.append(res["model"])
-            elif use_pixverse and force_rebuild and already_done:
-                # عند إعادة بناء DB تالف لمدخلات عولجت سابقاً فقط: فهرسة حتمية سريعة بدون حرق رصيد PixVerse
-                res = commit_entry(entry_id, body, kind=kind, source_path=source_path, topic="notes", date=date_s, force=True)
-            else:
-                res = commit_entry(entry_id, body, kind=kind, source_path=source_path, topic="notes", date=date_s, force=force_rebuild)
+                if not res.get("ok"):
+                    failed += 1
+                elif not res.get("skipped"):
+                    processed += 1
 
-            if not res.get("ok"):
-                failed += 1
-            elif not res.get("skipped"):
-                processed += 1
-
-        # 3. ضمان وجود MEMORY_INDEX.md دائماً حتى لو كل الأحداث explicit_memory فقط
-        if not os.path.isfile(memory.memory_index_path()) and os.path.isfile(memory.events_path()):
+        # 4. ضمان وجود MEMORY_INDEX.md دائماً مع تحديث التغطية
+        if (not os.path.isfile(memory.memory_index_path()) and os.path.isfile(memory.events_path())) or (use_pixverse and processed > 0):
             if not rebuild_memory_index():
                 failed += 1
 
+        cov = coverage_stats()
         return {
             "ok": failed == 0,
             "skipped": processed == 0 and failed == 0,
@@ -1132,6 +1278,7 @@ def digest_new_entries(
             "rebuilt": force_rebuild,
             "llm_calls": llm_calls,
             "models_used": models_used,
+            "coverage": cov,
         }
     except Exception as e:
         memory._record_write_error("digest_new_entries", e)

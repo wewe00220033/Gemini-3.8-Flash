@@ -448,10 +448,27 @@ def _memory_digest_tick(rt):
                 res = memory_index.digest_new_entries()
                 if res.get("processed") or res.get("failed"):
                     models_s = ",".join(dict.fromkeys(res.get("models_used") or [])) or "local"
+                    cov = res.get("coverage") or {}
+                    cov_s = f"{cov.get('digested', 0)}/{cov.get('total', 0)} (متبقٍ {cov.get('pending', 0)})" if cov else "?"
                     print(
                         f"🧭 memory_digest: processed={res.get('processed',0)} failed={res.get('failed',0)} "
-                        f"llm={res.get('llm_calls',0)} models={models_s}"
+                        f"llm={res.get('llm_calls',0)} models={models_s} · تغطية={cov_s}"
                     )
+                    if getattr(Config, "MEMORY_DIGEST_NOTIFY_TG", True) and rt.bot_token and rt.chat_id:
+                        try:
+                            note = (
+                                f"🧭 دورة الذاكرة ({models_s}): راجعت {res.get('processed', 0)}"
+                                + (f" · فشل {res.get('failed', 0)}" if res.get("failed") else "")
+                                + f"\n📊 التغطية: {cov_s}"
+                            )
+                            telegram_bot.send_html_get_id(
+                                rt.bot_token,
+                                rt.chat_id,
+                                html.escape(note),
+                                disable_notification=True,
+                            )
+                        except Exception:
+                            pass
             except Exception as e:
                 print(f"⚠️ memory_digest: {logkit.redact(e)}")
 

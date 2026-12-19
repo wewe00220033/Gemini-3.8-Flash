@@ -410,6 +410,9 @@ def doctor_report(bot_state=None, queue=None, watchdog=None, now=None, check_tel
             import memory_index
             fts_info = " · FTS5 متاح" if memory_index.check_fts5() else " · بحث نصي بديل"
             dlog = memory_index.read_digest_log()
+            cov = memory_index.coverage_stats()
+            if cov.get("total"):
+                fts_info += f" · تغطية AI {cov['digested']}/{cov['total']}"
             if dlog:
                 last_d = dlog[-1]
                 ok_cnt = sum(1 for r in dlog if r.get("status") in ("applied", "noop"))
