@@ -200,6 +200,7 @@ class Config:
     DATA_DIR = os.environ.get("DATA_DIR", "").strip() or SCRIPT_DIR
     KEYS_JSON_FILE = os.path.join(DATA_DIR, "keys.json")
     KEYS_TXT_FILE = os.path.join(DATA_DIR, "keys.txt")
+    KEYS_REMOVED_FILE = os.environ.get("KEYS_REMOVED_FILE", "").strip() or os.path.join(DATA_DIR, "keys_removed.json")
     ENV_FILE = os.path.join(SCRIPT_DIR, ".env")
 
     # خادم الويب (Web UI)
@@ -636,6 +637,13 @@ class Config:
 
     # مسار تسجيلات الصوت الافتراضي للكمبيوتر (يُحدد عبر RECORDINGS_DIR في .env)
     DEFAULT_RECORDINGS_DIR = os.environ.get("RECORDINGS_DIR", "")
+
+    # مراقب نماذج Gemini الجديدة (Google AI Studio فقط — بدون OpenRouter أو Groq)
+    MODEL_WATCHER_ENABLED = os.environ.get("MODEL_WATCHER_ENABLED", "1") not in ("0", "false", "False", "")
+    MODEL_WATCHER_STATE_FILE = os.path.join(DATA_DIR, "state", "model_watcher.json")
+    MODEL_WATCHER_INTERVAL_MIN = max(1, int(os.environ.get("MODEL_WATCHER_INTERVAL_MIN", "30") or 30))
+    MODEL_WATCHER_REMIND_SECONDS = max(60, int(os.environ.get("MODEL_WATCHER_REMIND_SECONDS", "3600") or 3600))
+    MODEL_WATCHER_MAX_HOURS = max(1, int(os.environ.get("MODEL_WATCHER_MAX_HOURS", "72") or 72))
 
     # بوابة الصمت المحلية قبل Gemini (Silero VAD عبر ONNX — fail-open تلقائياً عند غياب onnxruntime/numpy/ffmpeg)
     VAD_GATE_ENABLED = os.environ.get("VAD_GATE_ENABLED", "1") not in ("0", "false", "False", "")

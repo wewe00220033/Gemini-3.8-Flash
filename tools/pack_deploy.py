@@ -49,7 +49,7 @@ KNOWN_ROOT_MODULES = (
     "config.py", "delivery.py", "drafts.py", "engines.py", "engines_openai.py", "fsm.py", "glossary.py", "guards.py", "heartbeat.py",
     "hot_reload.py",
     "incidents.py", "interactions_client.py", "jobs.py", "key_manager.py",
-    "logkit.py", "main.py", "md_cache.py", "memory.py", "model_state.py", "netsession.py",
+    "logkit.py", "main.py", "md_cache.py", "memory.py", "model_state.py", "model_watcher.py", "netsession.py",
     "observability.py", "panel.py", "pipeline_config.py", "pipeline_defaults.py", "pipeline_runner.py", "preflight.py", "prompts.py",
     "sessions.py", "settings.py", "smoke_failover.py", "store.py",
     "supervisor.py", "telegram_bot.py", "text_assist.py", "tg_format.py", "transcribe_tool.py",
@@ -58,7 +58,7 @@ KNOWN_ROOT_MODULES = (
 ROOT_PY_EXCLUDE = ("test_360_exhaustive.py", "provider_local.py", "local_provider.py", "custom_provider.py", "polish_provider.py", "my_polish.py", "custom_polish.py")
 
 # حارس الأسرار/البيانات: أي عضو يطابق أحد هذه الأنماط يُفشل الأرشيف
-SECRET_BASENAMES = ("keys.json", "keys.txt", ".env", ".persist_probe", "backup_state.json", "current_session.json")
+SECRET_BASENAMES = ("keys.json", "keys.txt", "keys_removed.json", ".env", ".persist_probe", "backup_state.json", "current_session.json")
 SECRET_PREFIXES = (
     ".env.", "provider_local", "local_provider", "custom_provider",
     "my_polish", "custom_polish", ".local", "local_", "custom_", "my_", "polish_",

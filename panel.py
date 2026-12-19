@@ -571,6 +571,7 @@ COMMAND_PARITY = {
     "b:n": "/backup", "b:s": "/backup_secrets", "b:S": "/backup_secrets confirm", "b:t": "/restore_test", "b:l": "/backups", "b:menu": "/panel",
     "S:l": "/set", "S:v": "/set", "S:s": "/set", "S:e": "/set", "m:menu": "/mode", "c:menu": "/context",
     "md:ask": "/md", "md:ok": "/md", "md:no": "/md",
+    "mw:a": "/seen", "mw:y": "/seen", "mw:n": "/seen",
 }
 
 

@@ -175,6 +175,39 @@ class Runtime:
             self.pixverse_refresh_proc = None
             return None
 
+    def start_model_watcher(self):
+        """خيط daemon خفيف لمراقبة موديلات Gemini الجديدة كل MODEL_WATCHER_INTERVAL_MIN دقيقة (بدون تبعيات)."""
+        if not getattr(Config, "MODEL_WATCHER_ENABLED", True):
+            return None
+        if "PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules:
+            return None
+        if not self.bot_token or not self.chat_id:
+            return None
+        import model_watcher
+
+        interval_s = max(60, int(getattr(Config, "MODEL_WATCHER_INTERVAL_MIN", 30) or 30) * 60)
+
+        def _send_alert(text, markup):
+            return telegram_bot.send_watcher_alert(self.bot_token, self.chat_id, text, markup)
+
+        def _run():
+            # فحص أولي سريع بعد 15 ثانية من الإقلاع ثم كل interval_s
+            if self.global_stop.wait(15):
+                return
+            while True:
+                try:
+                    model_watcher.check_once(send_fn=_send_alert)
+                except Exception as e:
+                    print(f"⚠️ [model_watcher] خطأ غير متوقع: {logkit.redact(e)}")
+                if self.global_stop.wait(interval_s):
+                    return
+
+        t = threading.Thread(target=_run, daemon=True, name="model-watcher")
+        t.start()
+        self.model_watcher_thread = t
+        print(f"👀 مراقب نماذج Gemini: شغّال تلقائياً كل {interval_s // 60} د (تذكير كل ساعة لمدة {getattr(Config, 'MODEL_WATCHER_MAX_HOURS', 72)} س)")
+        return t
+
     # ---- L4 (1c) ----
     def request_exit(self, reason):
         """
@@ -447,6 +480,11 @@ def main():
 
     # 0. مرحلة 2 (04 §2.5): قواطع الموديلات تستمر عبر إعادة التشغيل (state/circuit.json — المنتهي يُهمل)
     try:
+        key_manager.archive_permanent_invalid_keys()
+    except Exception as e:
+        print(f"⚠️ تعذر نقل المفاتيح المرفوضة نهائياً: {e}")
+
+    try:
         model_circuit.attach_store(Config.CIRCUIT_FILE)
         active = [x for x in model_circuit.snapshot(Config.MODELS) if x["paused"]]
         if active:
@@ -514,6 +552,7 @@ def main():
         rt.start_poller()
         rt.start_watchdog()
         rt.start_pixverse_refresh()
+        rt.start_model_watcher()
         time.sleep(1.5)
         _startup_ping(bot_token, chat_id, web_error=web_error, web_token=(web_token if web_token_mode == "generated" else None),
                       web_open=(web_token_mode == "open"))

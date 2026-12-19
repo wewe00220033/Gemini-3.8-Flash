@@ -521,18 +521,102 @@ class KeyManager:
             print(f"🔒 تم قفل {label} حتى: {datetime.fromtimestamp(until).strftime('%H:%M:%S')} ({int(cooldown // 60)} د)")
             self.save()
 
+    _PERMANENT_INVALID_HINTS = (
+        "free tier is not available",
+        "service account is deleted",
+        "service account is disabled",
+        "bound service account",
+        "api key expired",
+        "key_expired",
+    )
+
+    @classmethod
+    def _is_permanent_invalid_reason(cls, reason):
+        msg = str(reason or "").lower()
+        return any(h in msg for h in cls._PERMANENT_INVALID_HINTS)
+
+    def _removed_file_path(self):
+        return getattr(Config, "KEYS_REMOVED_FILE", None) or os.path.join(
+            os.path.dirname(os.path.abspath(Config.KEYS_JSON_FILE)), "keys_removed.json"
+        )
+
+    def _archive_key_to_removed(self, key_entry, reason=""):
+        """ينقل مفتاحاً مرفوضاً نهائياً إلى keys_removed.json بدون مسح أي مفتاح قديم."""
+        path = self._removed_file_path()
+        default_doc = {"schema_version": 1, "removed": []}
+        if store is not None:
+            doc = store.load_json_tolerant(path, default_doc)
+        else:
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    doc = json.load(f)
+            except Exception:
+                doc = dict(default_doc)
+        removed = doc.get("removed")
+        if not isinstance(removed, list):
+            removed = []
+        k_val = key_entry.get("key")
+        if any(x.get("key") == k_val for x in removed if isinstance(x, dict)):
+            return path
+        removed.append({
+            "id": key_entry.get("id"),
+            "name": key_entry.get("name"),
+            "key": k_val,
+            "invalid_reason": (reason or key_entry.get("invalid_reason") or "")[:200],
+            "added_at": key_entry.get("added_at"),
+            "success_count": key_entry.get("success_count", 0),
+            "removed_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        })
+        doc["removed"] = removed
+        if store is not None:
+            store.atomic_write_json(path, doc, schema_version=1, mode=0o600)
+        else:
+            os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(doc, f, ensure_ascii=False, indent=2)
+        return path
+
+    def archive_permanent_invalid_keys(self):
+        """تنظيف تلقائي عند الإقلاع: ينقل المفاتيح المرفوضة بأسباب دائمة من keys.json إلى keys_removed.json بدون مسحها."""
+        moved = []
+        with self._lock:
+            keys_list = self.data.get("keys", [])
+            keep = []
+            for k in keys_list:
+                if k.get("status") == "invalid" and self._is_permanent_invalid_reason(k.get("invalid_reason")):
+                    self._archive_key_to_removed(k, k.get("invalid_reason", ""))
+                    moved.append(k.get("name") or "Project")
+                    _audit("key.archived", name=k.get("name"), key=str(k.get("key", ""))[:8] + "…",
+                           reason=(k.get("invalid_reason") or "")[:80])
+                else:
+                    keep.append(k)
+            if moved:
+                self.data["keys"] = keep
+                self.save()
+                print(f"📦 تم نقل {len(moved)} مفتاح مرفوض نهائياً إلى keys_removed.json: {', '.join(moved)}")
+        return moved
+
     def mark_key_invalid(self, key_str, reason=""):
         """
         Google رفضت المفتاح نفسه (400 API key not valid / 401 / 403 مسرّب أو بلا صلاحية).
-        يُقفل المفتاح كله (كل الموديلات) لمدة INVALID_KEY_COOLDOWN_SECONDS ويُعلَّم status="invalid"
-        حتى يظهر في /keys بعلامة ❌. لا يُحذف تلقائياً — القرار للمالك (/remove).
+        - إذا كان السبب دائماً (مثل إلغاء free tier أو حذف service account): يُنقل فوراً إلى keys_removed.json بدون مسحه.
+        - إذا كان السبب غير قاطع/مؤقتاً: يُقفل المفتاح لمدة INVALID_KEY_COOLDOWN_SECONDS ويُعلَّم status="invalid".
         """
         with self._lock:
             now = time.time()
             until = now + Config.INVALID_KEY_COOLDOWN_SECONDS
-            for k in self.data.get("keys", []):
+            keys_list = self.data.get("keys", [])
+            for idx, k in enumerate(keys_list):
                 if k.get("key") != key_str:
                     continue
+                if self._is_permanent_invalid_reason(reason):
+                    self._archive_key_to_removed(k, reason)
+                    keys_list.pop(idx)
+                    self.data["keys"] = keys_list
+                    self.save()
+                    _audit("key.archived", name=k.get("name"), key=str(key_str)[:8] + "…", reason=(reason or "")[:80])
+                    print(f"📦 تم نقل المفتاح [{k.get('name')}] إلى keys_removed.json (سبب دائم: {(reason or '')[:60]}) — غير محذوف لتتمكن من مراجعة حسابه.")
+                    break
                 k["status"] = "invalid"
                 k["exhausted_until"] = until
                 k["invalid_reason"] = (reason or "")[:120]

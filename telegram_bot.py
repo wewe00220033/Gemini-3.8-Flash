@@ -900,6 +900,7 @@ BOT_COMMANDS = [
     ("md", "تصدير النتيجة الذهبية لملف .md"),
     ("cancel", "إلغاء إدخال جارٍ"),
     ("doctor", "فحص صحي وتشخيص المنظومة"),
+    ("models_new", "الموديلات الجديدة في Gemini"),
 ]
 
 
@@ -914,6 +915,25 @@ def register_commands(token):
         return ok
     except Exception as e:
         print(f"⚠️ setMyCommands: {e}")
+        return False
+
+
+def send_watcher_alert(token, chat_id, text, reply_markup=None):
+    """يرسل تنبيه موديل Gemini جديد كنص عادي (بدون parse_mode) مع زر inline."""
+    if not token or not chat_id:
+        return False
+    payload = {
+        "chat_id": chat_id,
+        "text": text,
+        "disable_web_page_preview": True,
+    }
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    try:
+        r = _tg_post(token, "sendMessage", payload, timeout=15)
+        return r.status_code == 200
+    except Exception as e:
+        print(f"⚠️ send_watcher_alert error: {e}")
         return False
 
 
@@ -967,6 +987,23 @@ def _run_cmd(token, chat_id, text, reply_to=None):
 def _dispatch_callback(token, chat_id, mid, data, cq=None):
     audit.set_actor("telegram")
     sec, act, arg = panel.parse(data)
+
+    # --- أزرار مراقب نماذج Gemini الجديدة (تأكيد ثنائي: شوفته -> نعم / لا) ---
+    if sec == "mw":
+        import model_watcher
+        short_id = arg
+        if act == "a":
+            edit_telegram_reply_markup(token, chat_id, mid, reply_markup=model_watcher.ask_confirm_markup(short_id))
+            return "هل فعلاً شوفت الموديل ده؟ اختر نعم أو لا"
+        if act == "n":
+            edit_telegram_reply_markup(token, chat_id, mid, reply_markup=model_watcher.seen_button_markup(short_id))
+            return "تمام، هفكّرك تاني كل ساعة"
+        if act == "y":
+            ok, m_id = model_watcher.mark_seen(short_id)
+            edit_telegram_reply_markup(token, chat_id, mid, reply_markup=None)
+            if ok:
+                return f"تمام ✅ اتعلّم كمُشاهَد ووقف التذكير ({m_id})"
+            return "الموديل مش موجود أو اتعلّم بالفعل"
 
     # --- أزرار ملف .md التفاعلي (Contract 8) ---
     if sec == "md":
@@ -2367,6 +2404,22 @@ def handle_text(token, chat_id, msg, msg_text):
             return
         send_telegram_message(token, chat_id, f"🧾 آخر {len(lines)} تغيير إداري (logs/audit.log):\n<pre>{html.escape(chr(10).join(lines))}</pre>",
                               reply_to_id=msg["message_id"], parse_mode="HTML")
+
+    elif cmd == "/models_new":
+        import model_watcher
+        send_telegram_message(token, chat_id, model_watcher.pending_summary_text(), reply_to_id=msg["message_id"])
+
+    elif cmd == "/seen":
+        import model_watcher
+        if not args:
+            send_telegram_message(token, chat_id, "الاستخدام: /seen <model_id> أو /seen all", reply_to_id=msg["message_id"])
+        elif args[0].strip().lower() == "all":
+            n = model_watcher.mark_all_seen()
+            send_telegram_message(token, chat_id, f"✅ تم تأكيد مشاهدة {n} موديل جديد وإيقاف تذكيرهم.", reply_to_id=msg["message_id"])
+        else:
+            ok, m_id = model_watcher.mark_seen(args[0].strip())
+            msg_out = f"✅ تمام، وقف التذكير للموديل: {m_id}" if ok else f"⚠️ مش لاقي الموديل: {args[0].strip()}"
+            send_telegram_message(token, chat_id, msg_out, reply_to_id=msg["message_id"])
 
     elif cmd == "/queue" or (is_single_word and cmd == "الطابور"):
         send_telegram_message(token, chat_id, _queue_text(), reply_to_id=msg["message_id"])
