@@ -1244,24 +1244,44 @@ def _sync_autothread_result(
     if raw_text is not None and getattr(Config, "MEMORY_ENABLED", True):
         try:
             import memory
-            # لو النية موجهة للبوت أو موجة تشتغل assistant، الذاكرة قد تُدمج عبر Piggyback مجاناً؛
-            # أما الإملاء المفرد فيُعد فقط بدون نداء LLM حتى يكتمل 8 مدخلات.
-            count = int((thread_res or {}).get("count") or 1)
-            will_assist = bool(
-                getattr(Config, "SMART_PARTNER_ENABLED", True)
-                and chat_id is not None
-                and sender is not None
-                and (intent in ("ask_bot", "memory_update") or (thread_res and count >= 2))
+            ext_flag = memory.is_external_material(raw_text)
+            # الأمر الصريح «احفظ ذاكرة: ...» بالصوت — حفظ فوري ومؤكد بلا فلترة
+            explicit_body = memory.parse_explicit_memory_save(raw_text)
+            if explicit_body:
+                memory.save_explicit_memory(explicit_body, source_entry_id=entry_id or "", topic=topic or "notes")
+            # P5: إصلاح تعارض SMART_PARTNER_ENABLED — record_voice_turn يعمل دائماً بشكل مستقل
+            memory.record_voice_turn(
+                raw_text,
+                polished_text,
+                entry_id=entry_id,
+                is_external=ext_flag,
             )
-            if not will_assist:
-                memory.record_voice_turn(
-                    raw_text,
-                    polished_text,
-                    entry_id=entry_id,
-                    is_external=memory.is_external_material(raw_text),
-                )
         except Exception as e:
             logger.warning("⚠️ memory.record_voice_turn error: %s", e)
+
+    in_pytest = ("PYTEST_CURRENT_TEST" in os.environ)
+    allow_brief = bool(
+        getattr(Config, "AGENT_BRIEF_ENABLED", True)
+        and sender is not None
+        and (raw_text or polished_text)
+        and (not in_pytest or getattr(Config, "AGENT_BRIEF_ALLOW_IN_TESTS", False))
+    )
+    if allow_brief and intent not in ("ask_bot", "memory_update"):
+        try:
+            import assistant
+            brief_mid = assistant.send_agent_brief(
+                chat_id=chat_id,
+                entry_id=entry_id or "",
+                raw_text=raw_text or "",
+                polished_text=polished_text or "",
+                sender=sender,
+                reply_to_id=reply_anchor,
+            )
+            if brief_mid is not None and result is not None and res_lock is not None:
+                with res_lock:
+                    result["brief_msg_id"] = brief_mid
+        except Exception as e:
+            logger.warning("⚠️ send_agent_brief error: %s", e)
 
     if (
         getattr(Config, "SMART_PARTNER_ENABLED", True)

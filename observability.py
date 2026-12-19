@@ -396,6 +396,24 @@ def doctor_report(bot_state=None, queue=None, watchdog=None, now=None, check_tel
         return OK, txt
     add("التنظيم والسبك", _polish_synth)
 
+    # 13) صحة كتابة الذاكرة والفهرس
+    def _memory_health():
+        import memory
+        wh = memory.write_health()
+        errs = int(wh.get("errors") or 0)
+        if errs > 0:
+            return WARN, f"أخطاء كتابة ذاكرة: {errs} · آخر خطأ: {wh.get('last_error')}"
+        ev_ok = os.path.isfile(memory.events_path())
+        idx_ok = os.path.isfile(memory.memory_index_path())
+        fts_info = ""
+        try:
+            import memory_index
+            fts_info = " · FTS5 متاح" if memory_index.check_fts5() else " · بحث نصي بديل"
+        except Exception:
+            fts_info = ""
+        return OK, f"الكتابة سليمة · events={'نعم' if ev_ok else 'لا'} · index={'نعم' if idx_ok else 'لا'}{fts_info}"
+    add("الذاكرة والفهرس", _memory_health)
+
     worst = OK
     for st, _ in results:
         if _RANK[st] > _RANK[worst]:

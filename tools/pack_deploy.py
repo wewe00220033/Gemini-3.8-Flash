@@ -49,7 +49,7 @@ KNOWN_ROOT_MODULES = (
     "config.py", "delivery.py", "drafts.py", "engines.py", "engines_openai.py", "fsm.py", "glossary.py", "guards.py", "heartbeat.py",
     "hot_reload.py",
     "incidents.py", "interactions_client.py", "jobs.py", "key_manager.py",
-    "logkit.py", "main.py", "md_cache.py", "memory.py", "model_state.py", "model_watcher.py", "netsession.py",
+    "logkit.py", "main.py", "md_cache.py", "memory.py", "memory_index.py", "model_state.py", "model_watcher.py", "netsession.py",
     "observability.py", "panel.py", "pipeline_config.py", "pipeline_defaults.py", "pipeline_runner.py", "preflight.py", "prompts.py",
     "sessions.py", "settings.py", "smoke_failover.py", "store.py",
     "supervisor.py", "telegram_bot.py", "text_assist.py", "tg_format.py", "transcribe_tool.py",
@@ -66,7 +66,7 @@ SECRET_PREFIXES = (
 SECRET_DIR_PARTS = ("state", "logs", "backups", "transcripts", "sessions", "incidents", "data",
                     "memory", "drafts",
                     ".git", "__pycache__", ".smoke_failover", ".pytest_cache", ".local", ".secrets")
-SECRET_EXTS = (".ndjson", ".log", ".pyc")
+SECRET_EXTS = (".ndjson", ".log", ".pyc", ".db", ".sqlite", ".sqlite3")
 RUNTIME_JSON = ("glossary.json", "roles.json", "settings.json", "sessions_index.json", "pipeline.json", "auto_threads.json")
 
 

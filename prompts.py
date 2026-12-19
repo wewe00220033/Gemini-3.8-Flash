@@ -253,6 +253,13 @@ def _load_custom():
 
 def _save_custom():
     try:
+        import os
+        import shutil
+        if os.path.isfile(Config.ROLES_FILE):
+            try:
+                shutil.copy2(Config.ROLES_FILE, Config.ROLES_FILE + ".bak")
+            except OSError:
+                pass
         store.atomic_write_json(Config.ROLES_FILE, {"schema_version": ROLES_SCHEMA, "roles": _custom_cache})
     except Exception as e:  # pragma: no cover
         print(f"⚠️ roles.json: تعذّر الحفظ ({e})")

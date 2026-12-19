@@ -310,7 +310,17 @@ class Config:
     MEMORY_FILE = os.environ.get("MEMORY_FILE", "").strip() or os.path.join(MEMORY_DIR, "MEMORY.md")                   # اختياري Read-Only إن وضعه المالك
     DYNAMIC_PROFILE_FILE = os.environ.get("DYNAMIC_PROFILE_FILE", "").strip() or os.path.join(MEMORY_DIR, "DYNAMIC_PROFILE.md")
     MEMORY_STATE_FILE = os.path.join(MEMORY_DIR, "state.json")
+    MEMORY_INDEX_FILE = os.environ.get("MEMORY_INDEX_FILE", "").strip() or os.path.join(MEMORY_DIR, "MEMORY_INDEX.md")
+    MEMORY_IMPORT_FILE = os.environ.get("MEMORY_IMPORT_FILE", "").strip() or os.path.join(MEMORY_DIR, "MEMORY_IMPORT.md")
+    MEMORY_EVENTS_FILE = os.environ.get("MEMORY_EVENTS_FILE", "").strip() or os.path.join(MEMORY_DIR, "events.ndjson")
+    MEMORY_FTS_DB = os.environ.get("MEMORY_FTS_DB", "").strip() or os.path.join(DATA_DIR, "state", "memory_fts.db")
+    MEMORY_GLOSSARY_CANDIDATES_FILE = os.path.join(MEMORY_DIR, "glossary_candidates.md")
+    MEMORY_SUGGESTIONS_FILE = os.path.join(MEMORY_DIR, "suggestions.md")
     MEMORY_ENABLED = os.environ.get("MEMORY_ENABLED", "1") not in ("0", "false", "False", "")
+    MEMORY_DIGEST_INTERVAL_MIN = int(os.environ.get("MEMORY_DIGEST_INTERVAL_MIN", "30"))
+    MEMORY_INDEX_MAX_LINES = int(os.environ.get("MEMORY_INDEX_MAX_LINES", "300"))
+    MEMORY_INDEX_MAX_CHARS = int(os.environ.get("MEMORY_INDEX_MAX_CHARS", "14000"))
+    BACKUP_INCLUDE_MEMORY = os.environ.get("BACKUP_INCLUDE_MEMORY", "1") not in ("0", "false", "False", "")
     SHORT_VOICE_WORDS = int(os.environ.get("SHORT_VOICE_WORDS", "45"))
     SHORT_VOICE_FAST_PATH = os.environ.get("SHORT_VOICE_FAST_PATH", "1") not in ("0", "false", "False", "")
     DRAFTS_DIR = os.path.join(DATA_DIR, "drafts")                     # المرحلة 2: مسودات المراحل الوسيطة YYYY-MM-DD/<entry_id>.md
@@ -423,6 +433,9 @@ class Config:
     THREAD_PENDING_TTL_SEC = int(os.environ.get("THREAD_PENDING_TTL_SEC", "1800"))
     FREE_CHAT_ENABLED = os.environ.get("FREE_CHAT_ENABLED", "1") not in ("0", "false", "False", "")
     SMART_PARTNER_ENABLED = os.environ.get("SMART_PARTNER_ENABLED", "1") not in ("0", "false", "False", "")
+    AGENT_BRIEF_ENABLED = os.environ.get("AGENT_BRIEF_ENABLED", "1") not in ("0", "false", "False", "")
+    AGENT_BRIEF_MAX_CHARS = int(os.environ.get("AGENT_BRIEF_MAX_CHARS", "3500"))
+    AGENT_BRIEF_ALLOW_IN_TESTS = False
     WEB_SEARCH_IN_CHAT = os.environ.get("WEB_SEARCH_IN_CHAT", "1") not in ("0", "false", "False", "")
 
     # لو كل الموديلات وقعت في نفس اللحظة: جولات إضافية محدودة مع انتظار ذكي (min(أقرب فتح, الميزانية))

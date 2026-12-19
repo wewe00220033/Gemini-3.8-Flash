@@ -1,0 +1,343 @@
+# -*- coding: utf-8 -*-
+"""اختبارات شاملة لمنظومة الذاكرة الدائمة والفهرس والرسالة التالتة (P1..P5)."""
+
+import datetime
+import json
+import os
+import sqlite3
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import archive
+import assistant
+import backup
+import config
+import delivery
+import memory
+import memory_index
+import observability
+import prompts
+import tools.pack_deploy as pack_deploy
+
+
+def _bind_mem_paths(monkeypatch, tmp_path):
+    mem_dir = tmp_path / "memory"
+    state_dir = tmp_path / "state"
+    mem_dir.mkdir(parents=True, exist_ok=True)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(config.Config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config.Config, "MEMORY_DIR", str(mem_dir))
+    monkeypatch.setattr(config.Config, "MEMORY_FILE", str(mem_dir / "MEMORY.md"))
+    monkeypatch.setattr(config.Config, "DYNAMIC_PROFILE_FILE", str(mem_dir / "DYNAMIC_PROFILE.md"))
+    monkeypatch.setattr(config.Config, "MEMORY_STATE_FILE", str(mem_dir / "state.json"))
+    monkeypatch.setattr(config.Config, "MEMORY_INDEX_FILE", str(mem_dir / "MEMORY_INDEX.md"))
+    monkeypatch.setattr(config.Config, "MEMORY_IMPORT_FILE", str(mem_dir / "MEMORY_IMPORT.md"))
+    monkeypatch.setattr(config.Config, "MEMORY_EVENTS_FILE", str(mem_dir / "events.ndjson"))
+    monkeypatch.setattr(config.Config, "MEMORY_FTS_DB", str(state_dir / "memory_fts.db"))
+    monkeypatch.setattr(config.Config, "MEMORY_GLOSSARY_CANDIDATES_FILE", str(mem_dir / "glossary_candidates.md"))
+    monkeypatch.setattr(config.Config, "MEMORY_SUGGESTIONS_FILE", str(mem_dir / "suggestions.md"))
+    monkeypatch.setattr(config.Config, "MEMORY_ENABLED", True)
+    memory.reset_state()
+    return mem_dir, state_dir
+
+
+def test_event_id_canonical_json_no_delimiter_collision():
+    # مع '|' القديم كان ('a|b', 'c') يتصادم مع ('a', 'b|c') — مع canonical JSON مستحيل!
+    e1 = memory.make_event_id("voice", "a|b", "c", "active", "", "txt")
+    e2 = memory.make_event_id("voice", "a", "b|c", "active", "", "txt")
+    assert e1 != e2
+    assert len(e1) == 16 and len(e2) == 16
+
+
+def test_append_event_prev_chaining_and_v1_schema(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    ev1 = memory.append_event("voice", "أول فويس عن مشروع البوت", source_entry_id="v100", ts=1700000000.0)
+    ev2 = memory.append_event("explicit_memory", "تحديث: أخي أحمد يدرس هندسة", source_entry_id="v100", ts=1700000010.0)
+    ev_dup = memory.append_event("voice", "أول فويس عن مشروع البوت", source_entry_id="v100", ts=1700000020.0)
+
+    assert ev1["v"] == 1 and ev1["prev_event_id"] == "" and ev1["duplicate"] is False
+    assert ev2["v"] == 1 and ev2["prev_event_id"] == ev1["event_id"] and ev2["duplicate"] is False
+    assert ev_dup["duplicate"] is True and ev_dup["event_id"] == ev1["event_id"]
+
+    rows = memory.read_events()
+    assert len(rows) == 2
+    assert all(r["v"] == 1 for r in rows)
+
+
+def test_crash_recovery_after_step1_and_step2_zero_duplicates(tmp_path, monkeypatch):
+    """اختبار الانقطاع الإلزامي (Round 5): حقن RuntimeError بعد الخطوة 1 وبعد الخطوة 2."""
+    _bind_mem_paths(monkeypatch, tmp_path)
+
+    def _boom():
+        raise RuntimeError("simulated crash")
+
+    # 1. انهيار بعد الخطوة 1 (events.ndjson مكتوب، لكن docs/INDEX/state غير محدثين)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        memory_index.commit_entry(
+            "e_crash_1",
+            "فويس عن اختبار الانقطاع الأول وحفظ العائلة زيزو",
+            hook_after_step1=_boom,
+        )
+    assert len(memory.read_events()) == 1
+    assert memory_index.search("الانقطاع") == []
+    assert "e_crash_1" not in (memory._load_mem_state().get("processed_map") or {})
+
+    # إعادة التشغيل: لا تكرار في events.ndjson + إتمام الخطوتين 2 و3!
+    res1 = memory_index.commit_entry("e_crash_1", "فويس عن اختبار الانقطاع الأول وحفظ العائلة زيزو")
+    assert res1["ok"] is True and res1["event_duplicate"] is True
+    assert len(memory.read_events()) == 1
+    assert len(memory_index.search("الانقطاع")) == 1
+    assert "e_crash_1" in (memory._load_mem_state().get("processed_map") or {})
+
+    # 2. انهيار بعد الخطوة 2 (events + docs + INDEX محدثين، لكن processed_map غير محفوظ)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        memory_index.commit_entry(
+            "e_crash_2",
+            "فويس عن اختبار الانقطاع الثاني لمشروع Telegram",
+            hook_after_step2=_boom,
+        )
+    assert len(memory.read_events()) == 2
+    assert len(memory_index.search("الثاني")) == 1
+    assert "e_crash_2" not in (memory._load_mem_state().get("processed_map") or {})
+
+    # إعادة التشغيل: لا تكرار في events.ndjson + استكمال الخطوة 3 وحفظ processed_map
+    res2 = memory_index.commit_entry("e_crash_2", "فويس عن اختبار الانقطاع الثاني لمشروع Telegram")
+    assert res2["ok"] is True and res2["event_duplicate"] is True
+    assert len(memory.read_events()) == 2
+    assert "e_crash_2" in (memory._load_mem_state().get("processed_map") or {})
+
+    # تشغيل ثالث: تخطٍ فوري بدون أي كتابة
+    res3 = memory_index.commit_entry("e_crash_2", "فويس عن اختبار الانقطاع الثاني لمشروع Telegram")
+    assert res3["skipped"] is True
+
+    # 3. فشل صامت في SQLite أو إعادة بناء الفهرس -> يجب ألا تتقدم الخطوة 3 (processed_map)
+    with monkeypatch.context() as mp:
+        mp.setattr(memory_index, "_safe_sqlite_op", lambda fn: None)
+        res_db_fail = memory_index.commit_entry("e_step2_fail", "فويس يجب ألا يُعلَّم مكتمل لو فشل SQLite")
+        assert res_db_fail["ok"] is False and res_db_fail["db_ok"] is False
+        assert "e_step2_fail" not in (memory._load_mem_state().get("processed_map") or {})
+
+    with monkeypatch.context() as mp:
+        mp.setattr(memory_index, "rebuild_memory_index", lambda: None)
+        res_idx_fail = memory_index.commit_entry("e_step2_idx_fail", "فويس يجب ألا يُعلَّم مكتمل لو فشل الفهرس")
+        assert res_idx_fail["ok"] is False and res_idx_fail["index_ok"] is False
+        assert "e_step2_idx_fail" not in (memory._load_mem_state().get("processed_map") or {})
+
+    # 4. فقدان أو تلف memory_fts.db بعد حفظ processed_map -> إعادة بناء تلقائية بـ 0 تكرار في events.ndjson
+    archive.append("تفريغ فويس عن استرجاع الفهرس بعد الحذف", model="gemini-helium", entry_id="arc_heal")
+    d1 = memory_index.digest_new_entries()
+    assert d1["ok"] is True and d1["processed"] >= 1
+    ev_count_before = len(memory.read_events())
+    os.remove(memory_index.fts_db_path())
+    d2 = memory_index.digest_new_entries()
+    assert d2["ok"] is True and d2["rebuilt"] is True and d2["processed"] >= 1
+    assert len(memory.read_events()) == ev_count_before
+    assert any("استرجاع" in h["snippet"] for h in memory_index.search("استرجاع الفهرس"))
+
+    # 5. تلف memory_fts.db مع بقاء الملفين موجودين -> عزل تلقائي وإعادة بناء بدون تكرار أحداث
+    with open(memory_index.fts_db_path(), "wb") as f:
+        f.write(b"NOT A VALID SQLITE DATABASE CORRUPTED BYTES")
+    d3 = memory_index.digest_new_entries()
+    assert d3["ok"] is True and d3["rebuilt"] is True and d3["processed"] >= 1
+    assert len(memory.read_events()) == ev_count_before
+    corrupt_files = [fn for fn in os.listdir(os.path.dirname(memory_index.fts_db_path())) if ".corrupt-" in fn]
+    assert corrupt_files
+    healed_hits = memory_index.search("استرجاع الفهرس")
+    assert any("استرجاع" in h["snippet"] for h in healed_hits)
+    if memory_index.check_fts5():
+        assert any(h["source"] == "fts5" for h in healed_hits)
+
+    # 6. فشل commit_entry أثناء digest_new_entries يُعيد ok=False وfailed > 0 (مراجعة Opus 5.5 ج7)
+    with monkeypatch.context() as mp:
+        mp.setattr(memory_index, "commit_entry", lambda *a, **kw: {"ok": False, "skipped": False})
+        d_fail = memory_index.digest_new_entries()
+        assert d_fail["ok"] is False and d_fail["failed"] >= 1
+
+
+def test_arabic_slug_collision_prevention_and_append_only_reviews(tmp_path, monkeypatch):
+    mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
+    s1 = memory.safe_arabic_slug("مشروع البيت")
+    s2 = memory.safe_arabic_slug("مشروع العمل")
+    assert s1 != s2 and "____" not in s1 and "____" not in s2
+
+    p1 = memory.append_project_note("مشروع البيت", "أول ملاحظة", source_entry_id="v1")
+    p2 = memory.append_project_note("مشروع العمل", "تانية ملاحظة", source_entry_id="v2")
+    assert p1 and p2 and p1 != p2
+
+    # مرشح قاموس لمرة واحدة بدون [؟] + تغيير حالة يضيف سطراً جديداً ولا يحذف القديم
+    assert memory.append_glossary_candidate("Antigravity", "في سياق IDE", source_entry_id="v1", status="pending") is True
+    assert memory.append_glossary_candidate("Antigravity", "في سياق IDE", source_entry_id="v1", status="pending") is False
+    assert memory.append_glossary_candidate("Antigravity", "في سياق IDE", source_entry_id="v1", status="confirmed") is True
+    gl_lines = [ln for ln in (mem_dir / "glossary_candidates.md").read_text(encoding="utf-8").splitlines() if ln.startswith("- ")]
+    assert len(gl_lines) == 2
+    assert "pending" in gl_lines[0] and "confirmed" in gl_lines[1]
+
+    # suggestions Append-Only
+    assert memory.append_suggestion("prompt", "تحسين صياغة التعليمات", source_entry_id="v1") is True
+    assert memory.append_suggestion("prompt", "تحسين صياغة التعليمات", source_entry_id="v1") is False
+
+
+def test_dynamic_profile_snapshot_and_no_delete_prompt(tmp_path, monkeypatch):
+    mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
+    assert "احذف البنود القديمة" not in memory._REWRITE_PROMPT
+    assert "مُستبدَل بـ" in memory._REWRITE_PROMPT
+    assert "العائلية" in memory._REWRITE_PROMPT
+
+    old_prof = "## الهوية والأسلوب\n- يفضّل المصرية دائماً في جميع الردود والتسجيلات.\n" + ("- بند قديم ثابت في البروفايل\n" * 6)
+    memory._write_dynamic_profile(old_prof, old_text="")
+    new_prof = old_prof + "- معلومة جديدة: أختي سارة دكتورة أسنان.\n"
+    memory._write_dynamic_profile(new_prof, old_text=old_prof)
+
+    hist_file = mem_dir / "history" / "dynamic_profile.log"
+    assert hist_file.is_file()
+    hist_txt = hist_file.read_text(encoding="utf-8")
+    assert "snapshot" in hist_txt and "بند قديم ثابت" in hist_txt
+
+
+def test_external_ai_paste_detection_single_speaker():
+    pasted_ai = "### الخطوات\nإليك الحل الكامل:\n```python\nprint(1)\n```\n### الملاحظات\nانتهى."
+    assert memory.is_external_material(pasted_ai) is True
+    assert memory.is_external_material("بصفتي مساعد ذكاء اصطناعي لا أستطيع تنفيذ هذا") is True
+    assert memory.is_external_material("النهارده روحت زرت أبويا وأخويا أحمد واتكلمنا في مشروع البوت") is False
+
+
+def test_explicit_memory_save_and_family_included_in_agent_brief(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    parsed = memory.parse_explicit_memory_save("احفظ ذاكرة: ابني عمر عنده 8 سنين وبنتي ليديا بتحب الرسم")
+    assert parsed == "ابني عمر عنده 8 سنين وبنتي ليديا بتحب الرسم"
+
+    saved = memory.save_explicit_memory(parsed, source_entry_id="exp_1", topic="family")
+    assert saved["ok"] is True
+
+    # تأكد أن بيانات العائلة وصلت إلى MEMORY_INDEX.md + FTS5 + AGENT_BRIEF بدون أي فلترة!
+    idx_txt = memory_index.get_index_context()
+    assert "ابني عمر" in idx_txt and "بنتي ليديا" in idx_txt
+
+    hits = memory_index.search("ليديا الرسم")
+    assert hits and any("ليديا" in h["snippet"] for h in hits)
+
+    # Fallback النصي الصامت عند تعطيل FTS5
+    fb_hits = memory_index.search("ابني عمر", force_fallback=True)
+    assert fb_hits and any("عمر" in h["snippet"] for h in fb_hits)
+
+    # AGENT_BRIEF يمرّر كل بيانات العائلة داخل [MEMORY_REFERENCE] بلا فلترة ويستخرج tags المراجعة
+    seen_payloads = []
+
+    def _fake_brief_llm(sys_txt, usr_txt, use_search=False):
+        seen_payloads.append(usr_txt)
+        return (
+            "السياق / المشروع: متابعة عائلة المالك (عمر وليديا).\n\n"
+            "الرسالة الجاهزة للوكيل: جهز نشاط رسم لليديا.\n\n"
+            "<glossary_candidate>Lydia :: اسم ابنة المالك</glossary_candidate>\n"
+            "<suggestion>note :: توثيق اهتمامات الأطفال</suggestion>",
+            None,
+        )
+
+    res = assistant.build_agent_brief(
+        "جهز فكرة نشاط للرسم",
+        "جهز فكرة نشاط للرسم لبنتي ليديا",
+        entry_id="v_fam_1",
+        generate_fn=_fake_brief_llm,
+    )
+    assert res["ok"] is True
+    assert "[MEMORY_REFERENCE" in seen_payloads[0]
+    assert "عمر" in seen_payloads[0] and "ليديا" in seen_payloads[0]
+    assert res["new_glossary"] == 1 and res["new_suggestions"] == 1
+    assert "<glossary_candidate>" not in res["text"]
+    assert "<suggestion>" not in res["text"]
+
+
+def test_monthly_review_and_doctor_health_and_roles_bak(tmp_path, monkeypatch):
+    mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
+    daily_dir = mem_dir / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    (daily_dir / "2026-11-15.md").write_text("10:00 · #family · e1 · زيارة عائلية\n", encoding="utf-8")
+    rev = memory.maybe_write_monthly_review(
+        memory_cfg={"enabled": True},
+        now=datetime.datetime(2026, 12, 5, 10, 0),
+    )
+    assert rev and os.path.isfile(rev)
+    assert "#family" in open(rev, encoding="utf-8").read()
+
+    # /doctor يعرض صحة الذاكرة والفهرس
+    lines, _worst = observability.doctor_report(bot_state={"alive": True, "last_poll_ok": 1e12}, check_telegram=False)
+    assert any("الذاكرة والفهرس" in ln for ln in lines)
+
+    # تعديل roles.json يأخذ .bak قبل الكتابة
+    roles_p = tmp_path / "roles.json"
+    roles_p.write_text(json.dumps({"schema_version": 1, "roles": {}}), encoding="utf-8")
+    monkeypatch.setattr(config.Config, "ROLES_FILE", str(roles_p))
+    prompts.reset_cache()
+    prompts._load_custom()
+    prompts._custom_cache["custom_test"] = {"name": "تجريبي", "protected": False, "layer_a": "", "layer_b": "نظم النص"}
+    prompts._save_custom()
+    assert (tmp_path / "roles.json.bak").is_file()
+
+
+def test_digest_new_entries_import_and_all_md_no_offset(tmp_path, monkeypatch):
+    mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
+    (mem_dir / "MEMORY_IMPORT.md").write_text("معلومة مستوردة: أعمل على منظومة التفريغ الصوتي", encoding="utf-8")
+    archive.append("تفريغ فويس عن إعداد VPS", model="gemini-helium", entry_id="arc_1")
+
+    res1 = memory_index.digest_new_entries()
+    assert res1["ok"] is True and res1["processed"] == 2 and res1["llm_calls"] == 0
+
+    # إلحاق المنظم لنفس entry_id لاحقاً يجب أن يكتشفه content_sha1 بدون all_md_offset!
+    archive.append_polished("تفريغ فويس منظم عن إعداد VPS و Nginx", entry_id="arc_1")
+    res2 = memory_index.digest_new_entries()
+    assert res2["ok"] is True and res2["processed"] == 1
+    assert any("Nginx" in h["snippet"] for h in memory_index.search("Nginx"))
+
+    # بلا أي تغيير -> تخطٍ فوري
+    res3 = memory_index.digest_new_entries()
+    assert res3["skipped"] is True and res3["processed"] == 0
+
+
+def test_backup_includes_memory_excludes_db_and_pack_rules(tmp_path, monkeypatch):
+    mem_dir, state_dir = _bind_mem_paths(monkeypatch, tmp_path)
+    (mem_dir / "events.ndjson").write_text('{"v":1}\n', encoding="utf-8")
+    (state_dir / "memory_fts.db").write_bytes(b"SQLite format 3\x00")
+    (state_dir / "ok.json").write_text("{}", encoding="utf-8")
+
+    monkeypatch.setattr(config.Config, "BACKUP_INCLUDE_MEMORY", True)
+    zbytes, included = backup.build_public_backup()
+    assert any(n.endswith("memory/events.ndjson") for n in included)
+    assert not any(n.endswith(".db") for n in included)
+
+    assert "memory_index.py" in pack_deploy.KNOWN_ROOT_MODULES
+    assert pack_deploy.is_forbidden("state/memory_fts.db") is True
+    assert pack_deploy.is_forbidden("memory/events.ndjson") is True
+    assert pack_deploy.is_forbidden("keys_removed.json") is True
+
+
+def test_delivery_record_voice_turn_always_runs_even_with_smart_partner(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    recorded = []
+    monkeypatch.setattr(memory, "record_voice_turn", lambda *a, **kw: recorded.append(a[0]) or True)
+    monkeypatch.setattr(config.Config, "SMART_PARTNER_ENABLED", True)
+
+    class _Sender:
+        def __init__(self):
+            self.sent = []
+        def send_text(self, text, reply_to_id=None, parse_mode="HTML"):
+            self.sent.append(text)
+            return len(self.sent)
+
+    monkeypatch.setattr(assistant, "on_voice_turn_complete", lambda **kw: 99)
+    delivery._sync_autothread_result(
+        chat_id="123",
+        thread_res={"thread_id": "t1", "count": 2},
+        entry_id="e_fix",
+        polished_msg_id=10,
+        polished_text="منظم",
+        topic="coding",
+        leak_blocked=False,
+        raw_text="يا بوت فكرني ببيانات العائلة",
+        intent="memory_update",
+        sender=_Sender(),
+        reply_anchor=10,
+    )
+    assert recorded == ["يا بوت فكرني ببيانات العائلة"]

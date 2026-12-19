@@ -100,6 +100,7 @@ class Runtime:
         self.watchdog = None
         self.watchdog_restarts = 0
         self.pixverse_refresh_proc = None
+        self.memory_digest_thread = None
         self._lock = threading.Lock()
 
     # ---- poller ----
@@ -263,6 +264,11 @@ class Runtime:
             bg_left = delivery.wait_background_threads(timeout=bg_wait)
         if self.notifier is not None:
             self.notifier.stop(timeout=1)
+        if self.memory_digest_thread is not None and self.memory_digest_thread.is_alive():
+            dg_cap = float(getattr(Config, "SHUTDOWN_BG_GRACE", 10.0))
+            self.memory_digest_thread.join(timeout=dg_cap)
+            if self.memory_digest_thread.is_alive():
+                bg_left += 1
         if self.pixverse_refresh_proc is not None and self.pixverse_refresh_proc.poll() is None:
             try:
                 self.pixverse_refresh_proc.terminate()
@@ -422,6 +428,38 @@ def _weekly_backup_tick(rt, bot_token, now=None):
         return None
 
 
+def _memory_digest_tick(rt):
+    """P4: تنظيم وفهرسة الذاكرة في الخلفية فقط وقت الخمول وبلا تداخل (_digest_running)."""
+    try:
+        if not getattr(Config, "MEMORY_ENABLED", True):
+            return None
+        if rt._in_flight() > 0:
+            return None
+        if telegram_bot.QUEUE is not None and telegram_bot.QUEUE.size() > 0:
+            return None
+        if rt.memory_digest_thread is not None and rt.memory_digest_thread.is_alive():
+            return None
+        import memory_index
+        if memory_index.is_digest_running():
+            return None
+
+        def _bg():
+            try:
+                res = memory_index.digest_new_entries()
+                if res.get("processed"):
+                    print(f"🧭 memory_digest: فهرسة {res['processed']} مدخل جديد (0 LLM)")
+            except Exception as e:
+                print(f"⚠️ memory_digest: {logkit.redact(e)}")
+
+        t = threading.Thread(target=_bg, daemon=True, name="memory-digest")
+        rt.memory_digest_thread = t
+        t.start()
+        return t
+    except Exception as e:
+        print(f"⚠️ memory_digest tick: {e}")
+        return None
+
+
 def _idle_loop(rt, web_t, bot_token, tick=1.0):
     """
     حلقة الخيط الرئيسي: تنام بنبضات قصيرة (tick) لا بـ WATCHDOG_INTERVAL*3 دفعة واحدة.
@@ -431,6 +469,8 @@ def _idle_loop(rt, web_t, bot_token, tick=1.0):
     period = Config.WATCHDOG_INTERVAL * 3
     next_check = time.monotonic() + period
     next_doctor = time.monotonic() + max(60, Config.DOCTOR_INTERVAL_MIN * 60) if Config.DOCTOR_INTERVAL_MIN > 0 else None
+    digest_min = max(1, int(getattr(Config, "MEMORY_DIGEST_INTERVAL_MIN", 30) or 30))
+    next_digest = time.monotonic() + digest_min * 60
     web_restarts = 0
     stop_file = os.environ.get("WORKER_STOP_FILE", "").strip()
     while not rt.global_stop.wait(tick):
@@ -441,6 +481,9 @@ def _idle_loop(rt, web_t, bot_token, tick=1.0):
         if next_doctor is not None and time.monotonic() >= next_doctor:
             next_doctor = time.monotonic() + Config.DOCTOR_INTERVAL_MIN * 60
             _periodic_doctor(rt)
+        if time.monotonic() >= next_digest:
+            next_digest = time.monotonic() + digest_min * 60
+            _memory_digest_tick(rt)
         if time.monotonic() < next_check:
             continue
         next_check = time.monotonic() + period

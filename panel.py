@@ -52,6 +52,9 @@ SET_WHITELIST = {
     "transcribe_race_mode":      ("choice", ("tiered", "parallel_same", "off"), "وضع سباق الموديلات"),
     "transcribe_tier_wait":      ("int", (0, 120), "انتظار الفئة الأعلى (ث)"),
     "pixverse_model":           ("choice", Config.PIXVERSE_CHAT_MODELS, "موديل PixVerse"),
+    "agent_brief_enabled":      ("bool", None, "الرسالة التالتة للوكيل"),
+    "agent_brief_max_chars":    ("int", (500, 12000), "سقف الرسالة التالتة"),
+    "memory_digest_interval":   ("int", (5, 360), "فاصل تنظيم الذاكرة (د)"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -75,6 +78,9 @@ SET_CONFIG_ATTR = {
     "transcribe_race_mode": "TRANSCRIBE_RACE_MODE",
     "transcribe_tier_wait": "TRANSCRIBE_TIER_WAIT_SEC",
     "pixverse_model": "PIXVERSE_CHAT_MODEL",
+    "agent_brief_enabled": "AGENT_BRIEF_ENABLED",
+    "agent_brief_max_chars": "AGENT_BRIEF_MAX_CHARS",
+    "memory_digest_interval": "MEMORY_DIGEST_INTERVAL_MIN",
 }
 
 

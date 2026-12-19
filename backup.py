@@ -21,8 +21,9 @@ import zipfile
 from config import Config
 
 # الملفات التي تُعدّ أسراراً ولا تدخل في /backup مهما كان موقعها
-SECRET_BASENAMES = ("keys.json", "keys.txt", ".env")
+SECRET_BASENAMES = ("keys.json", "keys.txt", "keys_removed.json", ".env")
 SECRET_PREFIXES = (".keys-", "keys.json.", "keys.txt.", ".env.")
+SQLITE_EXCLUDED_EXTS = (".db", ".sqlite", ".sqlite3", ".db-wal", ".db-shm", ".db-journal")
 _INLINE_KEY_RE = re.compile(r'"api_key"\s*:\s*"(?!\$\{)[^"]{16,}"')   # قيمة خام ≥16 حرفاً لا تبدأ بـ ${
 RESTORE_MAX_BYTES = 512 * 1024 * 1024   # 512MB سقف تراكمي دفاعي ضد هجمات zip-bomb
 
@@ -57,18 +58,24 @@ def data_roots():
     """المجلدات/الملفات غير السرية التي تدخل في النسخة العامة (ما وُجد منها فقط).
     تُبنى المسارات من Config.DATA_DIR وقت الاستدعاء (وليس من ثوابت الكلاس) توافقاً مع إعادة التوجيه في الاختبارات."""
     d = Config.DATA_DIR
+    include_mem = getattr(Config, "BACKUP_INCLUDE_MEMORY", True)
     candidates = [
         os.path.join(d, "transcripts"),
         os.path.join(d, "sessions"),
         os.path.join(d, "state"),
-        os.path.join(d, "memory"),
         os.path.join(d, "drafts"),
         os.path.join(d, "glossary.json"),
         os.path.join(d, "settings.json"),
         os.path.join(d, "roles.json"),
         os.path.join(d, "pipeline.json"),
     ]
+    if include_mem:
+        candidates.insert(3, os.path.join(d, "memory"))
     return [c for c in candidates if os.path.exists(c)]
+
+
+def _is_sqlite_file(path):
+    return os.path.basename(path).lower().endswith(SQLITE_EXCLUDED_EXTS)
 
 
 def build_zip(paths, exclude_secrets=True):
@@ -99,11 +106,15 @@ def build_zip(paths, exclude_secrets=True):
                             continue
                         if exclude_secrets and _is_secret(fp):
                             continue
+                        if _is_sqlite_file(fp):
+                            continue
                         arc = _arc(fp)
                         z.write(fp, arc)
                         included.append(arc)
             elif os.path.isfile(p):
                 if exclude_secrets and _is_secret(p):
+                    continue
+                if _is_sqlite_file(p):
                     continue
                 arc = _arc(p)
                 z.write(p, arc)

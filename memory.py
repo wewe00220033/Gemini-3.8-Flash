@@ -11,7 +11,9 @@ memory.py — محرك الذاكرة السلبي وعزل المواضيع (T8
 
 import os
 import re
+import json
 import time
+import hashlib
 import datetime
 import threading
 import logging
@@ -34,19 +36,360 @@ PROFILE_MAX_BYTES = 6000
 MEMORY_REWRITE_EVERY = 8
 
 _lock = threading.RLock()
+MEMORY_LOCK = _lock
 _bootstrap_lock = threading.Lock()
 _cached_owner_ctx: Optional[str] = None
 _cached_owner_sig = None
 _last_check_mono: float = 0.0
+_write_errors: int = 0
+_last_write_error: str = ""
+
+
+def _record_write_error(where: str, exc: Exception) -> None:
+    global _write_errors, _last_write_error
+    with _lock:
+        _write_errors += 1
+        _last_write_error = f"{where}: {type(exc).__name__}: {exc}"[:160]
+
+
+def write_health() -> dict:
+    """حالة أخطاء كتابة الذاكرة للعرض في /doctor."""
+    with _lock:
+        return {"errors": _write_errors, "last_error": _last_write_error}
+
+
+def cairo_date_str(ts: Optional[float] = None) -> str:
+    """تاريخ اليوم YYYY-MM-DD بتوقيت Africa/Cairo (مع احتياط UTC+02:00)."""
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(str(getattr(Config, "DISPLAY_TZ", "Africa/Cairo") or "Africa/Cairo"))
+    except Exception:
+        tz = datetime.timezone(datetime.timedelta(hours=2))
+    dt = datetime.datetime.fromtimestamp(ts, tz=tz) if ts is not None else datetime.datetime.now(tz=tz)
+    return dt.strftime("%Y-%m-%d")
+
+
+def _norm_mem_text(text: str) -> str:
+    s = re.sub(r"[\u064B-\u065F\u0670\u0640]", "", str(text or ""))
+    s = s.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ى", "ي").replace("ة", "ه")
+    return " ".join(s.lower().split())
+
+
+def safe_arabic_slug(name: str, max_slug: int = 24) -> str:
+    """slug آمن يمنع تصادم الأسماء العربية إلى ____ باستخدام بصمة sha1[:8] + جزء مقروء."""
+    raw = str(name or "").strip() or "general"
+    norm = _norm_mem_text(raw) or raw.lower()
+    id8 = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:8]
+    # يحتفظ بالحروف العربية واللاتينية والأرقام بدون رموز خطرة على المسارات
+    cleaned = re.sub(r"[^\w\u0600-\u06FF]+", "_", raw, flags=re.U).strip("_").lower()
+    cleaned = re.sub(r"_+", "_", cleaned)[:max_slug].strip("_")
+    return f"{id8}-{cleaned}" if cleaned else id8
+
+
+def events_path() -> str:
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    return getattr(Config, "MEMORY_EVENTS_FILE", "") or os.path.join(mem_dir, "events.ndjson")
+
+
+def glossary_candidates_path() -> str:
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    return getattr(Config, "MEMORY_GLOSSARY_CANDIDATES_FILE", "") or os.path.join(mem_dir, "glossary_candidates.md")
+
+
+def suggestions_path() -> str:
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    return getattr(Config, "MEMORY_SUGGESTIONS_FILE", "") or os.path.join(mem_dir, "suggestions.md")
+
+
+def memory_index_path() -> str:
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    return getattr(Config, "MEMORY_INDEX_FILE", "") or os.path.join(mem_dir, "MEMORY_INDEX.md")
+
+
+def memory_import_path() -> str:
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    return getattr(Config, "MEMORY_IMPORT_FILE", "") or os.path.join(mem_dir, "MEMORY_IMPORT.md")
+
+
+def make_event_id(
+    kind: str,
+    source_entry_id: str,
+    content_sha1: str,
+    status: str,
+    ref_id: str,
+    norm_content: str,
+) -> str:
+    """event_id حتمي عبر canonical JSON (بدون فاصل | لمنع delimiter collision)."""
+    payload = json.dumps(
+        [str(kind), str(source_entry_id), str(content_sha1), str(status), str(ref_id), str(norm_content)],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha1(payload).hexdigest()[:16]
+
+
+def read_events() -> List[dict]:
+    """يقرأ جميع أحداث events.ndjson بتسامح (يتخطى أي سطر مبتور)."""
+    p = events_path()
+    with _lock:
+        return store.read_json_lines(p)
+
+
+def append_event(
+    kind: str,
+    text: str,
+    *,
+    source_entry_id: str = "",
+    content_sha1: str = "",
+    status: str = "active",
+    ref_id: str = "",
+    topic: str = "notes",
+    extra: Optional[dict] = None,
+    ts: Optional[float] = None,
+) -> dict:
+    """
+    يلحق حدثاً دائماً (Append-Only) في DATA_DIR/memory/events.ndjson تحت MEMORY_LOCK.
+    - كل سطر يحمل "v": 1.
+    - يمنع تكرار نفس event_id (ويرجع duplicate=True كي يواصل المستدعي الخطوتين 2 و3 بأمان).
+    - يقرأ prev_event_id من آخر سطر لنفس source_entry_id مباشرة من الملف.
+    """
+    clean_text = str(text or "").strip()
+    norm_content = _norm_mem_text(clean_text)
+    if not content_sha1:
+        content_sha1 = hashlib.sha1(clean_text.encode("utf-8")).hexdigest()[:16]
+    eid = make_event_id(kind, source_entry_id, content_sha1, status, ref_id, norm_content)
+    now_ts = float(ts if ts is not None else time.time())
+    date_s = cairo_date_str(now_ts)
+
+    with _lock:
+        existing = store.read_json_lines(events_path())
+        prev_eid = ""
+        for ev in existing:
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("event_id") == eid:
+                out = dict(ev)
+                out["duplicate"] = True
+                return out
+            if source_entry_id and ev.get("source_entry_id") == source_entry_id:
+                prev_eid = str(ev.get("event_id") or "")
+
+        rec = {
+            "v": 1,
+            "event_id": eid,
+            "prev_event_id": prev_eid,
+            "kind": str(kind),
+            "source_entry_id": str(source_entry_id),
+            "content_sha1": str(content_sha1),
+            "status": str(status),
+            "ref_id": str(ref_id),
+            "topic": str(topic or "notes"),
+            "date": date_s,
+            "ts": round(now_ts, 3),
+            "text": clean_text,
+        }
+        if extra and isinstance(extra, dict):
+            rec["extra"] = extra
+        try:
+            store.append_json_line(events_path(), rec, fsync=True, mode=0o600)
+        except OSError as e:
+            _record_write_error("events.ndjson", e)
+            logger.warning("فشل الكتابة في events.ndjson: %s", e)
+            raise
+        rec["duplicate"] = False
+        return rec
+
+
+def _append_review_md_line(path: str, header: str, line: str, dedup_key: str) -> bool:
+    """يلحق سطراً في ملف مراجعة Append-Only بدون حذف أو تعديل أي سطر قديم."""
+    with _lock:
+        try:
+            existing_text = ""
+            if os.path.isfile(path):
+                with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                    existing_text = f.read()
+            if dedup_key and f"<!-- key:{dedup_key} -->" in existing_text:
+                return False
+            if not existing_text:
+                store.append_line(path, header, fsync=True, mode=0o600)
+            full_line = f"{line} <!-- key:{dedup_key} -->" if dedup_key else line
+            store.append_line(path, full_line, fsync=True, mode=0o600)
+            return True
+        except OSError as e:
+            _record_write_error(os.path.basename(path), e)
+            logger.warning("فشل الكتابة في %s: %s", os.path.basename(path), e)
+            return False
+
+
+def append_glossary_candidate(
+    term: str,
+    context: str = "",
+    *,
+    source_entry_id: str = "",
+    status: str = "pending",
+    reason: str = "",
+    ts: Optional[float] = None,
+) -> bool:
+    """
+    يسجل اقتراح مصطلح/قاموس في memory/glossary_candidates.md (Append-Only — حتى لو ظهر مرة واحدة وبدون [؟]).
+    عند تغيير الحالة يُضاف سطر جديد ولا يُمسح أو يُعدّل أي سطر قديم.
+    """
+    clean_term = " ".join(str(term or "").split())[:120]
+    if not clean_term:
+        return False
+    clean_ctx = " ".join(str(context or "").split()).replace("|", "/")[:160]
+    clean_reason = " ".join(str(reason or "").split()).replace("|", "/")[:80]
+    norm_t = _norm_mem_text(clean_term)
+    cid = hashlib.sha1(norm_t.encode("utf-8")).hexdigest()[:8]
+    date_s = cairo_date_str(ts)
+    dedup_key = f"gl:{cid}:{status}"
+    extra_s = f" ({clean_reason})" if clean_reason else ""
+    line = f"- {cid} | {date_s} | {status} | `{clean_term}` | {clean_ctx}{extra_s}"
+    hdr = "# 📝 مرشحات القاموس والمصطلحات (Append-Only — لا يُحذف أي سطر)"
+    ok = _append_review_md_line(glossary_candidates_path(), hdr, line, dedup_key)
+    if ok and source_entry_id:
+        try:
+            append_event(
+                "glossary_candidate",
+                f"{clean_term}: {clean_ctx}",
+                source_entry_id=source_entry_id,
+                status=status,
+                ref_id=cid,
+                extra={"term": clean_term, "reason": clean_reason},
+                ts=ts,
+            )
+        except Exception:
+            pass
+    return ok
+
+
+def append_suggestion(
+    kind: str,
+    text: str,
+    *,
+    source_entry_id: str = "",
+    status: str = "pending",
+    ref_id: str = "",
+    ts: Optional[float] = None,
+) -> bool:
+    """
+    يسجل اقتراح تحسين برومبت / تعارض / سؤال تعلم ذاتي في memory/suggestions.md (Append-Only).
+    لا يعدّل prompts.py أو الذاكرة تلقائياً — تغيير الحالة يلحق سطراً جديداً فقط.
+    """
+    clean_txt = " ".join(str(text or "").split()).replace("|", "/")[:300]
+    if not clean_txt:
+        return False
+    clean_kind = str(kind or "note").strip()[:32]
+    norm_s = _norm_mem_text(f"{clean_kind}:{clean_txt}")
+    sid = ref_id or hashlib.sha1(norm_s.encode("utf-8")).hexdigest()[:8]
+    date_s = cairo_date_str(ts)
+    dedup_key = f"sg:{sid}:{status}"
+    line = f"- {sid} | {date_s} | {status} | {clean_kind} | {clean_txt}"
+    hdr = "# 💡 الاقتراحات وتنبيهات التناقض وتحسين البرومبت (Append-Only — لا يُحذف أي سطر)"
+    return _append_review_md_line(suggestions_path(), hdr, line, dedup_key)
+
+
+def append_project_note(project_name: str, text: str, *, source_entry_id: str = "", ts: Optional[float] = None) -> Optional[str]:
+    """يلحق ملاحظة دائمة بملف مشروع memory/projects/<id8>-<slug>.md (Append-Only بلا تصادم عربي)."""
+    clean_txt = str(text or "").strip()
+    if not project_name or not clean_txt:
+        return None
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    slug = safe_arabic_slug(project_name)
+    fpath = os.path.join(mem_dir, "projects", f"{slug}.md")
+    date_s = cairo_date_str(ts)
+    src_s = f" · `{source_entry_id}`" if source_entry_id else ""
+    with _lock:
+        try:
+            if not os.path.isfile(fpath):
+                store.append_line(fpath, f"# 📁 مشروع: {project_name.strip()} (Append-Only)", fsync=True, mode=0o600)
+            store.append_line(fpath, f"\n### {date_s}{src_s}\n{clean_txt}", fsync=True, mode=0o600)
+            return fpath
+        except OSError as e:
+            _record_write_error(f"projects/{slug}.md", e)
+            logger.warning("فشل الكتابة في projects/%s.md: %s", slug, e)
+            return None
+
+
+def append_topic_note(topic_name: str, text: str, *, source_entry_id: str = "", ts: Optional[float] = None) -> Optional[str]:
+    """يلحق ملاحظة دائمة بملف موضوع memory/topics/<id8>-<slug>.md (Append-Only بلا تصادم عربي)."""
+    clean_txt = str(text or "").strip()
+    if not topic_name or not clean_txt:
+        return None
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    slug = safe_arabic_slug(topic_name)
+    fpath = os.path.join(mem_dir, "topics", f"{slug}.md")
+    date_s = cairo_date_str(ts)
+    src_s = f" · `{source_entry_id}`" if source_entry_id else ""
+    with _lock:
+        try:
+            if not os.path.isfile(fpath):
+                store.append_line(fpath, f"# 🏷️ موضوع: {topic_name.strip()} (Append-Only)", fsync=True, mode=0o600)
+            store.append_line(fpath, f"\n### {date_s}{src_s}\n{clean_txt}", fsync=True, mode=0o600)
+            return fpath
+        except OSError as e:
+            _record_write_error(f"topics/{slug}.md", e)
+            logger.warning("فشل الكتابة في topics/%s.md: %s", slug, e)
+            return None
+
+
+_EXPLICIT_SAVE_RE = re.compile(
+    r"^\s*(?:احفظ\s+ذاكر[ةه]|احفظ\s+في\s+الذاكر[ةه]|سج[لّ]\s+في\s+الذاكر[ةه]|تذكر\s+ذاكر[ةه])\s*[:：]\s*(.+)$",
+    re.S | re.I,
+)
+
+
+def parse_explicit_memory_save(text: str) -> Optional[str]:
+    """يرصد الأمر الصريح «احفظ ذاكرة: ...» (صوت أو نص) ويعيد المحتوى الخام كاملاً بلا فلترة."""
+    m = _EXPLICIT_SAVE_RE.match(str(text or "").strip())
+    if not m:
+        return None
+    body = m.group(1).strip()
+    return body if body else None
+
+
+def save_explicit_memory(
+    content: str,
+    *,
+    source_entry_id: str = "",
+    topic: str = "notes",
+    ts: Optional[float] = None,
+) -> dict:
+    """
+    حفظ فوري ومؤكد لمعلومة طلبها المالك صراحةً («احفظ ذاكرة: ...»).
+    - يشمل بيانات العائلة والبيانات الشخصية بالكامل بلا أي فلترة.
+    - يسجّل في events.ndjson ثم يحدّث memory_index (SQLite + MEMORY_INDEX.md).
+    """
+    clean_body = str(content or "").strip()
+    if not clean_body:
+        return {"ok": False, "error": "محتوى فارغ"}
+    src_id = source_entry_id or f"explicit_{int(ts or time.time())}"
+    ev = append_event(
+        "explicit_memory",
+        clean_body,
+        source_entry_id=src_id,
+        status="confirmed",
+        topic=topic,
+        ts=ts,
+    )
+    try:
+        import memory_index
+        memory_index.index_event_and_rebuild(ev)
+    except Exception as e:
+        _record_write_error("memory_index", e)
+        logger.warning("فشل تحديث الفهرس بعد explicit_memory: %s", e)
+    return {"ok": True, "event_id": ev.get("event_id"), "duplicate": ev.get("duplicate", False), "date": ev.get("date")}
 
 
 def reset_state():
     """إعادة ضبط حالة الكاش والمراقب (للاختبارات)."""
-    global _cached_owner_ctx, _cached_owner_sig, _last_check_mono
+    global _cached_owner_ctx, _cached_owner_sig, _last_check_mono, _write_errors, _last_write_error
     with _lock:
         _cached_owner_ctx = None
         _cached_owner_sig = None
         _last_check_mono = 0.0
+        _write_errors = 0
+        _last_write_error = ""
 
 
 def dynamic_profile_path() -> str:
@@ -447,9 +790,74 @@ def maybe_write_weekly_review(
         doc = "\n".join(lines) + "\n"
         try:
             store.atomic_write_text(rev_path, doc, mode=0o600, fsync=True)
+            maybe_write_monthly_review(glossary=glossary, memory_cfg=memory_cfg, now=now_dt)
             return rev_path
         except OSError as e_w:
+            _record_write_error(f"review/{prev_week_str}.md", e_w)
             logger.warning("فشل كتابة review/%s.md: %s", prev_week_str, e_w)
+            return None
+
+
+def maybe_write_monthly_review(
+    glossary=None,
+    memory_cfg: Optional[dict] = None,
+    now: Optional[datetime.datetime] = None,
+) -> Optional[str]:
+    """يولّد تقرير المراجعة الشهري review/YYYY-MM.md للشهر المنصرم (Append-Only — لا يُعاد الكتابة لو وُجد)."""
+    cfg = memory_cfg or {}
+    if not cfg.get("enabled", False):
+        return None
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    review_dir = os.path.join(mem_dir, "review")
+    now_dt = now or datetime.datetime.now()
+    first_of_this = now_dt.replace(day=1)
+    prev_month_last = first_of_this - datetime.timedelta(days=1)
+    prev_month_str = prev_month_last.strftime("%Y-%m")
+    rev_path = os.path.join(review_dir, f"{prev_month_str}.md")
+
+    with _lock:
+        if os.path.exists(rev_path):
+            return None
+        os.makedirs(review_dir, exist_ok=True)
+        daily_dir = os.path.join(mem_dir, "daily")
+        topic_counts: Dict[str, int] = {}
+        total_entries = 0
+        if os.path.isdir(daily_dir):
+            for fname in sorted(os.listdir(daily_dir)):
+                if not fname.startswith(prev_month_str + "-") or not fname.endswith(".md"):
+                    continue
+                fpath = os.path.join(daily_dir, fname)
+                try:
+                    with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                        for ln in f:
+                            if ln.strip().startswith("⚠️ · guard ·"):
+                                continue
+                            parts = ln.split("·")
+                            if len(parts) >= 2 and parts[1].strip().startswith("#"):
+                                t_name = parts[1].strip()[1:]
+                                topic_counts[t_name] = topic_counts.get(t_name, 0) + 1
+                                total_entries += 1
+                except OSError:
+                    pass
+        lines = [
+            f"# 🗓️ تقرير المراجعة الشهري — {prev_month_str}",
+            "",
+            f"- إجمالي التسجيلات المرصودة: `{total_entries}`",
+            "",
+            "## 📊 توزيع المواضيع:",
+        ]
+        if topic_counts:
+            for top, cnt in sorted(topic_counts.items(), key=lambda x: -x[1]):
+                lines.append(f"- `#{top}`: {cnt} تسجيل")
+        else:
+            lines.append("- لا توجد تسجيلات في الشهر المنصرم.")
+        doc = "\n".join(lines) + "\n"
+        try:
+            store.atomic_write_text(rev_path, doc, mode=0o600, fsync=True)
+            return rev_path
+        except OSError as e_w:
+            _record_write_error(f"review/{prev_month_str}.md", e_w)
+            logger.warning("فشل كتابة review/%s.md: %s", prev_month_str, e_w)
             return None
 
 
@@ -500,13 +908,27 @@ def _read_dynamic_profile_raw() -> str:
         return ""
 
 
+_AI_PASTE_SELF_RE = re.compile(
+    r"(?:بصفتي\s+(?:مساعد|نموذج)\s*(?:ذكاء\s*اصطناعي)?|as an ai(?: language model)?|i'?m an ai assistant)",
+    re.I,
+)
+
+
 def is_external_material(raw_text: str, *, is_forwarded: bool = False, is_pasted: bool = False) -> bool:
-    """الحاجز 1 ضد تسمم الذاكرة: يحجب المحوّل والملصوق وحوارات المتكلمين المتعددين."""
+    """الحاجز 1 ضد تسمم الذاكرة: يحجب المحوّل والملصوق وحوارات المتكلمين المتعددين وردود AI الملصوقة."""
     if is_forwarded or is_pasted:
         return True
-    matches = _SPEAKER_TAG_MULTI_RE.findall(str(raw_text or ""))
+    txt = str(raw_text or "")
+    matches = _SPEAKER_TAG_MULTI_RE.findall(txt)
     distinct = {a or b for a, b in matches if (a or b)}
-    return len(distinct) >= 2
+    if len(distinct) >= 2:
+        return True
+    # رصد نص رد AI خارجي ملصوق من متكلم واحد (دون الإنذار الكاذب على الفويس العادي)
+    if _AI_PASTE_SELF_RE.search(txt):
+        return True
+    if "```" in txt and len(re.findall(r"(?m)^#{1,3}\s+\S+", txt)) >= 2:
+        return True
+    return False
 
 
 def parse_and_strip_profile_delta(text: str) -> Tuple[str, str]:
@@ -544,6 +966,22 @@ def validate_profile_text(new_text: str, old_text: str = "") -> Optional[str]:
     return clipped if len(clipped) >= 20 else None
 
 
+def _archive_dynamic_profile_snapshot(old_text: str) -> None:
+    """يحفظ نسخة قديمة كاملة من DYNAMIC_PROFILE.md في history/dynamic_profile.log قبل أي إعادة كتابة."""
+    clean_old = str(old_text or "").strip()
+    if not clean_old:
+        return
+    mem_dir = getattr(Config, "MEMORY_DIR", os.path.join(Config.DATA_DIR, "memory"))
+    hist_path = os.path.join(mem_dir, "history", "dynamic_profile.log")
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    block = f"\n=== snapshot {stamp} ===\n{clean_old}\n"
+    try:
+        store.append_line(hist_path, block, fsync=True, mode=0o600)
+    except OSError as e:
+        _record_write_error("history/dynamic_profile.log", e)
+        logger.warning("فشل أرشفة لقطة DYNAMIC_PROFILE: %s", e)
+
+
 def _write_dynamic_profile(new_text: str, old_text: str = "") -> Optional[str]:
     global _cached_owner_sig, _last_check_mono
     valid = validate_profile_text(new_text, old_text=old_text)
@@ -551,12 +989,15 @@ def _write_dynamic_profile(new_text: str, old_text: str = "") -> Optional[str]:
         return None
     p = dynamic_profile_path()
     try:
-        store.atomic_write_text(p, valid + "\n", mode=0o600, fsync=True)
         with _lock:
+            if old_text and old_text.strip() and old_text.strip() != valid.strip():
+                _archive_dynamic_profile_snapshot(old_text)
+            store.atomic_write_text(p, valid + "\n", mode=0o600, fsync=True)
             _cached_owner_sig = None
             _last_check_mono = 0.0
         return valid
     except OSError as e:
+        _record_write_error("DYNAMIC_PROFILE.md", e)
         logger.warning("فشل حفظ DYNAMIC_PROFILE.md: %s", e)
         return None
 
@@ -629,9 +1070,9 @@ _BOOTSTRAP_PROMPT = (
     "## المشاريع والقرارات الجارية\n"
     "## الأسماء والمصطلحات المعتمدة\n"
     "## قيد الملاحظة (مؤقت)\n\n"
-    "قواعد صارمة (حماية من التسمم):\n"
-    "- استخلص فقط ما يخص المالك نفسه أو أسرته أو أسلوبه وتفضيلاته ومشاريعه الدائمة.\n"
-    "- تجاهل تماماً تفاصيل الصفقات الفردية مع العملاء أو أوامر تعديل سطر عابر لوكيل خارجي.\n"
+    "قواعد مهمة (قرار المالك — بدون حذف وبدون فلترة شخصية/عائلية):\n"
+    "- أدرج جميع بيانات المالك الشخصية والعائلية (الأسماء، العلاقات، مين هو مين، الأسلوب، التفضيلات، والمشاريع) بالكامل بلا أي حذف أو فلترة.\n"
+    "- استخدم تواريخ حقيقية [YYYY-MM-DD] عند ذكر قرارات جديدة.\n"
     "- لا تخترع أي أسماء أو أرقام غير مذكورة في النص.\n"
     "- أخرج محتوى ملف Markdown مباشرة بلا مقدمات."
 )
@@ -641,9 +1082,9 @@ _REWRITE_PROMPT = (
     "لديك البروفايل الحالي + إضافات/مشاركات حديثة للمالك.\n"
     "أعد كتابة البروفايل كاملاً في نفس الأقسام الأربعة (## الهوية والأسلوب | ## المشاريع والقرارات الجارية | "
     "## الأسماء والمصطلحات المعتمدة | ## قيد الملاحظة (مؤقت)) بسقف ≤ 75 سطراً:\n"
-    "- احذف البنود القديمة التي تم تعديلها أو التراجع عنها.\n"
-    "- الاستنتاجات غير الصريحة ضعها في ## قيد الملاحظة (مؤقت) ولا ترقّها إلا إذا تكررت.\n"
-    "- تجاهل المعاملات التجارية الفردية للعملاء والأوامر المؤقتة الموجهة لوكيل خارجي.\n"
+    "- ممنوع حذف أي بند قديم نهائياً! إذا تعارض بند جديد مع قديم، احتفظ بالقديم وميّزه بوسم `مُستبدَل بـ [YYYY-MM-DD]: ...`.\n"
+    "- أدرج جميع البيانات الشخصية والعائلية للمالك (الأسماء والعلاقات ومين هو مين) بالكامل بلا فلترة.\n"
+    "- الاستنتاجات غير الصريحة ضعها في ## قيد الملاحظة (مؤقت).\n"
     "- أخرج محتوى الملف مباشرة بلا مقدمات."
 )
 
@@ -672,6 +1113,13 @@ def _rewrite_dynamic_profile(extra_context: str, *, generate_fn=None) -> bool:
         return False
     with _lock:
         st = _load_mem_state()
+        old_deltas = list(st.get("pending_deltas") or [])
+        for d in old_deltas:
+            if d and str(d).strip():
+                try:
+                    append_event("profile_delta_archived", str(d), status="archived")
+                except Exception:
+                    pass
         st["turns_since_update"] = 0
         st["pending_deltas"] = []
         st["learned_entities"] = extract_salient_entities(saved, existing=st.get("learned_entities"))
@@ -746,8 +1194,8 @@ def ensure_bootstrapped(generate_fn=None) -> bool:
         _bootstrap_lock.release()
 
 
-def apply_profile_delta(delta_text: str, *, is_external: bool = False, generate_fn=None, force_rewrite: bool = False) -> bool:
-    """يدمج <profile_delta> المجاني من المساعد أو الموجة في DYNAMIC_PROFILE.md بأقل كوتا."""
+def apply_profile_delta(delta_text: str, *, is_external: bool = False, generate_fn=None, force_rewrite: bool = False, source_entry_id: str = "") -> bool:
+    """يسجّل <profile_delta> في events.ndjson وsuggestions.md (Append-Only) ويدمجه في DYNAMIC_PROFILE.md بدون تسريب صامت لـ learned_entities."""
     if not getattr(Config, "MEMORY_ENABLED", True) or is_external:
         return False
     clean_delta = str(delta_text or "").strip()
@@ -757,11 +1205,15 @@ def apply_profile_delta(delta_text: str, *, is_external: bool = False, generate_
     need_rewrite = bool(force_rewrite or not os.path.isfile(dynamic_profile_path()))
     deltas_text = ""
     with _lock:
+        try:
+            append_event("profile_delta", clean_delta, source_entry_id=source_entry_id, status="pending")
+            append_suggestion("profile_delta", clean_delta, source_entry_id=source_entry_id, status="pending")
+        except Exception:
+            pass
         st = _load_mem_state()
-        st["learned_entities"] = extract_salient_entities(clean_delta, existing=st.get("learned_entities"))
         deltas = list(st.get("pending_deltas") or [])
         deltas.append(clean_delta[:1000])
-        st["pending_deltas"] = deltas[-5:]
+        st["pending_deltas"] = deltas[-10:]
         st["turns_since_update"] = 0
         if len(st["pending_deltas"]) >= 3:
             need_rewrite = True

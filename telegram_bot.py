@@ -2476,8 +2476,23 @@ def _edit_plain_text(token, chat_id, message_id, new_text):
 
 
 def _route_plain_text(token, chat_id, msg, msg_text):
-    """مسار النص العادي بدون '/': استقبال صامت للملصوق 📎 أو الشات الذكي الحر."""
+    """مسار النص العادي بدون '/': أمر «احفظ ذاكرة:»، استقبال صامت للملصوق 📎، أو الشات الذكي الحر."""
     import autothread
+    import memory
+
+    explicit_mem = memory.parse_explicit_memory_save(msg_text)
+    if explicit_mem:
+        res_m = memory.save_explicit_memory(
+            explicit_mem,
+            source_entry_id=f"tg_msg_{msg.get('message_id') or int(time.time())}",
+        )
+        ack = (
+            f"📌 اتحفظت في الذاكرة الدائمة (`{res_m.get('event_id')}`)"
+            if res_m.get("ok")
+            else f"⚠️ تعذّر الحفظ في الذاكرة: {res_m.get('error')}"
+        )
+        send_telegram_message(token, chat_id, ack, reply_to_id=msg.get("message_id"))
+        return
 
     if _is_paste_or_forward(msg, msg_text):
         res = autothread.append_paste(
