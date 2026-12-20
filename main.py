@@ -447,7 +447,7 @@ def _memory_digest_tick(rt):
         def _bg():
             try:
                 res = memory_index.digest_new_entries()
-                if res.get("processed") or res.get("failed"):
+                if res.get("processed") or res.get("failed") or res.get("handoff_alert"):
                     cov = res.get("coverage") or {}
                     cov_s = f"{cov.get('digested', 0)}/{cov.get('total', 0)} (متبقٍ {cov.get('pending', 0)})" if cov else "?"
                     if res.get("pool_exhausted"):

@@ -319,6 +319,9 @@ class Config:
     MEMORY_ENABLED = os.environ.get("MEMORY_ENABLED", "1") not in ("0", "false", "False", "")
     MEMORY_DIGEST_INTERVAL_MIN = int(os.environ.get("MEMORY_DIGEST_INTERVAL_MIN", "10"))
     MEMORY_DIGEST_INTERVAL_MAX = int(os.environ.get("MEMORY_DIGEST_INTERVAL_MAX", "30"))
+    MEMORY_HANDOFF_WARN_FROM = max(0, int(os.environ.get("MEMORY_HANDOFF_WARN_FROM", "50") or 50))
+    MEMORY_HANDOFF_WARN_STEP = max(1, int(os.environ.get("MEMORY_HANDOFF_WARN_STEP", "5") or 5))
+    MEMORY_HANDOFF_TARGET_MODEL = os.environ.get("MEMORY_HANDOFF_TARGET_MODEL", "claude-fable-5-2").strip() or "claude-fable-5-2"
     MEMORY_DIGEST_MODELS = tuple(
         m.strip()
         for m in os.environ.get("MEMORY_DIGEST_MODELS", "gpt-6.3-astra,claude-fable-5-2").split(",")

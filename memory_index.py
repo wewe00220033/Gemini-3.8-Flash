@@ -998,24 +998,116 @@ def next_pixverse_reset_cairo_str(now_utc: Optional[float] = None) -> str:
     return reset_utc.astimezone(tz).strftime("%H:%M")
 
 
+def _evaluate_handoff_alert(cov: dict) -> Optional[dict]:
+    """
+    يراقب اقتراب انتهاء مراجعة الجولة الأولى (gpt-6.3-astra):
+    - عند pending <= WARN_FROM (افتراضي 50): يرسل تنبيهاً كل WARN_STEP (افتراضي 5) بدون تكرار.
+    - عند pending == 0 (مع total > 0): يرسل رسالة اكتمال نهائية تذكّر المالك بمراجعة المخرجات
+      وكلام الوكيل قبل بدء جولة Claude Fable 5.2 (بدون أي تحويل تلقائي وبدون أوامر!).
+    """
+    total = int((cov or {}).get("total") or 0)
+    pending = int((cov or {}).get("pending") or 0)
+    digested = int((cov or {}).get("digested") or 0)
+    if total <= 0:
+        return None
+    warn_from = max(0, int(getattr(Config, "MEMORY_HANDOFF_WARN_FROM", 50) or 0))
+    warn_step = max(1, int(getattr(Config, "MEMORY_HANDOFF_WARN_STEP", 5) or 5))
+    target_model = str(getattr(Config, "MEMORY_HANDOFF_TARGET_MODEL", "claude-fable-5-2") or "claude-fable-5-2").strip()
+    if warn_from <= 0:
+        return None
+
+    with memory.MEMORY_LOCK:
+        st = memory._load_mem_state()
+        last_ms = st.get("handoff_last_milestone")
+        done_sent = bool(st.get("handoff_done_sent"))
+
+        if pending == 0:
+            if done_sent:
+                return None
+            st["handoff_done_sent"] = True
+            st["handoff_last_milestone"] = 0
+            memory._save_mem_state(st)
+            return {
+                "kind": "completed",
+                "total": total,
+                "digested": digested,
+                "pending": 0,
+                "target_model": target_model,
+            }
+
+        # لو وصلت فويسات جديدة بعد الاكتمال، نعيد التسلح لدورة الاكتمال القادمة
+        changed = False
+        if done_sent:
+            st["handoff_done_sent"] = False
+            changed = True
+
+        if pending <= warn_from:
+            # مثال: step=5 -> bucket(50)=50, bucket(49)=50, bucket(45)=45, bucket(44)=45 ...
+            bucket = ((pending + warn_step - 1) // warn_step) * warn_step
+            if last_ms is None or bucket < int(last_ms):
+                st["handoff_last_milestone"] = bucket
+                memory._save_mem_state(st)
+                return {
+                    "kind": "countdown",
+                    "milestone": bucket,
+                    "total": total,
+                    "digested": digested,
+                    "pending": pending,
+                    "target_model": target_model,
+                }
+        elif last_ms is not None and pending > warn_from + warn_step:
+            st["handoff_last_milestone"] = None
+            changed = True
+
+        if changed:
+            memory._save_mem_state(st)
+    return None
+
+
+def _format_handoff_alert(alert: Optional[dict]) -> str:
+    if not alert:
+        return ""
+    target = str(alert.get("target_model") or "claude-fable-5-2")
+    total = int(alert.get("total") or 0)
+    digested = int(alert.get("digested") or 0)
+    pending = int(alert.get("pending") or 0)
+    if alert.get("kind") == "completed":
+        return (
+            f"🏁 خلاص! الجولة الأولى خلصت بالكامل ({digested}/{total}).\n"
+            f"⏸️ مفيش تحويل تلقائي — كلّم الوكيل الأول عشان نراجع سوا "
+            f"(suggestions.md · glossary_candidates.md · digest_log.ndjson · events.ndjson) "
+            f"ونتعلم من اللي حصل قبل ما نبدأ جولة {target}."
+        )
+    if alert.get("kind") == "countdown":
+        return (
+            f"⏳ اقتراب انتهاء الجولة الأولى: باقي {pending} مدخل ({digested}/{total}) "
+            f"— جهّز نفسك نراجع سوا مع الوكيل قبل الانتقال لـ {target}."
+        )
+    return ""
+
+
 def format_digest_notification(res: dict) -> str:
-    """يبني رسالة تليجرام واضحة ومختصرة لدورة معالج الذاكرة (مع الحفاظ على إرسالها كل 30 دقيقة)."""
+    """يبني رسالة تليجرام واضحة ومختصرة لدورة معالج الذاكرة (مع تنبيهات العد التنازلي والاكتمال لـ Fable)."""
     cov = res.get("coverage") or {}
     cov_s = f"{cov.get('digested', 0)}/{cov.get('total', 0)} (متبقٍ {cov.get('pending', 0)})" if cov else "?"
     processed = int(res.get("processed") or 0)
     failed = int(res.get("failed") or 0)
+    handoff_txt = _format_handoff_alert(res.get("handoff_alert"))
+    extra = f"\n\n{handoff_txt}" if handoff_txt else ""
     if res.get("pool_exhausted"):
         reset_hm = next_pixverse_reset_cairo_str()
         part = f" · عولجت {processed}" if processed else ""
         return (
             f"⏸️ دورة الذاكرة: حسابات PixVerse خلصت (في التبريد حتى {reset_hm} القاهرة){part}\n"
             f"📊 التغطية: {cov_s}"
+            + extra
         )
     models_s = ",".join(dict.fromkeys(res.get("models_used") or [])) or "—"
     return (
         f"🧭 دورة الذاكرة ({models_s}): راجعت {processed}"
         + (f" · فشل {failed}" if failed else "")
         + f"\n📊 التغطية: {cov_s}"
+        + extra
     )
 
 
@@ -1325,9 +1417,10 @@ def digest_new_entries(
                 failed += 1
 
         cov = coverage_stats()
+        handoff_alert = _evaluate_handoff_alert(cov) if use_pixverse else None
         return {
             "ok": failed == 0,
-            "skipped": processed == 0 and failed == 0,
+            "skipped": processed == 0 and failed == 0 and not handoff_alert,
             "processed": processed,
             "failed": failed,
             "pool_exhausted": pool_exhausted,
@@ -1335,6 +1428,7 @@ def digest_new_entries(
             "llm_calls": llm_calls,
             "models_used": models_used,
             "coverage": cov,
+            "handoff_alert": handoff_alert,
         }
     except Exception as e:
         memory._record_write_error("digest_new_entries", e)

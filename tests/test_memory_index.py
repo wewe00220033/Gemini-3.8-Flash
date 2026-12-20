@@ -809,3 +809,43 @@ def test_digest_random_interval_range_and_label(monkeypatch):
     monkeypatch.setattr(config.Config, "MEMORY_DIGEST_INTERVAL_MAX", 30)
     assert main_mod._digest_interval_label() == "45 د"
     assert main_mod._next_digest_delay_s() == 2700.0
+
+
+def test_handoff_countdown_milestones_and_completion_alert(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(config.Config, "MEMORY_HANDOFF_WARN_FROM", 50)
+    monkeypatch.setattr(config.Config, "MEMORY_HANDOFF_WARN_STEP", 5)
+    monkeypatch.setattr(config.Config, "MEMORY_HANDOFF_TARGET_MODEL", "claude-fable-5-2")
+
+    # فوق 50 -> لا تنبيه عد تنازلي
+    assert memory_index._evaluate_handoff_alert({"total": 100, "digested": 45, "pending": 55}) is None
+
+    # دخل <= 50 -> ينبه مرة واحدة في شريحة 50
+    a1 = memory_index._evaluate_handoff_alert({"total": 100, "digested": 52, "pending": 48})
+    assert a1 is not None and a1["kind"] == "countdown" and a1["milestone"] == 50
+    msg1 = memory_index.format_digest_notification({"processed": 5, "failed": 0, "models_used": ["gpt-6.3-astra"], "coverage": {"total": 100, "digested": 52, "pending": 48}, "handoff_alert": a1})
+    assert "باقي 48 مدخل" in msg1 and "claude-fable-5-2" in msg1
+
+    # نفس شريحة 50 (pending=46) -> لا تكرار
+    assert memory_index._evaluate_handoff_alert({"total": 100, "digested": 54, "pending": 46}) is None
+
+    # شريحة 45 (pending=43) -> تنبيه جديد
+    a2 = memory_index._evaluate_handoff_alert({"total": 100, "digested": 57, "pending": 43})
+    assert a2 is not None and a2["kind"] == "countdown" and a2["milestone"] == 45
+
+    # الاكتمال pending=0 -> رسالة تذكير بدون أوامر وبدون تحويل تلقائي
+    done = memory_index._evaluate_handoff_alert({"total": 100, "digested": 100, "pending": 0})
+    assert done is not None and done["kind"] == "completed"
+    msg_done = memory_index.format_digest_notification({"processed": 3, "failed": 0, "models_used": ["gpt-6.3-astra"], "coverage": {"total": 100, "digested": 100, "pending": 0}, "handoff_alert": done})
+    assert "مفيش تحويل تلقائي" in msg_done
+    assert "suggestions.md" in msg_done and "glossary_candidates.md" in msg_done
+    assert "claude-fable-5-2" in msg_done
+    assert "/" not in msg_done.replace("100/100", "")  # صفر أوامر سلاش للمالك!
+
+    # لا يعيد إرسال الاكتمال على الدورات الفاضية التالية
+    assert memory_index._evaluate_handoff_alert({"total": 100, "digested": 100, "pending": 0}) is None
+
+    # لو وصل فويس جديد (pending=1) ثم خلص تاني -> يعيد التسلح وينبه بالاكتمال الجديد
+    _ = memory_index._evaluate_handoff_alert({"total": 101, "digested": 100, "pending": 1})
+    done2 = memory_index._evaluate_handoff_alert({"total": 101, "digested": 101, "pending": 0})
+    assert done2 is not None and done2["kind"] == "completed"
