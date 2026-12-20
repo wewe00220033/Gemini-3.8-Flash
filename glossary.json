@@ -3124,6 +3124,141 @@
       "note": "تم التأكيد من المالك: كِندة (أخت سليم وكارما)",
       "hits": 0,
       "created": "2026-12-20T08:20:00Z"
+    },
+    {
+      "id": "g_163",
+      "patterns": [
+        "دوكو بتاع البطة",
+        "دوك دوك جو",
+        "داك داك جو",
+        "الدوكو",
+        "دوكو",
+        "doko"
+      ],
+      "replacement": "DuckDuckGo",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: DuckDuckGo (المسموع خطأً دوكو / بتاع البطة — لا نطابق كلمة بطة منفردة لأنها قد تكون اسم شخص)",
+      "hits": 0,
+      "created": "2026-12-20T08:36:00Z"
+    },
+    {
+      "id": "g_164",
+      "patterns": [
+        "claude hulk",
+        "كلود هالك",
+        "هايكو",
+        "هالك"
+      ],
+      "replacement": "Claude Haiku",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "فيلم",
+            "أفنجرز",
+            "افنجرز",
+            "مارفل",
+            "أخضر",
+            "اخضر",
+            "بطل"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: Claude Haiku 5.5 (مختلف تماماً عن Claude Opus)",
+      "hits": 0,
+      "created": "2026-12-20T08:36:00Z"
+    },
+    {
+      "id": "g_165",
+      "patterns": [
+        "6 luna chatgpt",
+        "gpt 6 luna",
+        "gpt6 luna",
+        "ستة لونا",
+        "لونا 6",
+        "6 لونا",
+        "6 luna",
+        "luna 6"
+      ],
+      "replacement": "GPT-6 Luna",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: GPT-6 Luna (ChatGPT)",
+      "hits": 0,
+      "created": "2026-12-20T08:36:00Z"
+    },
+    {
+      "id": "g_166",
+      "patterns": [
+        "كيمي كي 3",
+        "كيمي كي ٣",
+        "كيمي ك 3",
+        "كيمي ك٣",
+        "كيمي 3",
+        "كيمي ٣",
+        "كيمى كى 3",
+        "kimi k3"
+      ],
+      "replacement": "Kimi K3",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: Kimi K3",
+      "hits": 0,
+      "created": "2026-12-20T08:36:00Z"
+    },
+    {
+      "id": "g_167",
+      "patterns": [
+        "لايت ال ال ام بروكسي",
+        "لايت إل إل إم بروكسي",
+        "لايت ل ل م بروكسي",
+        "litellm proxy",
+        "lite llm proxy"
+      ],
+      "replacement": "LiteLLM Proxy",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: LiteLLM Proxy",
+      "hits": 0,
+      "created": "2026-12-20T08:36:00Z"
+    },
+    {
+      "id": "g_168",
+      "patterns": [
+        "رولود",
+        "ريلود",
+        "رولد"
+      ],
+      "replacement": "Reload",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "دور",
+            "بطولة",
+            "مسلسل",
+            "فيلم"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: Reload (تحديث/إعادة تحميل الصفحة)",
+      "hits": 0,
+      "created": "2026-12-20T08:36:00Z"
     }
   ]
 }

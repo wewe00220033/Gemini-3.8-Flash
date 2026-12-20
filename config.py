@@ -455,6 +455,7 @@ class Config:
     AGENT_BRIEF_PIXVERSE_TIMEOUT = float(os.environ.get("AGENT_BRIEF_PIXVERSE_TIMEOUT", "180.0"))
     AGENT_BRIEF_CHAIN_DEADLINE_SEC = float(os.environ.get("AGENT_BRIEF_CHAIN_DEADLINE_SEC", "300.0"))
     AGENT_BRIEF_REPLACE_ON_FINAL = os.environ.get("AGENT_BRIEF_REPLACE_ON_FINAL", "1") not in ("0", "false", "False", "")
+    AGENT_BRIEF_PARALLEL_FROM_RAW = os.environ.get("AGENT_BRIEF_PARALLEL_FROM_RAW", "1") not in ("0", "false", "False", "")
     LIVE_REPLACE_ON_FINAL = os.environ.get("LIVE_REPLACE_ON_FINAL", "1") not in ("0", "false", "False", "")
     LIVE_REPLACE_ALLOW_IN_TESTS = False
     AGENT_BRIEF_ALLOW_IN_TESTS = False

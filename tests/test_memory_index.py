@@ -849,3 +849,90 @@ def test_handoff_countdown_milestones_and_completion_alert(tmp_path, monkeypatch
     _ = memory_index._evaluate_handoff_alert({"total": 101, "digested": 100, "pending": 1})
     done2 = memory_index._evaluate_handoff_alert({"total": 101, "digested": 101, "pending": 0})
     assert done2 is not None and done2["kind"] == "completed"
+
+
+def test_parallel_agent_brief_ready_waiting_and_consensus_prompt(tmp_path, monkeypatch):
+    import threading
+    import time as _t
+    import assistant
+    import delivery
+    import glossary
+
+    _bind_mem_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_ENABLED", True)
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_PARALLEL_FROM_RAW", True)
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_REPLACE_ON_FINAL", True)
+    monkeypatch.setattr(config.Config, "LIVE_REPLACE_ALLOW_IN_TESTS", True)
+
+    # 1. التحقق من بنود الإجماع في SYSTEM_AGENT_BRIEF الجديد (جولة 11)
+    p = assistant.SYSTEM_AGENT_BRIEF
+    assert "المصرية" in p
+    assert "تكليفات يدوية موجّهة للمالك" in p
+    assert "تعليمات التنفيذ الموجّهة للوكيل" in p
+    assert "آخر تصحيح صريح" in p
+    assert "نفس العنصر فقط" in p
+    assert "طلب التنفيذ" in p and "السؤال" in p and "الاقتراح" in p
+    assert "لا تخترع" in p and "دون تخمين" in p
+
+    class _FakeSender:
+        def __init__(self):
+            self.sent = []
+            self.deleted = []
+        def send_text(self, text, reply_to=None, parse_mode=None, disable_notification=False):
+            mid = len(self.sent) + 1
+            self.sent.append({"mid": mid, "text": text, "reply_to": reply_to, "silent": disable_notification})
+            return mid
+        def delete_text(self, mid):
+            self.deleted.append(mid)
+            return True
+
+    # 2. حالة A: التجهيز بالتوازي خلص قبل وصول التانية -> إرسال فوري بدون رسالة انتظار ولا حذف!
+    s_ready = _FakeSender()
+    done_ev = threading.Event()
+    done_ev.set()
+    pre_ready = {
+        "done": done_ev,
+        "lock": threading.Lock(),
+        "res": {"ok": True, "text": "اعمل كذا.", "copy_text": "اعمل كذا.", "footer": "⚡ test", "used_llm": False},
+        "last_status": "",
+    }
+    build_calls = []
+    monkeypatch.setattr(assistant, "build_agent_brief", lambda *a, **k: build_calls.append(1) or {"ok": True, "text": "fallback", "copy_text": "fallback", "footer": ""})
+    mid_a = assistant.send_agent_brief(chat_id="1", entry_id="ep1", raw_text="raw", sender=s_ready, reply_to_id=10, pre_brief=pre_ready)
+    assert mid_a == 1 and len(s_ready.sent) == 1 and s_ready.deleted == [] and build_calls == []
+    assert s_ready.sent[0]["silent"] is False
+    assert "<pre>اعمل كذا.</pre>" in s_ready.sent[0]["text"]
+
+    # 3. حالة B: التجهيز لسه شغال -> انتظار صامت -> النهائية بإشعار -> مسح الانتظار (بدون تكرار LLM!)
+    s_wait = _FakeSender()
+    ev_slow = threading.Event()
+    pre_slow = {
+        "done": ev_slow,
+        "lock": threading.Lock(),
+        "res": None,
+        "last_status": "⏳ جاري تجهيز رسالة الوكيل...",
+    }
+    def _finish_later():
+        _t.sleep(0.05)
+        pre_slow["res"] = {"ok": True, "text": "نتيجة متأخرة.", "copy_text": "نتيجة متأخرة.", "footer": "⚡ test", "used_llm": False}
+        ev_slow.set()
+    threading.Thread(target=_finish_later, daemon=True).start()
+    mid_b = assistant.send_agent_brief(chat_id="1", entry_id="ep2", raw_text="raw", sender=s_wait, reply_to_id=20, pre_brief=pre_slow)
+    assert mid_b == 2 and build_calls == []
+    assert len(s_wait.sent) == 2
+    assert s_wait.sent[0]["silent"] is True
+    assert s_wait.sent[1]["silent"] is False
+    assert s_wait.deleted == [1]
+
+    # 4. _start_parallel_agent_brief يطبّق القاموس على نسخة raw_for_brief فقط ولا يمس sender!
+    seen_raw = []
+    monkeypatch.setattr(assistant, "build_agent_brief", lambda raw_in, pol_in="", **kw: seen_raw.append((raw_in, pol_in)) or {"ok": True, "text": "ok", "copy_text": "ok", "footer": ""})
+    gl = glossary.Glossary(str(tmp_path / "g.json"))
+    gl.doc["entries"] = [{"id": "g_1", "patterns": ["قسطرة"], "replacement": "ChatGPT Astra", "kind": "alias", "scope": "polished_only", "status": "confirmed", "context_rules": []}]
+    gl._compile()
+    orig_raw = "شغّل قسطرة على المشروع"
+    pre_c = delivery._start_parallel_agent_brief(orig_raw, gl, "ep3")
+    assert pre_c is not None and pre_c["done"].wait(timeout=3.0)
+    assert orig_raw == "شغّل قسطرة على المشروع"
+    assert seen_raw and "ChatGPT Astra" in seen_raw[0][0] and seen_raw[0][1] == ""

@@ -1216,6 +1216,62 @@ def _deliver_shelby_rescue(raw, model, role_id, gl, l2, reason, mode, footer_htm
     return _start_bg_thread(_bg_shelby_rescue)
 
 
+def _start_parallel_agent_brief(raw_text, gl, entry_id):
+    """
+    التوازي في التجهيز والترتيب في التسليم (إجماع جولة 11 — 4 موديلات):
+    - يطلق build_agent_brief() في خيط خلفي فور جاهزية الخام (بنسخة raw_for_brief مطبّق عليها القاموس).
+    - الخيط الخلفي **لا يلمس sender نهائياً** ولا يكتب في record_voice_turn/autothread/jobs.
+    - _sync_autothread_result وحده هو الذي يرسل الرسالة التالتة بالترتيب الصحيح بعد التانية!
+    """
+    in_pytest = ("PYTEST_CURRENT_TEST" in os.environ)
+    if not (
+        getattr(Config, "AGENT_BRIEF_ENABLED", True)
+        and getattr(Config, "AGENT_BRIEF_PARALLEL_FROM_RAW", True)
+        and raw_text
+        and (not in_pytest or getattr(Config, "AGENT_BRIEF_ALLOW_IN_TESTS", False))
+    ):
+        return None
+
+    raw_for_brief = raw_text
+    if gl is not None:
+        try:
+            raw_for_brief, _ = _apply_glossary(gl, raw_text, target="polished", count_hits=False)
+        except Exception:
+            raw_for_brief = raw_text
+
+    pre = {
+        "done": threading.Event(),
+        "lock": threading.Lock(),
+        "res": None,
+        "last_status": "",
+    }
+
+    def _bg_status(msg: str):
+        with pre["lock"]:
+            pre["last_status"] = str(msg or "")
+
+    def _worker():
+        try:
+            import assistant
+            pre["res"] = assistant.build_agent_brief(
+                raw_for_brief,
+                "",
+                entry_id=entry_id or "",
+                record_review=True,
+                on_progress=_bg_status,
+            )
+        except Exception as e:
+            logger.warning("⚠️ parallel build_agent_brief error: %s", e)
+            pre["res"] = None
+        finally:
+            pre["done"].set()
+
+    t = threading.Thread(target=_worker, daemon=True, name=f"brief-prep-{(entry_id or '')[:8]}")
+    pre["thread"] = t
+    t.start()
+    return pre
+
+
 def _sync_autothread_result(
     chat_id,
     thread_res,
@@ -1232,6 +1288,7 @@ def _sync_autothread_result(
     queue_busy_fn=None,
     result=None,
     res_lock=None,
+    pre_brief=None,
 ):
     """يربط نتيجة الفويس بالخيط التلقائي، يحدّث الذاكرة المتطورة، ويطلق بوابة الرسالة التالتة 🧠 (P4-03/04)."""
     if thread_res and chat_id is not None:
@@ -1288,7 +1345,7 @@ def _sync_autothread_result(
     if allow_brief:
         try:
             import assistant
-            brief_mid = assistant.send_agent_brief(
+            brief_kw = dict(
                 chat_id=chat_id,
                 entry_id=entry_id or "",
                 raw_text=raw_text or "",
@@ -1296,6 +1353,9 @@ def _sync_autothread_result(
                 sender=sender,
                 reply_to_id=reply_anchor,
             )
+            if pre_brief is not None:
+                brief_kw["pre_brief"] = pre_brief
+            brief_mid = assistant.send_agent_brief(**brief_kw)
             if brief_mid is not None and result is not None and res_lock is not None:
                 with res_lock:
                     result["brief_msg_id"] = brief_mid
@@ -1401,6 +1461,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             result["polished_msg_id"] = mid
 
     use_short_above = (draft_separated and draft_sent)
+    pre_brief = _start_parallel_agent_brief(raw, gl, entry_id)
 
     def _draft_fallback_view(status, short_html, err_detail=None):
         if use_short_above or not polished:
@@ -2044,6 +2105,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             queue_busy_fn=queue_busy_fn,
             result=result,
             res_lock=res_lock,
+            pre_brief=pre_brief,
         )
 
     def _bg_synthesizer():
@@ -2252,6 +2314,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             queue_busy_fn=queue_busy_fn,
             result=result,
             res_lock=res_lock,
+            pre_brief=pre_brief,
         )
 
     return _start_bg_thread(_bg_synthesizer)
