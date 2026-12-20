@@ -71,7 +71,7 @@ def test_bundled_glossary_json_has_141_entries_and_guest_vs_gist(tmp_path):
     copy_p = tmp_path / "glossary.json"
     shutil.copy2(ROOT / "glossary.json", copy_p)
     g = glossary.Glossary(str(copy_p))
-    assert len(g.doc["entries"]) == 156
+    assert len(g.doc["entries"]) == 162
 
     guest_out, _ = g.apply("حساب جيست على البلايستيشن", target="polished", count_hits=False)
     assert "Guest" in guest_out and "Gist" not in guest_out
@@ -82,6 +82,13 @@ def test_bundled_glossary_json_has_141_entries_and_guest_vs_gist(tmp_path):
     # تغطية تعريبات الموديلات الصوتية (T1 و3.5) المكتشفة في الاختبار الحي
     asr_out, _ = g.apply("رفعت على الجيتاب وعملت ريستارت وشفت التوبيك في البرومطات بعد التنكيح", target="raw", count_hits=False)
     assert "GitHub" in asr_out and "restart" in asr_out and "topic" in asr_out and "Prompts" in asr_out and "التنقيح" in asr_out
+
+    # تغطية g_157..g_162 المؤكدة من المالك (2026-12-20)
+    new_out, _ = g.apply("جربت بري فيرسر و مهارة ديجليت سيتاب و الديجليت و Healthy Club و تيم ميل مع كنده", target="polished", count_hits=False)
+    assert "PixVerse" in new_out and "delegate-setup" in new_out and "Delegate" in new_out
+    assert "design-hillclimb" in new_out and "Temp-Mail" in new_out and "كِندة" in new_out
+    gym_out, _ = g.apply("رحت الجيم في healthy club تمرين", target="polished", count_hits=False)
+    assert "design-hillclimb" not in gym_out
 
 
 def test_transcribe_audio_file_opus_mime_and_shadowed_guards(tmp_path, monkeypatch):

@@ -2996,6 +2996,134 @@
       "note": "تم التأكيد من المالك: Orchestrator",
       "hits": 2,
       "created": "2026-12-19T22:33:00Z"
+    },
+    {
+      "id": "g_157",
+      "patterns": [
+        "بيكس فيرس دوت",
+        "بيكا فيرس دوت",
+        "بريفيرس دوت",
+        "بيكس فيرس",
+        "بيكسفيرس",
+        "بيكا فيرس",
+        "بيكافيرس",
+        "بيكسا فيرس",
+        "بري فيرسر",
+        "بريفيرس"
+      ],
+      "replacement": "PixVerse",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: PixVerse",
+      "hits": 0,
+      "created": "2026-12-20T08:20:00Z"
+    },
+    {
+      "id": "g_158",
+      "patterns": [
+        "ديليغيت سيت اب",
+        "ديليجيت سيت اب",
+        "ديجليت سيت اب",
+        "ديجليت سيتاب",
+        "delegate setup"
+      ],
+      "replacement": "delegate-setup",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: مهارة @delegate-setup في OpenCode",
+      "hits": 0,
+      "created": "2026-12-20T08:20:00Z"
+    },
+    {
+      "id": "g_159",
+      "patterns": [
+        "الديجليت",
+        "ديليجيت",
+        "ديليغيت",
+        "ديجليت",
+        "ديلجيت"
+      ],
+      "replacement": "Delegate",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: delegate في OpenCode",
+      "hits": 0,
+      "created": "2026-12-20T08:20:00Z"
+    },
+    {
+      "id": "g_160",
+      "patterns": [
+        "ديزاين هيل كلايمب",
+        "ديزاين هيلكلايمب",
+        "design hillclimb",
+        "هيل كلايمب",
+        "هيلكلايمب",
+        "healthy club",
+        "health club",
+        "هيلثي كلوب",
+        "هيلث كلوب"
+      ],
+      "replacement": "design-hillclimb",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "جيم",
+            "نادي",
+            "رياضة",
+            "تمرين",
+            "صحة",
+            "مستشفى",
+            "دكتور"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: مهارة @design-hillclimb في OpenCode (تُسمع خطأً Health Club / Healthy Club)",
+      "hits": 0,
+      "created": "2026-12-20T08:20:00Z"
+    },
+    {
+      "id": "g_161",
+      "patterns": [
+        "تيمب ميل",
+        "تمب ميل",
+        "تيم ميل",
+        "temp mail",
+        "tempmail"
+      ],
+      "replacement": "Temp-Mail",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: Temp-Mail",
+      "hits": 0,
+      "created": "2026-12-20T08:20:00Z"
+    },
+    {
+      "id": "g_162",
+      "patterns": [
+        "كندة",
+        "كنده",
+        "كِنده"
+      ],
+      "replacement": "كِندة",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: كِندة (أخت سليم وكارما)",
+      "hits": 0,
+      "created": "2026-12-20T08:20:00Z"
     }
   ]
 }
