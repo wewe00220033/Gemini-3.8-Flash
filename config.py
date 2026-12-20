@@ -317,7 +317,8 @@ class Config:
     MEMORY_GLOSSARY_CANDIDATES_FILE = os.path.join(MEMORY_DIR, "glossary_candidates.md")
     MEMORY_SUGGESTIONS_FILE = os.path.join(MEMORY_DIR, "suggestions.md")
     MEMORY_ENABLED = os.environ.get("MEMORY_ENABLED", "1") not in ("0", "false", "False", "")
-    MEMORY_DIGEST_INTERVAL_MIN = int(os.environ.get("MEMORY_DIGEST_INTERVAL_MIN", "30"))
+    MEMORY_DIGEST_INTERVAL_MIN = int(os.environ.get("MEMORY_DIGEST_INTERVAL_MIN", "10"))
+    MEMORY_DIGEST_INTERVAL_MAX = int(os.environ.get("MEMORY_DIGEST_INTERVAL_MAX", "30"))
     MEMORY_DIGEST_MODELS = tuple(
         m.strip()
         for m in os.environ.get("MEMORY_DIGEST_MODELS", "gpt-6.3-astra,claude-fable-5-2").split(",")

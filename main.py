@@ -18,6 +18,7 @@ import time
 import json
 import signal
 import logging
+import random
 import threading
 from config import Config
 from key_manager import key_manager
@@ -484,6 +485,21 @@ def _memory_digest_tick(rt):
         return None
 
 
+def _next_digest_delay_s():
+    """يحسب التأخير القادم لمعالج الذاكرة بالثواني (عشوائي بين MIN و MAX بالدقائق)."""
+    lo = max(1, int(getattr(Config, "MEMORY_DIGEST_INTERVAL_MIN", 10) or 10))
+    hi = max(lo, int(getattr(Config, "MEMORY_DIGEST_INTERVAL_MAX", lo) or lo))
+    if hi <= lo:
+        return float(lo * 60)
+    return float(random.uniform(lo * 60, hi * 60))
+
+
+def _digest_interval_label():
+    lo = max(1, int(getattr(Config, "MEMORY_DIGEST_INTERVAL_MIN", 10) or 10))
+    hi = max(lo, int(getattr(Config, "MEMORY_DIGEST_INTERVAL_MAX", lo) or lo))
+    return f"{lo} د" if hi <= lo else f"{lo}–{hi} د (عشوائي)"
+
+
 def _idle_loop(rt, web_t, bot_token, tick=1.0):
     """
     حلقة الخيط الرئيسي: تنام بنبضات قصيرة (tick) لا بـ WATCHDOG_INTERVAL*3 دفعة واحدة.
@@ -493,8 +509,7 @@ def _idle_loop(rt, web_t, bot_token, tick=1.0):
     period = Config.WATCHDOG_INTERVAL * 3
     next_check = time.monotonic() + period
     next_doctor = time.monotonic() + max(60, Config.DOCTOR_INTERVAL_MIN * 60) if Config.DOCTOR_INTERVAL_MIN > 0 else None
-    digest_min = max(1, int(getattr(Config, "MEMORY_DIGEST_INTERVAL_MIN", 30) or 30))
-    next_digest = time.monotonic() + digest_min * 60
+    next_digest = time.monotonic() + _next_digest_delay_s()
     web_restarts = 0
     stop_file = os.environ.get("WORKER_STOP_FILE", "").strip()
     while not rt.global_stop.wait(tick):
@@ -506,7 +521,10 @@ def _idle_loop(rt, web_t, bot_token, tick=1.0):
             next_doctor = time.monotonic() + Config.DOCTOR_INTERVAL_MIN * 60
             _periodic_doctor(rt)
         if time.monotonic() >= next_digest:
-            next_digest = time.monotonic() + digest_min * 60
+            _delay_s = _next_digest_delay_s()
+            next_digest = time.monotonic() + _delay_s
+            _delay_m = max(1, round(_delay_s / 60))
+            print(f"⏱️ memory_digest: الدورة القادمة بعد ~{_delay_m} د ({_digest_interval_label()})")
             _memory_digest_tick(rt)
         if time.monotonic() < next_check:
             continue
@@ -621,12 +639,12 @@ def main():
         rt.start_pixverse_refresh()
         rt.start_model_watcher()
         try:
-            _dg_min = max(1, int(getattr(Config, "MEMORY_DIGEST_INTERVAL_MIN", 30) or 30))
+            _dg_lbl = _digest_interval_label()
             _dg_models = ", ".join(getattr(Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2")))
             _dg_mode = getattr(Config, "MEMORY_DIGEST_MODEL_MODE", "order")
             _dg_to = int(getattr(Config, "MEMORY_DIGEST_TIMEOUT_SEC", 180.0) or 180)
             _dg_pv = "مفعّل" if getattr(Config, "PIXVERSE_POLISH_CMD", "") else "غير مهيأ"
-            print(f"🧭 معالج الذاكرة (PixVerse فقط — {_dg_pv}): كل {_dg_min} د ({_dg_models} · {_dg_mode} · مهلة {_dg_to}ث)")
+            print(f"🧭 معالج الذاكرة (PixVerse فقط — {_dg_pv}): كل {_dg_lbl} ({_dg_models} · {_dg_mode} · مهلة {_dg_to}ث)")
         except Exception:
             pass
         time.sleep(1.5)

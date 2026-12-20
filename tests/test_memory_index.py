@@ -792,3 +792,20 @@ def test_pixverse_only_digest_rotation_noop_and_retry_proof(tmp_path, monkeypatc
     r4 = memory_index.digest_new_entries(pixverse_fn=_pv_noop)
     assert r4["ok"] is True and r4["processed"] == 1
     assert "pv_retry" in (memory._load_mem_state().get("processed_map") or {})
+
+
+def test_digest_random_interval_range_and_label(monkeypatch):
+    import main as main_mod
+
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_INTERVAL_MIN", 10)
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_INTERVAL_MAX", 30)
+    assert main_mod._digest_interval_label() == "10–30 د (عشوائي)"
+    delays = [main_mod._next_digest_delay_s() for _ in range(50)]
+    assert all(600.0 <= d <= 1800.0 for d in delays)
+    assert len(set(round(d, 2) for d in delays)) > 1
+
+    # لو المالك رفع الحد الأدنى أعلى من الأقصى، لا ينهار ويعمل كقيمة ثابتة
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_INTERVAL_MIN", 45)
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_INTERVAL_MAX", 30)
+    assert main_mod._digest_interval_label() == "45 د"
+    assert main_mod._next_digest_delay_s() == 2700.0
