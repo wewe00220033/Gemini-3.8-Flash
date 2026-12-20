@@ -197,13 +197,17 @@ def test_dynamic_memory_bootstrap_always_on_rewrite_and_layer_a(fresh_env, monke
     assert len(t_prompt) - len(config.Config.SYSTEM_PROMPT) <= config.Config.TRANSCRIBE_LAYER_A_MAX_CHARS
     assert "FastAPI" in t_prompt or "Nginx" in t_prompt
 
-    # 7 مرات إملاء عادي بصفر مكالمات LLM، والمرة الثامنة تعيد كتابة DYNAMIC_PROFILE.md
+    # الوضع الافتراضي deferred: 0 مكالمات LLM في المسار الساخن، والمرة الثامنة تسجل rewrite_due=True ثم تنفذ بالكاتب الخلفي
     for i in range(7):
         assert memory.record_voice_turn(f"ملاحظة عادية رقم {i} حول Docker", entry_id=f"e{i}", generate_fn=_fake_gen) is False
     assert len(gen_calls) == 1
 
-    assert memory.record_voice_turn("ملاحظة ثامنة حول Prometheus و Grafana", entry_id="e8", generate_fn=_fake_gen) is True
+    assert memory.record_voice_turn("ملاحظة ثامنة حول Prometheus و Grafana", entry_id="e8", generate_fn=_fake_gen) is False
+    assert len(gen_calls) == 1
+    assert memory._load_mem_state().get("rewrite_due") is True
+    assert memory.process_pending_profile_rewrite(generate_fn=_fake_gen) is True
     assert len(gen_calls) == 2
+    assert memory._load_mem_state().get("rewrite_due") is False
 
     # تعطيل MEMORY_ENABLED=0 يعطّل القراءة والتلميح بالكامل
     monkeypatch.setattr(config.Config, "MEMORY_ENABLED", False)

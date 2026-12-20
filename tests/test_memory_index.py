@@ -936,3 +936,114 @@ def test_parallel_agent_brief_ready_waiting_and_consensus_prompt(tmp_path, monke
     assert pre_c is not None and pre_c["done"].wait(timeout=3.0)
     assert orig_raw == "شغّل قسطرة على المشروع"
     assert seen_raw and "ChatGPT Astra" in seen_raw[0][0] and seen_raw[0][1] == ""
+
+
+def test_deferred_profile_rewrite_never_blocks_delivery_and_preserves_concurrent_turns(tmp_path, monkeypatch):
+    """اختبارات الحسم P0 (إجماع جولة 12): تعليق إعادة البناء عمداً بـ Event بلا حجب للرسالة التالتة، لقطة ذرية، كاتب واحد، وتعافٍ بعد الفشل/Restart."""
+    import threading
+    import time as _t
+    import assistant
+    import delivery
+    import text_assist
+
+    _bind_mem_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(config.Config, "MEMORY_ENABLED", True)
+    monkeypatch.setattr(config.Config, "MEMORY_REWRITE_MODE", "deferred")
+    monkeypatch.setattr(config.Config, "MEMORY_REWRITE_EVERY", 2)
+    monkeypatch.setattr(config.Config, "MEMORY_REWRITE_KICK_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_ENABLED", True)
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(config.Config, "AGENT_BRIEF_REPLACE_ON_FINAL", True)
+    monkeypatch.setattr(config.Config, "LIVE_REPLACE_ALLOW_IN_TESTS", True)
+
+    # تهيئة مبدئية لملف البروفايل حتى يركز الاختبار على دورة التحديث الدورية
+    memory._write_dynamic_profile("## الهوية والأسلوب\n- يفضل المصرية.\n\n## الأسماء والمصطلحات المعتمدة\n- ChatGPT Astra", old_text="")
+    st0 = memory._load_mem_state()
+    st0["bootstrapped"] = True
+    memory._save_mem_state(st0)
+    archive.append("ملاحظة أولى عن البوت", model="gemini-helium", entry_id="d_e1")
+    archive.append("ملاحظة ثانية عن الرسالة التالتة", model="gemini-helium", entry_id="d_e2")
+
+    # 1. تعليق الكاتب الخلفي عمداً بـ Event وإثبات أن التسجيل + إرسال التالتة يكتملان قبله!
+    entered = threading.Event()
+    release = threading.Event()
+    gen_calls = []
+
+    def _blocking_gen(sys_p, usr_p):
+        gen_calls.append(1)
+        entered.set()
+        assert release.wait(timeout=5.0)
+        return (
+            "## الهوية والأسلوب\n- يفضل المصرية.\n\n"
+            "## المشاريع والقرارات الجارية\n- تطوير بوت تليجرام سريع.\n\n"
+            "## الأسماء والمصطلحات المعتمدة\n- ChatGPT Astra",
+            None,
+        )
+
+    monkeypatch.setattr(text_assist, "generate_prefer_local", _blocking_gen, raising=False)
+    monkeypatch.setattr(assistant, "build_agent_brief", lambda *a, **k: {"ok": True, "text": "نفذ التعديل.", "copy_text": "نفذ التعديل.", "footer": "⚡ test", "used_llm": False})
+
+    class _FakeSender:
+        def __init__(self):
+            self.sent = []
+        def send_text(self, text, reply_to=None, parse_mode=None, disable_notification=False):
+            self.sent.append(text)
+            return len(self.sent)
+        def delete_text(self, mid):
+            return True
+
+    sender = _FakeSender()
+    # الفويس 1
+    assert memory.record_voice_turn("ملاحظة أولى", entry_id="d_e1") is False
+    # الفويس 2 (يصل للحد 2): _sync_autothread_result يجب أن ينهي record_voice_turn + يرسل التالتة
+    # ثم يطلق kick_profile_rewrite في الخلفية بينما الكاتب الخلفي معلق تماماً!
+    res_box = {}
+    delivery._sync_autothread_result(
+        chat_id="1",
+        thread_res=None,
+        entry_id="d_e2",
+        polished_text="ملاحظة ثانية",
+        raw_text="ملاحظة ثانية",
+        sender=sender,
+        reply_anchor=1,
+        result=res_box,
+        res_lock=threading.Lock(),
+    )
+    assert res_box.get("brief_msg_id") == 1
+    assert len(sender.sent) == 1
+    assert entered.wait(timeout=3.0)  # الخلفية دخلت CLI وعلقت عليه، بعد وصول الرسالة التالتة للمستخدم!
+
+    # 2. أثناء تعليق الكاتب الخلفي: محاولة تشغيل كاتب ثانٍ (memory_digest) تخرج فوراً (كاتب واحد فقط!)
+    assert memory.process_pending_profile_rewrite(generate_fn=_blocking_gen) is False
+    assert len(gen_calls) == 1
+
+    # 3. وصول فويس جديد (دون انتظار MEMORY_LOCK!) لا يضيع ولا يُصفَّر بالكتابة الجارية!
+    t_rec = _t.monotonic()
+    assert memory.record_voice_turn("ملاحظة ثالثة أثناء الكتابة", entry_id="d_e3") is False
+    assert (_t.monotonic() - t_rec) < 1.0
+
+    # نفك تعليق الكاتب الخلفي وننتظر انتهاءه
+    release.set()
+    deadline = _t.monotonic() + 3.0
+    while memory._rewrite_exec_lock.locked() and _t.monotonic() < deadline:
+        _t.sleep(0.02)
+    assert not memory._rewrite_exec_lock.locked()
+
+    # الفويس الثالث (المتزامن) بقي محفوظاً: turns_since_update == 1 وليس 0!
+    st_after = memory._load_mem_state()
+    assert st_after["turns_since_update"] == 1
+    assert st_after["rewrite_due"] is False
+
+    # 4. فشل/Timeout يحافظ على البروفايل القديم سليماً ويُبقي rewrite_due=True للتعافي بعد Restart
+    memory.record_voice_turn("ملاحظة رابعة تكمل الحد", entry_id="d_e4")
+    assert memory._load_mem_state()["rewrite_due"] is True
+    old_body = memory._read_dynamic_profile_raw()
+    assert memory.process_pending_profile_rewrite(generate_fn=lambda s, u: (None, "timeout 180s")) is False
+    assert memory._read_dynamic_profile_raw() == old_body
+    assert memory._load_mem_state()["rewrite_due"] is True  # محفوظ على القرص بعد Restart!
+    # والتعافي اللاحق ينجح ويمسح الاستحقاق:
+    assert memory.process_pending_profile_rewrite(generate_fn=lambda s, u: (
+        "## الهوية والأسلوب\n- يفضل المصرية.\n\n## الأسماء والمصطلحات المعتمدة\n- ChatGPT Astra\n- Gemini Carbon", None
+    )) is True
+    assert "Gemini Carbon" in memory._read_dynamic_profile_raw()
+    assert memory._load_mem_state()["rewrite_due"] is False

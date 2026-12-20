@@ -317,6 +317,12 @@ class Config:
     MEMORY_GLOSSARY_CANDIDATES_FILE = os.path.join(MEMORY_DIR, "glossary_candidates.md")
     MEMORY_SUGGESTIONS_FILE = os.path.join(MEMORY_DIR, "suggestions.md")
     MEMORY_ENABLED = os.environ.get("MEMORY_ENABLED", "1") not in ("0", "false", "False", "")
+    # إعادة كتابة DYNAMIC_PROFILE.md: deferred (الافتراضي) = الاستحقاق يُسجَّل بشكل دائم والكاتب الخلفي الوحيد ينفّذه بلا حجب لمسار التسليم؛ sync = السلوك القديم (للاختبارات والتوافق)
+    MEMORY_REWRITE_EVERY = max(1, int(os.environ.get("MEMORY_REWRITE_EVERY", "8") or 8))
+    _mrm = os.environ.get("MEMORY_REWRITE_MODE", "deferred").strip().lower()
+    MEMORY_REWRITE_MODE = _mrm if _mrm in ("deferred", "sync") else "deferred"
+    del _mrm
+    MEMORY_REWRITE_KICK_ALLOW_IN_TESTS = False
     MEMORY_DIGEST_INTERVAL_MIN = int(os.environ.get("MEMORY_DIGEST_INTERVAL_MIN", "10"))
     MEMORY_DIGEST_INTERVAL_MAX = int(os.environ.get("MEMORY_DIGEST_INTERVAL_MAX", "30"))
     MEMORY_HANDOFF_WARN_FROM = max(0, int(os.environ.get("MEMORY_HANDOFF_WARN_FROM", "50") or 50))

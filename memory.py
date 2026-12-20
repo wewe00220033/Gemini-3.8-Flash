@@ -38,6 +38,7 @@ MEMORY_REWRITE_EVERY = 8
 _lock = threading.RLock()
 MEMORY_LOCK = _lock
 _bootstrap_lock = threading.Lock()
+_rewrite_exec_lock = threading.Lock()  # كاتب واحد فقط لـ DYNAMIC_PROFILE.md (غير حاجب: من لم يحصل عليه يخرج فوراً ويبقى الاستحقاق محفوظاً)
 _cached_owner_ctx: Optional[str] = None
 _cached_owner_sig = None
 _last_check_mono: float = 0.0
@@ -874,6 +875,7 @@ def _default_mem_state() -> dict:
         "bootstrapped": False,
         "last_entry_id": None,
         "turns_since_update": 0,
+        "rewrite_due": False,
         "pending_deltas": [],
         "learned_entities": [],
         "last_updated_ts": 0.0,
@@ -1098,7 +1100,18 @@ def _pick_generator(generate_fn=None):
     return text_assist.generate
 
 
-def _rewrite_dynamic_profile(extra_context: str, *, generate_fn=None) -> bool:
+def rewrite_mode() -> str:
+    """deferred (الافتراضي: كاتب خلفي وحيد + استحقاق دائم) أو sync (السلوك القديم المتزامن)."""
+    m = str(getattr(Config, "MEMORY_REWRITE_MODE", "deferred") or "deferred").strip().lower()
+    return m if m in ("deferred", "sync") else "deferred"
+
+
+def _rewrite_dynamic_profile(extra_context: str, *, generate_fn=None, snap_turns=None, snap_deltas=None) -> bool:
+    """
+    يعيد كتابة DYNAMIC_PROFILE.md (نداء الـ LLM خارج أي قفل).
+    snap_turns/snap_deltas = لقطة ما استُهلك فعلاً: لا يُصفَّر ولا يُؤرشَف إلا هو، فما وصل أثناء الكتابة يبقى محسوباً.
+    بدون لقطة = السلوك القديم (تصفير كامل).
+    """
     old_prof = _read_dynamic_profile_raw()
     gen = _pick_generator(generate_fn)
     user_payload = f"=== البروفايل الحالي ===\n{old_prof or '(فارغ بعد)'}\n\n=== مستجدات حديثة ===\n{extra_context[:14000]}"
@@ -1111,20 +1124,103 @@ def _rewrite_dynamic_profile(extra_context: str, *, generate_fn=None) -> bool:
     saved = _write_dynamic_profile(new_text, old_text=old_prof)
     if not saved:
         return False
+    every = int(getattr(Config, "MEMORY_REWRITE_EVERY", MEMORY_REWRITE_EVERY) or MEMORY_REWRITE_EVERY)
     with _lock:
         st = _load_mem_state()
-        old_deltas = list(st.get("pending_deltas") or [])
-        for d in old_deltas:
+        deltas_now = list(st.get("pending_deltas") or [])
+        consumed = deltas_now if snap_deltas is None else list(snap_deltas)
+        for d in consumed:
             if d and str(d).strip():
                 try:
                     append_event("profile_delta_archived", str(d), status="archived")
                 except Exception:
                     pass
-        st["turns_since_update"] = 0
-        st["pending_deltas"] = []
+        n = len(consumed)
+        if snap_deltas is None:
+            remaining = []
+        elif deltas_now[:n] == consumed:
+            remaining = deltas_now[n:]
+        else:
+            remaining = [d for d in deltas_now if d not in consumed]
+        st["pending_deltas"] = remaining
+        if snap_turns is None:
+            st["turns_since_update"] = 0
+        else:
+            st["turns_since_update"] = max(0, int(st.get("turns_since_update") or 0) - int(snap_turns))
+        st["rewrite_due"] = bool(st["turns_since_update"] >= every or len(remaining) >= 3)
         st["learned_entities"] = extract_salient_entities(saved, existing=st.get("learned_entities"))
         st["last_updated_ts"] = time.time()
         _save_mem_state(st)
+    return True
+
+
+def process_pending_profile_rewrite(generate_fn=None) -> bool:
+    """
+    الكاتب الوحيد لـ DYNAMIC_PROFILE.md (تنفّذه الخلفية، أو الاختبارات صراحةً، أو وضع sync).
+    - غير حاجب: لو كاتب آخر شغّال يخرج فوراً ويبقى الاستحقاق (rewrite_due) محفوظاً في state.json.
+    - لقطة تحت MEMORY_LOCK ثم LLM خارج القفل ثم تثبيت ما استُهلك فقط بعد نجاح الكتابة الذرية.
+    - الفشل/Timeout/Restart يترك البروفايل القديم سليماً والاستحقاق قائماً لإعادة المحاولة.
+    """
+    if not getattr(Config, "MEMORY_ENABLED", True):
+        return False
+    if not _rewrite_exec_lock.acquire(blocking=False):
+        return False
+    t0 = time.monotonic()
+    try:
+        try:
+            ensure_bootstrapped(generate_fn=generate_fn)
+        except Exception as e:
+            logger.warning("⚠️ memory bootstrap (background): %s", e)
+        if _bootstrap_lock.locked():
+            return False
+        with _lock:
+            st = _load_mem_state()
+            if not st.get("rewrite_due"):
+                return False
+            snap_turns = int(st.get("turns_since_update") or 0)
+            snap_deltas = list(st.get("pending_deltas") or [])
+
+        import archive
+        recent_blocks = []
+        for e in archive.last_entries(10):
+            b = (e.get("polished") or e.get("raw") or "").strip()
+            if b:
+                recent_blocks.append(f"[{e.get('meta', '')}]\n{b}")
+        joined = "\n\n".join(recent_blocks)
+        if snap_deltas:
+            joined = "ملاحظات معلقة:\n" + "\n---\n".join(snap_deltas) + "\n\n" + joined
+        if not joined.strip():
+            with _lock:
+                st = _load_mem_state()
+                st["rewrite_due"] = False
+                _save_mem_state(st)
+            return False
+
+        ok = _rewrite_dynamic_profile(joined, generate_fn=generate_fn, snap_turns=snap_turns, snap_deltas=snap_deltas)
+        logger.info(
+            "🧠 [memory] إعادة كتابة البروفايل (%s) في %.1fث · %s",
+            rewrite_mode(), time.monotonic() - t0, "تمت" if ok else "فشلت — الاستحقاق محفوظ لإعادة المحاولة",
+        )
+        return ok
+    finally:
+        _rewrite_exec_lock.release()
+
+
+def kick_profile_rewrite(generate_fn=None) -> bool:
+    """يطلق الكاتب الخلفي (single-flight) بعد تسليم الرسائل فقط لو فيه استحقاق ولا يوجد كاتب شغّال."""
+    if rewrite_mode() != "deferred" or not getattr(Config, "MEMORY_ENABLED", True):
+        return False
+    if "PYTEST_CURRENT_TEST" in os.environ and not getattr(Config, "MEMORY_REWRITE_KICK_ALLOW_IN_TESTS", False):
+        return False
+    with _lock:
+        if not _load_mem_state().get("rewrite_due"):
+            return False
+    if _rewrite_exec_lock.locked():
+        return False
+    threading.Thread(
+        target=process_pending_profile_rewrite, kwargs={"generate_fn": generate_fn},
+        daemon=True, name="memory-rewrite",
+    ).start()
     return True
 
 
@@ -1203,7 +1299,6 @@ def apply_profile_delta(delta_text: str, *, is_external: bool = False, generate_
         return False
 
     need_rewrite = bool(force_rewrite or not os.path.isfile(dynamic_profile_path()))
-    deltas_text = ""
     with _lock:
         try:
             append_event("profile_delta", clean_delta, source_entry_id=source_entry_id, status="pending")
@@ -1217,12 +1312,12 @@ def apply_profile_delta(delta_text: str, *, is_external: bool = False, generate_
         st["turns_since_update"] = 0
         if len(st["pending_deltas"]) >= 3:
             need_rewrite = True
-        deltas_text = "\n---\n".join(st["pending_deltas"])
+        if need_rewrite:
+            st["rewrite_due"] = True  # استحقاق دائم: ينفّذه الكاتب الوحيد (لا نداء LLM داخل مسار الرد/التسليم)
         _save_mem_state(st)
 
-    if need_rewrite:
-        if _rewrite_dynamic_profile(deltas_text, generate_fn=generate_fn):
-            return True
+    if need_rewrite and rewrite_mode() == "sync":
+        process_pending_profile_rewrite(generate_fn=generate_fn)
     return True
 
 
@@ -1234,15 +1329,21 @@ def record_voice_turn(
     is_external: bool = False,
     generate_fn=None,
 ) -> bool:
-    """يسجّل فويس إملاء عادي (0 LLM)؛ كل 8 مدخلات يدمجها تلقائياً في الخلفية بأقل كوتا."""
+    """
+    يسجّل فويس إملاء عادي (0 LLM وبلا أي subprocess في المسار الساخن).
+    كل MEMORY_REWRITE_EVERY مدخلات يسجّل «استحقاق إعادة كتابة» دائماً في state.json؛
+    deferred (الافتراضي): ينفّذه الكاتب الوحيد في الخلفية، sync: ينفّذه هنا فوراً (توافق قديم).
+    يرجع True فقط لو أُعيدت كتابة البروفايل فعلاً داخل هذا النداء (sync).
+    """
     if not getattr(Config, "MEMORY_ENABLED", True):
         return False
     if is_external or is_external_material(raw_text):
         return False
 
-    ensure_bootstrapped(generate_fn=generate_fn)
+    mode = rewrite_mode()
+    if mode == "sync":
+        ensure_bootstrapped(generate_fn=generate_fn)
     should_rewrite = False
-    pending_ctx = ""
     with _lock:
         st = _load_mem_state()
         st["turns_since_update"] = int(st.get("turns_since_update") or 0) + 1
@@ -1255,21 +1356,9 @@ def record_voice_turn(
         every = int(getattr(Config, "MEMORY_REWRITE_EVERY", MEMORY_REWRITE_EVERY) or MEMORY_REWRITE_EVERY)
         if st["turns_since_update"] >= every:
             should_rewrite = True
-            pending_ctx = "\n---\n".join(st.get("pending_deltas") or [])
+            st["rewrite_due"] = True
         _save_mem_state(st)
 
-    if not should_rewrite:
+    if not should_rewrite or mode != "sync":
         return False
-
-    import archive
-    recent_blocks = []
-    for e in archive.last_entries(10):
-        b = (e.get("polished") or e.get("raw") or "").strip()
-        if b:
-            recent_blocks.append(f"[{e.get('meta', '')}]\n{b}")
-    joined = "\n\n".join(recent_blocks)
-    if pending_ctx:
-        joined = f"ملاحظات معلقة:\n{pending_ctx}\n\n" + joined
-    if not joined.strip():
-        return False
-    return _rewrite_dynamic_profile(joined, generate_fn=generate_fn)
+    return process_pending_profile_rewrite(generate_fn=generate_fn)

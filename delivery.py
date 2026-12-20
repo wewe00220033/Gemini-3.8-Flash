@@ -1387,6 +1387,13 @@ def _sync_autothread_result(
         except Exception as e:
             logger.warning("⚠️ on_voice_turn_complete error: %s", e)
 
+    if raw_text is not None and getattr(Config, "MEMORY_ENABLED", True):
+        try:
+            import memory
+            memory.kick_profile_rewrite()
+        except Exception as e:
+            logger.warning("⚠️ memory.kick_profile_rewrite error: %s", e)
+
 
 def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, anchor, local_polish_fn,
                          t0_flow, gemini_elapsed, res_lock, result, _bg_finalize,
@@ -2890,14 +2897,7 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
             else:
                 sender.send_text(f"⚠️ تعذر التنظيم الآن ({html.escape(str(redacted_reason or ''))}) — الخام فوق.", anchor, "HTML")
 
-    # 5) L2 (10 §2): كل SESSION_SUMMARY_EVERY فويسات → تحديث ملخص الجلسة (نداء lite نصي واحد) — للتنظيم القادم فقط
-    if archive_entry and session_name:
-        try:
-            result["summary_updated"] = bool(sessions.maybe_update_summary())
-        except Exception as e:  # pragma: no cover
-            print(f"⚠️ ملخص الجلسة L2: {e}")
-
-    # 6) بوابة الشريك الذكي والذاكرة المتطورة للمسار المتزامن (أو raw_only)
+    # 5) بوابة الشريك الذكي والذاكرة المتطورة للمسار المتزامن (أو raw_only) — قبل L2 كي لا يحجب ملخص الجلسة الرسالة التالتة
     if archive_entry and not result.get("compare_thread"):
         _sync_autothread_result(
             _chat_id,
@@ -2914,6 +2914,13 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
             result=result,
             res_lock=res_lock,
         )
+
+    # 6) L2 (10 §2): كل SESSION_SUMMARY_EVERY فويسات → تحديث ملخص الجلسة (نداء lite نصي واحد) — للتنظيم القادم فقط
+    if archive_entry and session_name:
+        try:
+            result["summary_updated"] = bool(sessions.maybe_update_summary())
+        except Exception as e:  # pragma: no cover
+            print(f"⚠️ ملخص الجلسة L2: {e}")
     return result
 
 

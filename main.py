@@ -446,6 +446,11 @@ def _memory_digest_tick(rt):
 
         def _bg():
             try:
+                try:
+                    import memory
+                    memory.process_pending_profile_rewrite()
+                except Exception as pe:
+                    print(f"⚠️ memory_rewrite (digest): {logkit.redact(pe)}")
                 res = memory_index.digest_new_entries()
                 if res.get("processed") or res.get("failed") or res.get("handoff_alert"):
                     cov = res.get("coverage") or {}
