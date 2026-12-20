@@ -1047,3 +1047,41 @@ def test_deferred_profile_rewrite_never_blocks_delivery_and_preserves_concurrent
     )) is True
     assert "Gemini Carbon" in memory._read_dynamic_profile_raw()
     assert memory._load_mem_state()["rewrite_due"] is False
+
+
+def test_content_filter_500063_breaks_immediately_indexes_without_repeat_loop(tmp_path, monkeypatch):
+    _bind_mem_paths(monkeypatch, tmp_path)
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))
+    monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODEL_MODE", "order")
+
+    archive.append("مشكلة الخطأ 429 وتوزيع الـ VPN والـ Proxy", model="gemini-helium", entry_id="962709f829_blk")
+    archive.append("ملاحظة عادية بعدها", model="gemini-helium", entry_id="ok_after_blk")
+    seen = []
+
+    def _pv(model, sys_p, usr_p):
+        seen.append((model, usr_p[:80]))
+        if "962709f829_blk" in usr_p:
+            return None, model, 0.8, "فشل المحرك المحلي: [pixverse] failed: err=500063 (The text you entered contains sensitive information)"
+        return json.dumps({
+            "status": "ok", "summary": "ملاحظة عادية", "topic": "notes",
+            "facts": ["ملاحظة عادية مؤكدة"], "glossary_candidates": [], "suggestions": [], "reason": "تم"
+        }, ensure_ascii=False), model, 1.2, None
+
+    r1 = memory_index.digest_new_entries(pixverse_fn=_pv)
+    assert r1["ok"] is True and r1["failed"] == 0 and r1["blocked"] == 1 and r1["processed"] == 1
+    # توقف فوري بعد أول موديل على 500063 (لا يضيع المحاولة على claude-fable-5-2)
+    blk_calls = [m for m, u in seen if "962709f829_blk" in u]
+    assert blk_calls == ["gpt-6.3-astra"]
+    # محفوظ في الفهرس البحثي FTS5 + digest_log + digested_map
+    assert memory_index.search("429")
+    assert any(r.get("entry_id") == "962709f829_blk" and r.get("status") == "blocked_content" for r in memory_index.read_digest_log())
+    assert "962709f829_blk" in (memory._load_mem_state().get("digested_map") or {})
+    assert memory.write_health()["errors"] == 0
+
+    note = memory_index.format_digest_notification(r1)
+    assert "محجوب محتوى 1" in note
+
+    # الدورة التالية: لا يعيد 962709f829_blk نهائياً!
+    seen.clear()
+    r2 = memory_index.digest_new_entries(pixverse_fn=_pv)
+    assert r2["skipped"] is True and seen == []

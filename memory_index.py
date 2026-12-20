@@ -976,11 +976,18 @@ def coverage_stats() -> dict:
 
 
 _POOL_EXHAUSTED_MARKERS = ("no eligible account", "لا توجد حسابات")
+_CONTENT_FILTER_MARKERS = ("500063", "sensitive information", "contains sensitive", "content_policy")
 
 
 def _is_pool_exhausted_error(err: object) -> bool:
     s = str(err or "").lower()
     return any(m in s for m in _POOL_EXHAUSTED_MARKERS)
+
+
+def _is_content_filter_error(err: object) -> bool:
+    """يرصد رفض فلتر المحتوى من بوابة PixVerse (مثل err=500063) الذي يتكرر بنفس النص على كل الحسابات والموديلات."""
+    s = str(err or "").lower()
+    return any(m in s for m in _CONTENT_FILTER_MARKERS)
 
 
 def next_pixverse_reset_cairo_str(now_utc: Optional[float] = None) -> str:
@@ -1103,8 +1110,10 @@ def format_digest_notification(res: dict) -> str:
             + extra
         )
     models_s = ",".join(dict.fromkeys(res.get("models_used") or [])) or "—"
+    blocked = int(res.get("blocked") or 0)
     return (
         f"🧭 دورة الذاكرة ({models_s}): راجعت {processed}"
+        + (f" · محجوب محتوى {blocked}" if blocked else "")
         + (f" · فشل {failed}" if failed else "")
         + f"\n📊 التغطية: {cov_s}"
         + extra
@@ -1150,6 +1159,8 @@ def _process_entry_with_pixverse(
     last_err = "no_models"
     attempts = 0
     pool_exhausted = False
+    content_blocked = False
+    all_refused = True
     for model in models:
         attempts += 1
         t0 = time.monotonic()
@@ -1161,6 +1172,7 @@ def _process_entry_with_pixverse(
         eff_model = str(confirmed_model or model)
 
         if err or not raw_out:
+            all_refused = False
             last_err = str(err or "empty_response")[:160]
             _append_digest_log({
                 "entry_id": entry_id,
@@ -1175,6 +1187,10 @@ def _process_entry_with_pixverse(
             if _is_pool_exhausted_error(last_err):
                 pool_exhausted = True
                 logger.info("⏸️ memory_digest: [%s] · %s · %.1fث · نفدت حسابات PixVerse — إيقاف فوري للدورة", entry_id[:12], eff_model, el)
+                break
+            if _is_content_filter_error(last_err):
+                content_blocked = True
+                logger.info("🛡️ memory_digest: [%s] · %s · %.1fث · رفض محتوى PixVerse (500063) — فهرسة بحثية وتخطي بلا تكرار", entry_id[:12], eff_model, el)
                 break
             logger.info("⚠️ memory_digest: [%s] · %s · %.1fث · error=%s — تبديل للموديل التالي", entry_id[:12], eff_model, el, last_err[:60])
             continue
@@ -1193,6 +1209,8 @@ def _process_entry_with_pixverse(
             })
             logger.info("🛡️ memory_digest: [%s] · %s · %.1fث · refusal — تبديل للموديل التالي", entry_id[:12], eff_model, el)
             continue
+
+        all_refused = False
 
         parsed, parse_err = parse_digest_json(raw_out)
         if parse_err or not parsed:
@@ -1320,6 +1338,61 @@ def _process_entry_with_pixverse(
             "suggestions_count": sg_written,
         }
 
+    # رفض محتوى دائم من بوابة PixVerse (500063) أو رفض كل الموديلات -> نحفظه في الفهرس البحثي + ملاحظة مراجعة ونعلّمه لتفادي التكرار اللانهائي
+    if content_blocked or (attempts > 0 and all_refused):
+        written_blk: List[str] = []
+        commit_blk = commit_entry(
+            entry_id,
+            clean_body,
+            kind=kind,
+            source_path=source_path,
+            topic="notes",
+            date=date_s,
+            force=force,
+        )
+        if not commit_blk.get("ok"):
+            return {"ok": False, "skipped": False, "entry_id": entry_id, "error": "commit_failed", "attempts": attempts, "pool_exhausted": False}
+        written_blk.extend(["events.ndjson", "memory_fts.db"])
+        memory.append_event(
+            "voice_reviewed",
+            clean_body[:160],
+            source_entry_id=entry_id,
+            content_sha1=sha1,
+            status="blocked_content",
+            topic="notes",
+            extra={"reason": last_err},
+        )
+        written_blk.append("events.ndjson#voice_reviewed")
+        if memory.append_suggestion(
+            "note",
+            f"المدخل [{entry_id[:12]}] توقف بفلتر محتوى PixVerse ({last_err[:100]}) — محفوظ في الفهرس البحثي بالكامل ولم يُعاد تكراره.",
+            source_entry_id=entry_id,
+            status="pending",
+        ):
+            written_blk.append("suggestions.md")
+        rebuild_memory_index()
+        written_blk.append("MEMORY_INDEX.md")
+        _append_digest_log({
+            "entry_id": entry_id,
+            "content_sha1": sha1,
+            "model": eff_model if attempts else "pixverse",
+            "elapsed_s": 0.0,
+            "attempt": attempts,
+            "status": "blocked_content",
+            "error": last_err,
+            "written_to": written_blk,
+        })
+        _record_digested(entry_id, sha1)
+        return {
+            "ok": True,
+            "skipped": False,
+            "content_blocked": True,
+            "entry_id": entry_id,
+            "model": eff_model if attempts else "pixverse",
+            "status": "blocked_content",
+            "written_to": written_blk,
+        }
+
     # فشل كل موديلات PixVerse -> لا نلمس digested_map لكي يعاد نفس الفويس في الدورة التالية
     if pool_exhausted:
         return {"ok": False, "skipped": False, "entry_id": entry_id, "error": last_err, "attempts": attempts, "pool_exhausted": True}
@@ -1361,6 +1434,7 @@ def digest_new_entries(
     batch_limit = int(max_items if max_items is not None else getattr(Config, "MEMORY_DIGEST_BACKFILL_BATCH", 5) or 5)
     processed = 0
     failed = 0
+    blocked = 0
     llm_calls = 0
     pool_exhausted = False
     models_used: List[str] = []
@@ -1409,10 +1483,13 @@ def digest_new_entries(
                         pool_exhausted = True
                         break
                 elif not res.get("skipped"):
-                    processed += 1
+                    if res.get("content_blocked"):
+                        blocked += 1
+                    else:
+                        processed += 1
 
         # 4. ضمان وجود MEMORY_INDEX.md دائماً مع تحديث التغطية
-        if (not os.path.isfile(memory.memory_index_path()) and os.path.isfile(memory.events_path())) or (use_pixverse and processed > 0):
+        if (not os.path.isfile(memory.memory_index_path()) and os.path.isfile(memory.events_path())) or (use_pixverse and (processed > 0 or blocked > 0)):
             if not rebuild_memory_index():
                 failed += 1
 
@@ -1420,9 +1497,10 @@ def digest_new_entries(
         handoff_alert = _evaluate_handoff_alert(cov) if use_pixverse else None
         return {
             "ok": failed == 0,
-            "skipped": processed == 0 and failed == 0 and not handoff_alert,
+            "skipped": processed == 0 and failed == 0 and blocked == 0 and not handoff_alert,
             "processed": processed,
             "failed": failed,
+            "blocked": blocked,
             "pool_exhausted": pool_exhausted,
             "rebuilt": force_rebuild,
             "llm_calls": llm_calls,

@@ -452,7 +452,7 @@ def _memory_digest_tick(rt):
                 except Exception as pe:
                     print(f"⚠️ memory_rewrite (digest): {logkit.redact(pe)}")
                 res = memory_index.digest_new_entries()
-                if res.get("processed") or res.get("failed") or res.get("handoff_alert"):
+                if res.get("processed") or res.get("failed") or res.get("blocked") or res.get("handoff_alert"):
                     cov = res.get("coverage") or {}
                     cov_s = f"{cov.get('digested', 0)}/{cov.get('total', 0)} (متبقٍ {cov.get('pending', 0)})" if cov else "?"
                     if res.get("pool_exhausted"):
@@ -463,8 +463,9 @@ def _memory_digest_tick(rt):
                         )
                     else:
                         models_s = ",".join(dict.fromkeys(res.get("models_used") or [])) or "—"
+                        blk_s = f" blocked={res.get('blocked', 0)}" if res.get("blocked") else ""
                         print(
-                            f"🧭 memory_digest: processed={res.get('processed',0)} failed={res.get('failed',0)} "
+                            f"🧭 memory_digest: processed={res.get('processed',0)} failed={res.get('failed',0)}{blk_s} "
                             f"llm={res.get('llm_calls',0)} models={models_s} · تغطية={cov_s}"
                         )
                     if getattr(Config, "MEMORY_DIGEST_NOTIFY_TG", True) and rt.bot_token and rt.chat_id:
