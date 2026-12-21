@@ -77,7 +77,7 @@ def _safe(fn, default=""):
 
 def _timeline_md(max_jobs=8):
     import jobs
-    state = jobs.load_state()
+    state = jobs.load_state_meta()
     recent = sorted(state.values(), key=lambda j: j.get("order", 0))[-max_jobs:]
     if not recent:
         return "_لا مهام مسجلة._"

@@ -1217,7 +1217,7 @@ def _dispatch_callback(token, chat_id, mid, data, cq=None):
         elif act == "a":
             _run_cmd(token, chat_id, "/audit", mid)
         elif act == "r":
-            last = jobs.load_state()
+            last = jobs.load_state_meta()
             jid = None
             if last:
                 jid = sorted(last.values(), key=lambda j: j.get("ts", 0))[-1].get("job_id") if isinstance(last, dict) else None

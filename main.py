@@ -30,6 +30,7 @@ import watchdog
 import supervisor
 import incidents
 import jobs
+import store
 import logkit
 import observability
 import backup
@@ -150,6 +151,51 @@ class Runtime:
             incidents.set_notifier(self.notifier.notify)
         return self.watchdog
 
+    @staticmethod
+    def _clear_stale_refresh_lock(script):
+        """يزيل daily_refresh.lock المتروك من إقلاع سابق (PID ميت أو zombie أو نفس PID)."""
+        lock_p = os.path.join(os.path.dirname(script), "state", "daily_refresh.lock")
+        if not os.path.isfile(lock_p):
+            return
+        try:
+            with open(lock_p, "r", encoding="utf-8", errors="ignore") as f:
+                info = json.loads(f.read().strip() or "{}")
+            pid = int(info.get("pid") or 0)
+        except Exception:
+            pid = 0
+        stale = (pid <= 0) or (pid == os.getpid())
+        if not stale and os.name == "posix":
+            stat_p = f"/proc/{pid}/stat"
+            if not os.path.exists(stat_p):
+                stale = True
+            else:
+                try:
+                    with open(stat_p, "r", encoding="utf-8", errors="ignore") as f:
+                        st_txt = f.read()
+                    rparen = st_txt.rfind(")")
+                    if rparen != -1 and len(st_txt) > rparen + 2 and st_txt[rparen + 2] == "Z":
+                        stale = True
+                except OSError:
+                    stale = True
+        if stale:
+            try:
+                os.remove(lock_p)
+                print(f"🧹 PixVerse Refresh: أُزيل قفل قديم متروك (pid={pid})")
+            except OSError:
+                pass
+
+    def reap_pixverse_refresh(self):
+        """يحصد حالة خروج عملية التجديد اليومي لمنع بقائها <defunct> Zombie."""
+        proc = self.pixverse_refresh_proc
+        if proc is None:
+            return None
+        rc = proc.poll()
+        if rc is None:
+            return None
+        print(f"ℹ️ PixVerse Daily Refresh خرج بكود {rc} (reaped)")
+        self.pixverse_refresh_proc = None
+        return rc
+
     def start_pixverse_refresh(self):
         """يشغّل عامل التجديد اليومي لحسابات PixVerse في الخلفية عند وجود حزمة .local/pixverse محلياً."""
         if not getattr(Config, "PIXVERSE_DAILY_REFRESH_ENABLED", False):
@@ -160,8 +206,10 @@ class Runtime:
         acc_file = str(getattr(Config, "PIXVERSE_ACCOUNTS_FILE", "") or "")
         if not script or not os.path.isfile(script) or not acc_file or not os.path.isfile(acc_file):
             return None
+        self.reap_pixverse_refresh()
         if self.pixverse_refresh_proc is not None and self.pixverse_refresh_proc.poll() is None:
             return self.pixverse_refresh_proc
+        self._clear_stale_refresh_lock(script)
         try:
             self.pixverse_refresh_proc = subprocess.Popen(
                 [sys.executable, script, "--daemon", "--accounts-file", acc_file],
@@ -506,6 +554,74 @@ def _digest_interval_label():
     return f"{lo} د" if hi <= lo else f"{lo}–{hi} د (عشوائي)"
 
 
+_FLIGHT_LAST = {"warned": False}
+
+
+def _read_int_file(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return int(f.read().strip().split()[0])
+    except Exception:
+        return None
+
+
+def _sample_mem_flight_recorder(rt):
+    """مسجل رحلة خفيف لـ cgroup/RSS (ملف حلقي ≤ 200 سطر في state/mem_flight.ndjson — صفر خيوط إضافية)."""
+    if os.name != "posix" or "PYTEST_CURRENT_TEST" in os.environ:
+        return None
+    try:
+        cur = _read_int_file("/sys/fs/cgroup/memory.current")
+        peak = _read_int_file("/sys/fs/cgroup/memory.peak")
+        anon = file_c = 0
+        if os.path.isfile("/sys/fs/cgroup/memory.stat"):
+            with open("/sys/fs/cgroup/memory.stat", "r", encoding="utf-8", errors="ignore") as f:
+                for ln in f:
+                    if ln.startswith("anon "):
+                        anon = int(ln.split()[1])
+                    elif ln.startswith("file "):
+                        file_c = int(ln.split()[1])
+        rss_kb = hwm_kb = threads = 0
+        if os.path.isfile("/proc/self/status"):
+            with open("/proc/self/status", "r", encoding="utf-8", errors="ignore") as f:
+                for ln in f:
+                    if ln.startswith("VmRSS:"):
+                        rss_kb = int(ln.split()[1])
+                    elif ln.startswith("VmHWM:"):
+                        hwm_kb = int(ln.split()[1])
+                    elif ln.startswith("Threads:"):
+                        threads = int(ln.split()[1])
+        rec = {
+            "ts": round(time.time(), 1),
+            "cur_mb": round((cur or 0) / 1048576.0, 1),
+            "peak_mb": round((peak or 0) / 1048576.0, 1),
+            "anon_mb": round(anon / 1048576.0, 1),
+            "file_mb": round(file_c / 1048576.0, 1),
+            "rss_mb": round(rss_kb / 1024.0, 1),
+            "hwm_mb": round(hwm_kb / 1024.0, 1),
+            "threads": threads,
+            "in_flight": rt._in_flight(),
+        }
+        ring_p = os.path.join(Config.DATA_DIR, "state", "mem_flight.ndjson")
+        lines = []
+        if os.path.isfile(ring_p):
+            try:
+                with open(ring_p, "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.read().splitlines()[-199:]
+            except OSError:
+                lines = []
+        lines.append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")))
+        store.atomic_write_text(ring_p, "\n".join(lines) + "\n", fsync=False)
+        warn_mb = float(os.environ.get("MEM_WARN_MB", "185") or 185)
+        if rec["cur_mb"] >= warn_mb and not _FLIGHT_LAST["warned"]:
+            _FLIGHT_LAST["warned"] = True
+            print(f"⚠️ mem_flight: RAM عالية {rec['cur_mb']}MB (anon={rec['anon_mb']} file={rec['file_mb']} rss={rec['rss_mb']} peak={rec['peak_mb']})")
+        elif rec["cur_mb"] < warn_mb - 20:
+            _FLIGHT_LAST["warned"] = False
+        return rec
+    except Exception:
+        return None
+
+
 def _idle_loop(rt, web_t, bot_token, tick=1.0):
     """
     حلقة الخيط الرئيسي: تنام بنبضات قصيرة (tick) لا بـ WATCHDOG_INTERVAL*3 دفعة واحدة.
@@ -514,6 +630,7 @@ def _idle_loop(rt, web_t, bot_token, tick=1.0):
     """
     period = Config.WATCHDOG_INTERVAL * 3
     next_check = time.monotonic() + period
+    next_flight = time.monotonic() + 15.0
     next_doctor = time.monotonic() + max(60, Config.DOCTOR_INTERVAL_MIN * 60) if Config.DOCTOR_INTERVAL_MIN > 0 else None
     next_digest = time.monotonic() + _next_digest_delay_s()
     web_restarts = 0
@@ -523,6 +640,10 @@ def _idle_loop(rt, web_t, bot_token, tick=1.0):
             print("📨 إشارة إيقاف من المشرف (worker.stop) — بدء الإيقاف الرشيق")
             rt.global_stop.set()
             break
+        if time.monotonic() >= next_flight:
+            next_flight = time.monotonic() + 60.0
+            rt.reap_pixverse_refresh()
+            _sample_mem_flight_recorder(rt)
         if next_doctor is not None and time.monotonic() >= next_doctor:
             next_doctor = time.monotonic() + Config.DOCTOR_INTERVAL_MIN * 60
             _periodic_doctor(rt)

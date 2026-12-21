@@ -695,9 +695,10 @@ def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn
         try:
             res = engines.LocalCliDriver().complete(
                 "pixverse",
-                {"command": pv_cmd, "model": pv_model, "timeout_s": pv_timeout, "input_format": "stdin_delimited", "queue": "pixverse_brief"},
+                {"command": pv_cmd, "model": pv_model, "timeout_s": pv_timeout, "input_format": "stdin_delimited", "queue": "pixverse"},
                 system_prompt,
                 user_prompt,
+                priority=True,
             )
             if res.ok and not guards.is_refusal_text(res.text):
                 return {"text": res.text.strip(), "provider": "pixverse", "model": res.model or pv_model, "elapsed_s": res.elapsed_s, "skipped": skipped}

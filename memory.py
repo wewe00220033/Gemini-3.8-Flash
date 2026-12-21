@@ -44,6 +44,97 @@ _cached_owner_sig = None
 _last_check_mono: float = 0.0
 _write_errors: int = 0
 _last_write_error: str = ""
+_events_idx_cache: Dict[str, dict] = {}
+_review_keys_cache: Dict[str, dict] = {}
+
+
+def _file_sig(path: str) -> Optional[Tuple[int, int, int]]:
+    try:
+        st = os.stat(path)
+        return (int(getattr(st, "st_ino", 0) or 0), int(st.st_size), int(st.st_mtime_ns))
+    except OSError:
+        return None
+
+
+def _ensure_events_idx(path: str) -> dict:
+    """يبني فهرس مفاتيح events.ndjson خفيفاً (sets/dicts فقط بلا الاحتفاظ بنصوص الأحداث) بـ streaming سطر بسطر."""
+    abs_p = os.path.abspath(path)
+    sig = _file_sig(abs_p)
+    ent = _events_idx_cache.get(abs_p)
+    if sig is None:
+        fresh = {"ino": 0, "size": 0, "mtime_ns": 0, "ids": set(), "last_by_source": {}, "count": 0}
+        _events_idx_cache[abs_p] = fresh
+        return fresh
+    ino, size, mtime_ns = sig
+    if ent is not None and ent["ino"] == ino and ent["size"] == size and ent["mtime_ns"] == mtime_ns:
+        return ent
+    ids = set()
+    last_by_source: Dict[str, str] = {}
+    count = 0
+    try:
+        with open(abs_p, "r", encoding="utf-8", errors="ignore") as f:
+            for raw in f:
+                s = raw.strip()
+                if not s:
+                    continue
+                try:
+                    ev = json.loads(s)
+                except Exception:
+                    continue
+                if not isinstance(ev, dict):
+                    continue
+                count += 1
+                eid = ev.get("event_id")
+                if eid:
+                    ids.add(str(eid))
+                src = ev.get("source_entry_id")
+                if src and eid:
+                    last_by_source[str(src)] = str(eid)
+    except OSError:
+        pass
+    fresh = {"ino": ino, "size": size, "mtime_ns": mtime_ns, "ids": ids, "last_by_source": last_by_source, "count": count}
+    _events_idx_cache[abs_p] = fresh
+    return fresh
+
+
+def _ensure_review_keys(path: str) -> dict:
+    """يبني set من مفاتيح <!-- key:... --> لملفات المراجعة بـ streaming بدون قراءة الملف كله في كل إلحاق."""
+    abs_p = os.path.abspath(path)
+    sig = _file_sig(abs_p)
+    ent = _review_keys_cache.get(abs_p)
+    if sig is None:
+        fresh = {"ino": 0, "size": 0, "mtime_ns": 0, "keys": set(), "nonempty": False}
+        _review_keys_cache[abs_p] = fresh
+        return fresh
+    ino, size, mtime_ns = sig
+    if ent is not None and ent["ino"] == ino and ent["size"] == size and ent["mtime_ns"] == mtime_ns:
+        return ent
+    keys = set()
+    nonempty = size > 0
+    key_re = re.compile(r"<!--\s*key:([^>]+?)\s*-->")
+    try:
+        with open(abs_p, "r", encoding="utf-8", errors="ignore") as f:
+            for ln in f:
+                if "<!-- key:" in ln or "<!--key:" in ln:
+                    for m in key_re.finditer(ln):
+                        keys.add(m.group(1).strip())
+    except OSError:
+        pass
+    fresh = {"ino": ino, "size": size, "mtime_ns": mtime_ns, "keys": keys, "nonempty": nonempty}
+    _review_keys_cache[abs_p] = fresh
+    return fresh
+
+
+def _ends_with_newline(path: str) -> bool:
+    try:
+        sz = os.path.getsize(path)
+        if sz <= 0:
+            return True
+        with open(path, "rb") as f:
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) == b"\n"
+    except OSError:
+        return True
 
 
 def _record_write_error(where: str, exc: Exception) -> None:
@@ -163,17 +254,24 @@ def append_event(
     date_s = cairo_date_str(now_ts)
 
     with _lock:
-        existing = store.read_json_lines(events_path())
-        prev_eid = ""
-        for ev in existing:
-            if not isinstance(ev, dict):
-                continue
-            if ev.get("event_id") == eid:
-                out = dict(ev)
-                out["duplicate"] = True
-                return out
-            if source_entry_id and ev.get("source_entry_id") == source_entry_id:
-                prev_eid = str(ev.get("event_id") or "")
+        ep = events_path()
+        idx = _ensure_events_idx(ep)
+        if eid in idx["ids"]:
+            return {
+                "v": 1,
+                "event_id": eid,
+                "kind": str(kind),
+                "source_entry_id": str(source_entry_id),
+                "content_sha1": str(content_sha1),
+                "status": str(status),
+                "ref_id": str(ref_id),
+                "topic": str(topic or "notes"),
+                "date": date_s,
+                "ts": round(now_ts, 3),
+                "text": clean_text,
+                "duplicate": True,
+            }
+        prev_eid = idx["last_by_source"].get(str(source_entry_id), "") if source_entry_id else ""
 
         rec = {
             "v": 1,
@@ -192,7 +290,16 @@ def append_event(
         if extra and isinstance(extra, dict):
             rec["extra"] = extra
         try:
-            store.append_json_line(events_path(), rec, fsync=True, mode=0o600)
+            if os.path.isfile(ep) and not _ends_with_newline(ep):
+                store.append_line(ep, "", fsync=False, mode=0o600)
+            store.append_json_line(ep, rec, fsync=True, mode=0o600)
+            idx["ids"].add(eid)
+            if source_entry_id:
+                idx["last_by_source"][str(source_entry_id)] = eid
+            idx["count"] += 1
+            sig_after = _file_sig(os.path.abspath(ep))
+            if sig_after is not None:
+                idx["ino"], idx["size"], idx["mtime_ns"] = sig_after
         except OSError as e:
             _record_write_error("events.ndjson", e)
             logger.warning("فشل الكتابة في events.ndjson: %s", e)
@@ -202,19 +309,24 @@ def append_event(
 
 
 def _append_review_md_line(path: str, header: str, line: str, dedup_key: str) -> bool:
-    """يلحق سطراً في ملف مراجعة Append-Only بدون حذف أو تعديل أي سطر قديم."""
+    """يلحق سطراً في ملف مراجعة Append-Only بدون حذف أو إعادة قراءة الملف كاملاً."""
     with _lock:
         try:
-            existing_text = ""
-            if os.path.isfile(path):
-                with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                    existing_text = f.read()
-            if dedup_key and f"<!-- key:{dedup_key} -->" in existing_text:
+            idx = _ensure_review_keys(path)
+            if dedup_key and dedup_key in idx["keys"]:
                 return False
-            if not existing_text:
+            if not idx["nonempty"]:
                 store.append_line(path, header, fsync=True, mode=0o600)
+                idx["nonempty"] = True
+            elif os.path.isfile(path) and not _ends_with_newline(path):
+                store.append_line(path, "", fsync=False, mode=0o600)
             full_line = f"{line} <!-- key:{dedup_key} -->" if dedup_key else line
             store.append_line(path, full_line, fsync=True, mode=0o600)
+            if dedup_key:
+                idx["keys"].add(dedup_key)
+            sig_after = _file_sig(os.path.abspath(path))
+            if sig_after is not None:
+                idx["ino"], idx["size"], idx["mtime_ns"] = sig_after
             return True
         except OSError as e:
             _record_write_error(os.path.basename(path), e)
@@ -391,6 +503,8 @@ def reset_state():
         _last_check_mono = 0.0
         _write_errors = 0
         _last_write_error = ""
+        _events_idx_cache.clear()
+        _review_keys_cache.clear()
 
 
 def dynamic_profile_path() -> str:

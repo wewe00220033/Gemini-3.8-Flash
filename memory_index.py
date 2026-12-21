@@ -13,6 +13,7 @@ memory_index.py — فهرس الذاكرة الدائم والبحث العرب
    - (3) تحديث `processed_map[entry_id] = content_sha1` في `memory/state.json`.
 """
 
+import gc
 import hashlib
 import json
 import logging
@@ -76,12 +77,30 @@ def check_fts5(force: bool = False) -> bool:
     return ok
 
 
+def _trim_memory() -> None:
+    """يحرر مراجع بايثون غير المستخدمة ويطلب من glibc إعادة الصفحات الفارغة للنظام (Linux)."""
+    try:
+        gc.collect()
+    except Exception:
+        pass
+    if os.name == "posix":
+        try:
+            import ctypes
+            libc = ctypes.CDLL("libc.so.6")
+            if hasattr(libc, "malloc_trim"):
+                libc.malloc_trim(0)
+        except Exception:
+            pass
+
+
 def _open_db(db_path: Optional[str] = None) -> sqlite3.Connection:
     path = db_path or fts_db_path()
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     conn = sqlite3.connect(path, timeout=10.0)
     conn.execute("PRAGMA journal_mode=TRUNCATE")
     conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA cache_size=-1024")
+    conn.execute("PRAGMA mmap_size=0")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS docs (
@@ -187,40 +206,77 @@ def _list_md_links(subdir: str, limit: int = 20) -> List[str]:
     return out[-limit:]
 
 
-def build_memory_index_text(max_lines: Optional[int] = None, max_chars: Optional[int] = None) -> str:
+def build_memory_index_text(max_lines: Optional[int] = None, max_chars: Optional[int] = None, jobs: Optional[List[Tuple[str, str, str, str, str]]] = None) -> str:
     """يبني نص MEMORY_INDEX.md المشتق من المصادر الدائمة (بدون حذف القديم، وبدون فلترة العائلة/الشخصي)."""
     m_lines = int(max_lines if max_lines is not None else getattr(Config, "MEMORY_INDEX_MAX_LINES", 300) or 300)
     m_chars = int(max_chars if max_chars is not None else getattr(Config, "MEMORY_INDEX_MAX_CHARS", 14000) or 14000)
 
-    events = memory.read_events()
+    # قراءة streaming بدون تحميل events.ndjson كاملاً في RAM
+    total_events = 0
     explicit_items: List[dict] = []
     recent_voices: List[dict] = []
     pending_deltas: List[dict] = []
-    seen_explicit = set()
-    seen_voice = set()
+    ep = memory.events_path()
+    if os.path.isfile(ep):
+        with memory.MEMORY_LOCK:
+            try:
+                with open(ep, "r", encoding="utf-8", errors="ignore") as f:
+                    for raw in f:
+                        s = raw.strip()
+                        if not s:
+                            continue
+                        try:
+                            ev = json.loads(s)
+                        except Exception:
+                            continue
+                        if not isinstance(ev, dict):
+                            continue
+                        total_events += 1
+                        k = ev.get("kind")
+                        if k not in ("explicit_memory", "digest_fact", "profile_delta", "voice", "import"):
+                            continue
+                        txt = " ".join(str(ev.get("text") or "").split())
+                        if not txt:
+                            continue
+                        d = ev.get("date") or ""
+                        eid = ev.get("source_entry_id") or ev.get("event_id") or ""
+                        if k in ("explicit_memory", "digest_fact"):
+                            explicit_items.append({"date": d, "topic": ev.get("topic") or "notes", "text": txt[:260], "id": ev.get("event_id") or eid})
+                            if len(explicit_items) > 120:
+                                explicit_items = explicit_items[-100:]
+                        elif k == "profile_delta" and ev.get("status") == "pending":
+                            pending_deltas.append({"date": d, "text": txt[:220], "id": ev.get("event_id") or ""})
+                            if len(pending_deltas) > 40:
+                                pending_deltas = pending_deltas[-30:]
+                        elif k in ("voice", "import"):
+                            recent_voices.append({"date": d, "topic": ev.get("topic") or "notes", "text": txt[:200], "id": eid})
+                            if len(recent_voices) > 200:
+                                recent_voices = recent_voices[-160:]
+            except OSError:
+                pass
 
-    for ev in reversed(events):
-        if not isinstance(ev, dict):
-            continue
-        k = ev.get("kind")
-        txt = " ".join(str(ev.get("text") or "").split())
-        if not txt:
-            continue
-        d = ev.get("date") or ""
-        eid = ev.get("source_entry_id") or ev.get("event_id") or ""
-        if k in ("explicit_memory", "digest_fact") and eid not in seen_explicit:
-            seen_explicit.add(ev.get("event_id") or eid)
-            explicit_items.append({"date": d, "topic": ev.get("topic") or "notes", "text": txt[:260], "id": eid})
-        elif k == "profile_delta" and ev.get("status") == "pending":
-            pending_deltas.append({"date": d, "text": txt[:220], "id": ev.get("event_id") or ""})
-        elif k in ("voice", "import") and eid not in seen_voice:
-            seen_voice.add(eid)
-            recent_voices.append({"date": d, "topic": ev.get("topic") or "notes", "text": txt[:200], "id": eid})
+    # عكس مع إزالة التكرار للحفاظ على نفس الترتيب (الأحدث أولاً)
+    dedup_exp: List[dict] = []
+    seen_e = set()
+    for it in reversed(explicit_items):
+        if it["id"] not in seen_e:
+            seen_e.add(it["id"])
+            dedup_exp.append(it)
+    explicit_items = dedup_exp
 
-    cov = coverage_stats()
+    dedup_v: List[dict] = []
+    seen_v = set()
+    for it in reversed(recent_voices):
+        if it["id"] not in seen_v:
+            seen_v.add(it["id"])
+            dedup_v.append(it)
+    recent_voices = dedup_v
+    pending_deltas = list(reversed(pending_deltas))
+
+    cov = coverage_stats(jobs=jobs)
     lines: List[str] = [
         "# 🧭 فهرس الذاكرة الحي (`MEMORY_INDEX.md` — مشتق من السجل الدائم)",
-        f"- آخر تحديث: `{memory.cairo_date_str()}` · إجمالي الأحداث: `{len(events)}` · جميع البيانات الشخصية والعائلية مضمّنة بدون فلترة.",
+        f"- آخر تحديث: `{memory.cairo_date_str()}` · إجمالي الأحداث: `{total_events}` · جميع البيانات الشخصية والعائلية مضمّنة بدون فلترة.",
         f"- تغطية المراجعة الذكية (`PixVerse`): **`{cov['digested']} / {cov['total']}`** مدخل (متبقٍ للمراجعة: `{cov['pending']}` · مفهرس بحثياً: `{cov['indexed']}`).",
         "",
     ]
@@ -285,11 +341,11 @@ def build_memory_index_text(max_lines: Optional[int] = None, max_chars: Optional
     return body + "\n"
 
 
-def rebuild_memory_index() -> Optional[str]:
+def rebuild_memory_index(jobs: Optional[List[Tuple[str, str, str, str, str]]] = None) -> Optional[str]:
     """يعيد بناء DATA_DIR/memory/MEMORY_INDEX.md ذرياً تحت MEMORY_LOCK."""
     path = memory.memory_index_path()
     with memory.MEMORY_LOCK:
-        text = build_memory_index_text()
+        text = build_memory_index_text(jobs=jobs)
         try:
             store.atomic_write_text(path, text, mode=0o600, fsync=True)
             return path
@@ -392,6 +448,7 @@ def commit_entry(
     force: bool = False,
     hook_after_step1: Optional[Callable[[], None]] = None,
     hook_after_step2: Optional[Callable[[], None]] = None,
+    skip_index_rebuild: bool = False,
 ) -> dict:
     """
     بروتوكول Commit الآمن للاستئناف بعد الانقطاع (تحت memory.MEMORY_LOCK):
@@ -448,7 +505,7 @@ def commit_entry(
             return True
 
         db_res = _safe_sqlite_op(_tx)
-        idx_path = rebuild_memory_index()
+        idx_path = "deferred" if skip_index_rebuild else rebuild_memory_index()
         if hook_after_step2 is not None:
             hook_after_step2()
 
@@ -597,40 +654,68 @@ def search(query: str, limit: int = 5, *, force_fallback: bool = False) -> List[
     return hits
 
 
+def _iter_all_md_blocks(path: str):
+    """قارئ streaming لكتل ALL.md كتلة بكتلة بدلاً من تحميل الملف كاملاً في RAM."""
+    import archive
+    mark = archive._ENTRY_MARK
+    buf: List[str] = []
+    in_entry = False
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            if line.startswith(mark):
+                if in_entry and buf:
+                    yield "".join(buf)
+                buf = [line]
+                in_entry = True
+            elif in_entry:
+                buf.append(line)
+        if in_entry and buf:
+            yield "".join(buf)
+
+
 def _scan_all_md_entries() -> List[Tuple[str, str, str]]:
-    """يقرأ مدخلات ALL.md كـ (entry_id, date_str, body_text) دون الاعتماد على all_md_offset."""
+    """يقرأ مدخلات ALL.md بـ streaming كتلة بكتلة كـ (entry_id, date_str, body_text)."""
     import archive
     path = archive.all_path()
     if not os.path.isfile(path):
         return []
+    all_ads: dict = {}
+    parsed = []
     try:
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            data = f.read()
+        for block in _iter_all_md_blocks(path):
+            ent, eid, ads = archive._parse_block_with_addenda(block)
+            if not ads:
+                # احتفظ بالأساسي فقط (بدون نسخ زائدة)
+                merged = ent
+                body = (merged.get("polished") or merged.get("raw") or "").strip()
+                meta = str(merged.get("meta") or "")
+                parsed.append((eid, meta, body, merged.get("raw") or "", False))
+            else:
+                parsed.append((eid, str(ent.get("meta") or ""), (ent.get("polished") or ent.get("raw") or "").strip(), ent.get("raw") or "", ent))
+                for tid, fields in ads.items():
+                    b = all_ads.setdefault(tid, {})
+                    for k, v in fields.items():
+                        if v and not b.get(k):
+                            b[k] = v
     except OSError:
         return []
 
-    parts = archive._ENTRY_RE.split(data)
-    all_ads: dict = {}
-    parsed = []
-    for p in parts[1:]:
-        ent, eid, ads = archive._parse_block_with_addenda(archive._ENTRY_MARK + p)
-        parsed.append((ent, eid))
-        for tid, fields in ads.items():
-            b = all_ads.setdefault(tid, {})
-            for k, v in fields.items():
-                if v and not b.get(k):
-                    b[k] = v
-
     out: List[Tuple[str, str, str]] = []
-    for ent, eid in parsed:
-        merged = archive._merge_addenda_into_entry(dict(ent), eid, all_ads)
-        body = (merged.get("polished") or merged.get("raw") or "").strip()
+    for eid, meta, body, raw_txt, ent_obj in parsed:
+        if ent_obj is not False and eid in all_ads:
+            merged = archive._merge_addenda_into_entry(dict(ent_obj), eid, all_ads)
+            body = (merged.get("polished") or merged.get("raw") or "").strip()
+            meta = str(merged.get("meta") or meta)
+            raw_txt = merged.get("raw") or raw_txt
+        elif eid in all_ads:
+            ad = all_ads[eid]
+            if ad.get("polished"):
+                body = str(ad["polished"]).strip()
         if not body:
             continue
-        meta = str(merged.get("meta") or "")
         date_m = re.match(r"(\d{4}-\d{2}-\d{2})", meta)
         date_s = date_m.group(1) if date_m else memory.cairo_date_str()
-        stable_id = eid or ("all:" + hashlib.sha1(f"{meta}\n{merged.get('raw','')}".encode("utf-8")).hexdigest()[:12])
+        stable_id = eid or ("all:" + hashlib.sha1(f"{meta}\n{raw_txt}".encode("utf-8")).hexdigest()[:12])
         out.append((stable_id, date_s, body))
     return out
 
@@ -850,10 +935,11 @@ def _default_pixverse_digest_caller(model: str, system_prompt: str, user_prompt:
             "model": model,
             "timeout_s": timeout_s,
             "input_format": "stdin_delimited",
-            "queue": "pixverse_digest",
+            "queue": "pixverse",
         },
         system_prompt,
         user_prompt,
+        priority=False,
     )
     if res.ok:
         return res.text, (res.model or model), float(res.elapsed_s or 0.0), None
@@ -958,9 +1044,10 @@ def _select_backfill_batch(pending: List[Tuple[str, str, str, str, str]], batch_
     return chosen
 
 
-def coverage_stats() -> dict:
+def coverage_stats(jobs: Optional[List[Tuple[str, str, str, str, str]]] = None) -> dict:
     """إحصاءات التغطية الموحّدة بين ALL.md وMEMORY_IMPORT.md: مفهرس بحثياً vs مُتعلَّم منه بالـ AI."""
-    jobs = _collect_eligible_jobs()
+    if jobs is None:
+        jobs = _collect_eligible_jobs()
     st = memory._load_mem_state()
     pmap = st.get("processed_map") if isinstance(st.get("processed_map"), dict) else {}
     dmap = _sync_digested_map_from_log(jobs)
@@ -1129,6 +1216,7 @@ def _process_entry_with_pixverse(
     date_s: str,
     pixverse_fn: Optional[Callable[[str, str, str], Tuple[Optional[str], str, float, Optional[str]]]] = None,
     force: bool = False,
+    rebuild_index: bool = True,
 ) -> dict:
     """
     يعالج مدخلاً واحداً عبر PixVerse فقط مع:
@@ -1238,6 +1326,7 @@ def _process_entry_with_pixverse(
             topic=topic,
             date=date_s,
             force=force,
+            skip_index_rebuild=not rebuild_index,
         )
         if not commit_res.get("ok"):
             last_err = "commit_failed"
@@ -1296,10 +1385,13 @@ def _process_entry_with_pixverse(
             )
             written_to.append("events.ndjson#voice_reviewed")
 
-        # إعادة بناء MEMORY_INDEX.md لتضمين digest_fact والعدادات المحدثة فوراً
-        if not rebuild_memory_index():
-            return {"ok": False, "skipped": False, "entry_id": entry_id, "error": "index_rebuild_failed", "model": eff_model}
-        written_to.append("MEMORY_INDEX.md")
+        # إعادة بناء MEMORY_INDEX.md لتضمين digest_fact والعدادات المحدثة فوراً (أو مؤجلة لنهاية الدورة)
+        if rebuild_index:
+            if not rebuild_memory_index():
+                return {"ok": False, "skipped": False, "entry_id": entry_id, "error": "index_rebuild_failed", "model": eff_model}
+            written_to.append("MEMORY_INDEX.md")
+        else:
+            written_to.append("MEMORY_INDEX.md(deferred)")
 
         proof_status = "noop" if (parsed["status"] == "noop" and facts_written == 0 and gl_written == 0 and sg_written == 0) else "applied"
         proof_ok = _append_digest_log({
@@ -1349,6 +1441,7 @@ def _process_entry_with_pixverse(
             topic="notes",
             date=date_s,
             force=force,
+            skip_index_rebuild=not rebuild_index,
         )
         if not commit_blk.get("ok"):
             return {"ok": False, "skipped": False, "entry_id": entry_id, "error": "commit_failed", "attempts": attempts, "pool_exhausted": False}
@@ -1370,8 +1463,11 @@ def _process_entry_with_pixverse(
             status="pending",
         ):
             written_blk.append("suggestions.md")
-        rebuild_memory_index()
-        written_blk.append("MEMORY_INDEX.md")
+        if rebuild_index:
+            rebuild_memory_index()
+            written_blk.append("MEMORY_INDEX.md")
+        else:
+            written_blk.append("MEMORY_INDEX.md(deferred)")
         _append_digest_log({
             "entry_id": entry_id,
             "content_sha1": sha1,
@@ -1449,14 +1545,24 @@ def digest_new_entries(
         force_rebuild = (not db_ok_before) or (not os.path.isfile(memory.memory_index_path()))
 
         if force_rebuild or not use_pixverse:
+            rebuilt_any = False
             for entry_id, body, kind, source_path, date_s in jobs:
                 if not force_rebuild and processed >= (max_items or 50):
                     break
-                res = commit_entry(entry_id, body, kind=kind, source_path=source_path, topic="notes", date=date_s, force=force_rebuild)
+                res = commit_entry(
+                    entry_id, body, kind=kind, source_path=source_path,
+                    topic="notes", date=date_s, force=force_rebuild,
+                    skip_index_rebuild=True,
+                )
                 if not res.get("ok"):
                     failed += 1
-                elif not res.get("skipped") and not use_pixverse:
-                    processed += 1
+                elif not res.get("skipped"):
+                    rebuilt_any = True
+                    if not use_pixverse:
+                        processed += 1
+            if (force_rebuild or rebuilt_any) and not use_pixverse:
+                if not rebuild_memory_index(jobs=jobs):
+                    failed += 1
 
         # 3. مسار PixVerse الذكي عبر digested_map المنفصل (Backfill آمن: الجديد + الأقدم!)
         if use_pixverse:
@@ -1472,6 +1578,7 @@ def digest_new_entries(
                     date_s=date_s,
                     pixverse_fn=pixverse_fn,
                     force=False,
+                    rebuild_index=False,
                 )
                 if not res.get("skipped"):
                     llm_calls += 1
@@ -1487,13 +1594,14 @@ def digest_new_entries(
                         blocked += 1
                     else:
                         processed += 1
+                _trim_memory()
 
-        # 4. ضمان وجود MEMORY_INDEX.md دائماً مع تحديث التغطية
+        # 4. إعادة بناء MEMORY_INDEX.md مرة واحدة فقط في نهاية الدورة (تمرير jobs لمنع إعادة مسح ALL.md)
         if (not os.path.isfile(memory.memory_index_path()) and os.path.isfile(memory.events_path())) or (use_pixverse and (processed > 0 or blocked > 0)):
-            if not rebuild_memory_index():
+            if not rebuild_memory_index(jobs=jobs):
                 failed += 1
 
-        cov = coverage_stats()
+        cov = coverage_stats(jobs=jobs)
         handoff_alert = _evaluate_handoff_alert(cov) if use_pixverse else None
         return {
             "ok": failed == 0,
@@ -1515,3 +1623,10 @@ def digest_new_entries(
     finally:
         with _digest_guard:
             _digest_running = False
+        if use_pixverse and (processed > 0 or blocked > 0):
+            try:
+                if not os.path.isfile(memory.memory_index_path()):
+                    rebuild_memory_index()
+            except Exception:
+                pass
+        _trim_memory()
