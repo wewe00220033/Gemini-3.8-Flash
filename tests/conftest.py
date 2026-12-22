@@ -57,6 +57,7 @@ def _apply_tmp_paths(mp, cfg_cls, base_dir):
         "MEMORY_GLOSSARY_CANDIDATES_FILE": os.path.join(base, "memory", "glossary_candidates.md"),
         "MEMORY_SUGGESTIONS_FILE": os.path.join(base, "memory", "suggestions.md"),
         "MEMORY_DIGEST_LOG_FILE": os.path.join(base, "memory", "digest_log.ndjson"),
+        "ACTIVE_CONTEXT_FILE": os.path.join(base, "runtime", "active_context.json"),
         "DRAFTS_DIR": os.path.join(base, "drafts"),
         "SESSIONS_DIR": os.path.join(base, "sessions"),
         "SESSIONS_INDEX_FILE": os.path.join(base, "sessions", "sessions_index.json"),

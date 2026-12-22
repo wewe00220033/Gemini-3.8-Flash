@@ -3259,6 +3259,25 @@
       "note": "تم التأكيد من المالك: Reload (تحديث/إعادة تحميل الصفحة)",
       "hits": 0,
       "created": "2026-12-20T08:36:00Z"
+    },
+    {
+      "id": "g_169",
+      "patterns": [
+        "ريسيو بريست",
+        "بريسيو ريسيت",
+        "ريشيو ريسيت",
+        "ريوس فيرست",
+        "رييوز فيرست",
+        "reuse first"
+      ],
+      "replacement": "Reuse-First",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: Reuse-First (نبحث في الموجود قبل البناء من الصفر)",
+      "hits": 0,
+      "created": "2026-12-22T06:30:00Z"
     }
   ]
 }

@@ -344,6 +344,13 @@ class Config:
     MEMORY_INDEX_MAX_LINES = int(os.environ.get("MEMORY_INDEX_MAX_LINES", "300"))
     MEMORY_INDEX_MAX_CHARS = int(os.environ.get("MEMORY_INDEX_MAX_CHARS", "14000"))
     BACKUP_INCLUDE_MEMORY = os.environ.get("BACKUP_INCLUDE_MEMORY", "1") not in ("0", "false", "False", "")
+    # بطاقة السياق الحي من الكمبيوتر (active_context.py): off = معطّلة · shadow = قراءة وقياس بلا حقن في أي رسالة
+    _acm = os.environ.get("ACTIVE_CONTEXT_MODE", "off").strip().lower()
+    ACTIVE_CONTEXT_MODE = _acm if _acm in ("off", "shadow") else "off"
+    del _acm
+    ACTIVE_CONTEXT_FILE = os.path.join(DATA_DIR, "runtime", "active_context.json")   # خارج memory/ وstate/ عمداً (لا ذاكرة ولا نسخ احتياطي)
+    ACTIVE_CONTEXT_ACTIVE_MIN = max(1, int(os.environ.get("ACTIVE_CONTEXT_ACTIVE_MIN", "45") or 45))
+    ACTIVE_CONTEXT_WARM_MIN = max(1, int(os.environ.get("ACTIVE_CONTEXT_WARM_MIN", "360") or 360))
     SHORT_VOICE_WORDS = int(os.environ.get("SHORT_VOICE_WORDS", "45"))
     SHORT_VOICE_FAST_PATH = os.environ.get("SHORT_VOICE_FAST_PATH", "1") not in ("0", "false", "False", "")
     DRAFTS_DIR = os.path.join(DATA_DIR, "drafts")                     # المرحلة 2: مسودات المراحل الوسيطة YYYY-MM-DD/<entry_id>.md

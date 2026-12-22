@@ -18,6 +18,7 @@ Thumbs.db
 
 # Runtime state (jobs journal, resume data) — never commit (ghost-job trap: a stale line gets resumed at boot)
 state/
+runtime/
 *.ndjson
 *.corrupt-*
 data/
