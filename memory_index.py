@@ -24,7 +24,7 @@ import re
 import sqlite3
 import threading
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from config import Config
 import guards
