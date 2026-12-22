@@ -8,6 +8,7 @@ tools/active_context_watcher.py — يبني «بطاقة السياق الحي�
   المالك يخزّنه بنفسه: cmdkey /generic:BotHosting-ActiveContext /user:api /pass   (يسأل عنه ولا يظهر على الشاشة)
 - المصدر: قاعدة ملخصات Antigravity بوضع القراءة فقط (mode=ro). لا يخرج منها نص محادثة:
   العنوان واسم المشروع والمصطلحات الإنجليزية المتكررة فقط، وكلها تمر على active_context.scrub_field.
+- مع --push أيضاً: يسحب مهام «سجل مهمة: ...» من البوت كل 5 دقائق إلى ملف مهام مقروء (إلحاق فقط، ولا يمسح شيئاً على السيرفر).
 - «النشاط» = آخر رسالة كتبها المالك (last_user_input_time)، لا آخر حركة للوكيل: فلا تُبقي مهمة خلفية الشات حياً.
 
     python tools/active_context_watcher.py --once --show     # لقطة واحدة وعرضها
@@ -39,6 +40,11 @@ DEFAULT_OUT = os.path.join(ROOT, "runtime", "active_context.json")
 DEFAULT_PUSHED = os.path.join(ROOT, "runtime", "active_context.pushed.json")   # آخر نسخة أكّد السيرفر استلامها
 API_BASE = "https://bot-hosting.net/api/v1/deployments/"
 REMOTE_PATH = "/runtime/active_context.json"
+REMOTE_TASKS = "/memory/tasks.ndjson"
+HUB_DIR = os.path.join(os.path.dirname(ROOT), "Zizo_Hub")
+DEFAULT_TASKS = os.path.join(HUB_DIR if os.path.isdir(HUB_DIR) else os.path.join(ROOT, "runtime"), "مهام_الفويس.md")
+TASKS_EVERY_S = 300
+TASKS_PAGE = 400
 CRED_TARGET = "BotHosting-ActiveContext"
 BACKOFF_MAX_S = 1800
 MAX_IDLE_S = 6 * 3600          # أقدم من نافذة WARM لا يفيد البوت، فلا نكتبه أصلاً
@@ -214,6 +220,76 @@ def push(data, deployment, api_key, opener=None):
         raise PushRetry("unverified")
 
 
+def fetch_tasks(deployment, api_key, opener=None):
+    """يقرأ كل مهام البوت صفحةً صفحة. لا ملف بعد ➔ []. يرفع PushRetry لأي فشل: القراءة لا توقف رفع البطاقة أبداً."""
+    opener = opener or urllib.request.build_opener(_NoRedirect())
+    text, offset = [], 0
+    while True:
+        query = urllib.parse.urlencode({"path": REMOTE_TASKS, "offset": offset, "limit": TASKS_PAGE})
+        req = urllib.request.Request(
+            API_BASE + urllib.parse.quote(deployment, safe="") + "/files/content?" + query,
+            headers={"Authorization": f"Bearer {api_key}", "User-Agent": "active-context-watcher"})
+        try:
+            with opener.open(req, timeout=15) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            text.append(body["content"])
+            offset += int(body["lines"])
+            more = bool(body.get("hasMore")) and int(body["lines"]) > 0
+        except urllib.error.HTTPError as e:
+            code = e.code
+            e.close()
+            if code == 404:
+                return []
+            raise PushRetry(f"HTTP {code}") from None
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise PushRetry(type(e).__name__) from None
+        if not more:
+            break
+    tasks = []
+    for line in "\n".join(text).splitlines():
+        try:
+            t = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(t, dict) and t.get("id") and t.get("text"):
+            tasks.append(t)
+    return tasks
+
+
+def merge_tasks(tasks, out_path):
+    """يضيف المهام الجديدة فقط في آخر الملف. ما علّمه المالك أو كتبه بيده لا يُلمس، والمهمة الممسوحة تُعرف من سجل الأرقام."""
+    seen_path = out_path + ".seen"
+    seen = set()
+    for p in (seen_path, out_path):
+        try:
+            with open(p, encoding="utf-8") as f:
+                seen.update(re.findall(r"V-[0-9a-f]{8}", f.read()))
+        except FileNotFoundError:
+            pass
+    fresh = []
+    for t in tasks:
+        if t["id"] not in seen:
+            seen.add(t["id"])
+            fresh.append(t)
+    if not fresh:
+        return 0
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    new = not os.path.exists(out_path)
+    lines = ["# 📝 مهام الفويس", "", "> بتتضاف لوحدها لما تقول «سجل مهمة: ...». اللي يخلص حط `x` مكان المسافة: `[x]`.", ""] if new else []
+    for t in fresh:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(t.get("ts") or 0)))
+        lines.append(f"- [ ] {' '.join(str(t['text']).split())} — {when} `{t['id']}`")
+    with open(out_path, "a+b") as f:
+        lead = b""
+        if f.tell():
+            f.seek(-1, os.SEEK_END)
+            lead = b"" if f.read(1) == b"\n" else b"\n"
+        f.write(lead + ("\n".join(lines) + "\n").encode("utf-8"))
+    with open(seen_path, "a", encoding="utf-8") as f:
+        f.write("".join(t["id"] + "\n" for t in fresh))
+    return len(fresh)
+
+
 def retry_delay(fails, retry_after=None):
     """ما طلبه السيرفر إن وُجد، وإلا 60ث تتضاعف حتى نصف ساعة، مع عشوائية بسيطة."""
     base = retry_after if retry_after is not None else min(BACKOFF_MAX_S, 60 * 2 ** max(0, fails - 1))
@@ -272,6 +348,7 @@ def main(argv=None):
     ap.add_argument("--show", action="store_true", help="اطبع البطاقة كما ستخرج بالضبط")
     ap.add_argument("--push", action="store_true", help="ارفع البطاقة للبوت (المفتاح من Credential Manager)")
     ap.add_argument("--deployment", default="", help="معرّف الاستضافة، مطلوب مع --push")
+    ap.add_argument("--tasks-out", default=DEFAULT_TASKS, help="ملف المهام المسحوبة من البوت (مع --push)")
     args = ap.parse_args(argv)
     if args.push and not args.deployment:
         ap.error("--push يحتاج --deployment")
@@ -288,7 +365,7 @@ def main(argv=None):
     if lock is None:
         print("نسخة أخرى من الـ watcher شغالة بالفعل.")
         return 1
-    send, fails = None, 0
+    send, fails, tasks_at = None, 0, 0.0
     try:
         if args.push:
             api_key = read_api_key()
@@ -319,6 +396,14 @@ def main(argv=None):
                 print(f"[{time.strftime('%H:%M:%S')}] تخطّي الدورة: {type(e).__name__}", flush=True)
                 if args.once:
                     return 2
+            if send and time.time() - tasks_at >= TASKS_EVERY_S:
+                tasks_at = time.time()
+                try:
+                    n = merge_tasks(fetch_tasks(args.deployment, api_key), args.tasks_out)
+                    if n:
+                        print(f"[{time.strftime('%H:%M:%S')}] وصلت {n} مهمة جديدة من البوت", flush=True)
+                except (PushRetry, OSError, ValueError) as e:
+                    print(f"[{time.strftime('%H:%M:%S')}] سحب المهام متعذر مؤقتاً ({str(e) or type(e).__name__})", flush=True)
             if args.once:
                 return 0
             time.sleep(wait)

@@ -29,6 +29,7 @@ import glossary as glossary_mod
 import sessions
 import logkit
 import guards
+import tasks_inbox
 import tg_format
 
 logger = logging.getLogger("delivery")
@@ -2618,6 +2619,16 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
             result["session_written"] = sessions.append_entry(raw, model=model, elapsed=(info or {}).get("elapsed"),
                                                               key_name=key_name, session_id=session_id, entry_id=entry_id)
 
+    # 2a) «سجل مهمة: ...» — تُحفظ مع الأرشفة وقبل أي إرسال، والتأكيد يصل بعد الخام
+    task_ack = None
+    if archive_entry:
+        try:
+            _tasks = tasks_inbox.capture(raw, entry_id)
+            task_ack = tasks_inbox.ack(_tasks) if _tasks else None
+        except Exception as e:
+            logger.warning("⚠️ تعذّر حفظ مهمة من الفويس %s: %s", entry_id, e)
+            task_ack = "⚠️ سمعت «سجل مهمة» لكن الحفظ فشل. المهمة موجودة في نص الفويس، ابعتها تاني."
+
     # 2b) عنوان الفويس (08 §3) — نداء lite واحد قصير، يُسجَّل append-only في الملفين.
     #     ⚠️ يُؤجَّل إلى ما بعد إرسال الخام: كان النداء المتزامن هنا يؤخر ظهور أول رسالة
     #     للمستخدم بمقدار زمن النداء (2–5 ثوانٍ مقاسة). الوظيفة محفوظة في _attach_title() أدناه.
@@ -2682,6 +2693,12 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                 sender.set_reaction(Config.REACTION_DONE)
             except Exception:
                 pass
+
+    if task_ack:
+        try:
+            sender.send_text(html.escape(task_ack), reply_to_id, "HTML")
+        except Exception as e:
+            logger.warning("⚠️ تعذّر إرسال تأكيد المهمة: %s", e)
 
     # 3a) العنوان صار بعد إرسال الخام — نداء lite واحد هنا، لا يعطّل وصول النص للمستخدم.
     _attach_title()
