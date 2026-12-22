@@ -336,6 +336,15 @@ def test_spoken_is_whole_word_and_ignores_family_talk():
         assert not fam.has(t), t
 
 
+@pytest.mark.parametrize("term,voice", [        # تطابقات كاذبة ظهرت فعلاً في فويسات حقيقية
+    ("Manager", "اعملها من غير ما تسألني"), ("Python", "اللي بتاع إحنا"), ("Python", "وبعتها يعني"),
+    ("OpenCode", "بناء قاعدة بيانات"), ("Bot-Hosting", "بتاع hosting"), ("assistant.py", "اصطناعي تبع"),
+    ("Models", "شوف modules"), ("Capriole", "كبير ولا صغير"),
+])
+def test_spoken_rejects_ordinary_arabic(term, voice):
+    assert not ac.Spoken(voice).has(term)
+
+
 def test_binding_rules():
     fresh, other = live(age_s=60), live(id_hash="o", project="Omega", title="", terms=["Kubernetes"], age_s=1200)
     assert ac.select_relevant("راجع الكوبرنيتس", [fresh, other]) == (other, 1)             # التطابق يغلب الأحدث

@@ -194,15 +194,20 @@ def shadow_summary(text):
 
 
 # ---------- هل نُطق المصطلح فعلاً؟ (حرفياً أو معرّباً: «بوت هوستنج» = Bot-Hosting) ----------
+# القواعد مضبوطة على 826 فويس حقيقي: مقارنة الحروف الساكنة وحدها كانت تقرأ «من غير» كأنها Manager.
 FRESH_S = 15 * 60          # فويس بلا أي تطابق لا يُربط إلا بشات كتب فيه المالك خلال آخر ربع ساعة
 _MIN_SKELETON = 4          # هيكل أقصر من 4 حروف ساكنة يتشابه مع كلام عادي
+_MIN_LOOSE = 6             # كلمتان لا تقابلان جزأي المصطلح («انتي جرافيتي») تحتاجان هيكلاً أطول
 _AR_MAP = str.maketrans({
-    "ب": "b", "پ": "b", "ت": "t", "ط": "t", "ث": "s", "س": "s", "ص": "s", "ج": "g", "چ": "g", "غ": "g", "ح": "h",
-    "ه": "h", "خ": "k", "ق": "k", "ك": "k", "د": "d", "ض": "d", "ذ": "z", "ز": "z", "ظ": "z", "ر": "r", "ش": "$",
+    "ب": "b", "پ": "b", "ت": "t", "ط": "t", "ث": "s", "س": "s", "ص": "s", "ج": "g", "چ": "g", "غ": "g",
+    "ه": "h", "خ": "k", "ق": "k", "ك": "k", "د": "d", "ز": "z", "ر": "r", "ش": "$",
     "ف": "f", "ڤ": "f", "ل": "l", "م": "m", "ن": "n",
+    # حروف لا تظهر في كلمة إنجليزية معرّبة: وجودها يمنع التطابق
+    "ع": "!", "ح": "!", "ض": "!", "ظ": "!", "ذ": "!", "ء": "!", "ئ": "!", "ؤ": "!",
 })
 _EN_MAP = str.maketrans({"p": "b", "v": "f", "j": "g", "c": "k", "q": "k"})
 _AR_PREFIXES = ("وال", "بال", "فال", "كال", "ال", "لل", "و", "ب", "ف", "ل", "ك")
+_AR = re.compile(r"[\u0621-\u064a]")
 
 
 def _skeletons(word):
@@ -212,16 +217,22 @@ def _skeletons(word):
 
 
 def _skeleton(s):
+    lead = "a" if s[:1] in "aeiouwyاأإآوي" else ""        # «OpenCode» تبدأ بحركة، و«بناء» لا
     for a, b in (("sh", "$"), ("tion", "$n"), ("ch", "t$"), ("ph", "f"), ("ck", "k"), ("x", "ks")):
         s = s.replace(a, b)
     s = re.sub(r"c(?=[eiy])", "s", s).translate(_EN_MAP).translate(_AR_MAP)
-    return re.sub(r"(.)\1+", r"\1", re.sub(r"[^bdfghklmnrstz$]", "", s))
+    return lead + re.sub(r"(.)\1+", r"\1", re.sub(r"[^bdfghklmnrstz$!]", "", s))
+
+
+def _size(sk):
+    return len(re.sub(r"[a|]", "", sk))
 
 
 def _has_word(low, term):
-    """تطابق كلمة كاملة: «Code» لا تطابق OpenCode."""
+    """تطابق كلمة كاملة: «Code» لا تطابق OpenCode، و«وgithub» تطابق GitHub."""
     t = str(term or "").strip().casefold()
-    return bool(t) and re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", low) is not None
+    edge = r"[a-z0-9_]" if t.isascii() else r"\w"
+    return bool(t) and re.search(f"(?<!{edge})" + re.escape(t) + f"(?!{edge})", low) is not None
 
 
 class Spoken:
@@ -230,20 +241,29 @@ class Spoken:
     def __init__(self, text):
         self.low = str(text or "").casefold()
         words = re.findall(r"[^\W_]+", self.low)
-        self.skeletons = set()
+        self.single, self.parts, self.loose = set(), set(), set()
         for i, first in enumerate(words):
             starts = [first] + [first[len(p):] for p in _AR_PREFIXES if first.startswith(p) and len(first) > len(p) + 1]
-            for n in (0, 1, 2):
-                rest = "".join(words[i + 1:i + 1 + n])
-                for st in starts:
-                    self.skeletons |= _skeletons(st + rest)
+            if _AR.search(first):
+                self.single.update(k for st in starts for k in _skeletons(st))
+            for n in (1, 2):
+                rest = words[i + 1:i + 1 + n]
+                if len(rest) == n:
+                    for st in starts:
+                        self.parts.add("|".join(_skeleton(x) for x in [st] + rest))
+                        self.loose.add(_skeleton(st + "".join(rest)))
 
     def has(self, term):
+        term = str(term or "")
         if _has_word(self.low, term):
             return True
-        if re.search(r"\d", str(term)):          # أسماء الإصدارات والملفات الرقمية: حرفياً فقط
+        if re.search(r"[\d.]", term):            # الإصدارات وأسماء الملفات: حرفياً فقط
             return False
-        return any(len(sk) >= _MIN_SKELETON and sk in self.skeletons for sk in _skeletons(term))
+        whole = {k for k in _skeletons(term) if _size(k) >= _MIN_SKELETON}
+        if whole & self.single or {k for k in whole if _size(k) >= _MIN_LOOSE} & self.loose:
+            return True
+        pieces = "|".join(_skeleton(x.casefold()) for x in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", term))
+        return _size(pieces) >= _MIN_SKELETON and pieces in self.parts
 
 
 def select_relevant(text, chats=None):
