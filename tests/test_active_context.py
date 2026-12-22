@@ -361,6 +361,12 @@ def test_unmatched_voice_gets_topic_without_terms():
     assert "Zeta-Proj" in weak and "Bot-Hosting" not in weak and "Bot-Hosting" in strong
 
 
+def test_transparency_line_names_the_chat():
+    assert ac.transparency_line(live(), 1) == "🧭 سياق مرتبط: مراجعة نشر البوت (منذ 1 د)"
+    assert ac.transparency_line(live(title=""), 0) == "🧭 سياق محتمل: Zeta-Proj (منذ 1 د)"
+    assert "شات سابق" in ac.transparency_line(live(tier="warm", title="", project=""), 1)
+
+
 def test_terms_hint_carries_only_what_was_spoken():
     chats = [live(terms=["Bot-Hosting", "CANARYTERM"])]
     assert "Bot-Hosting" in ac.format_terms_hint("شوف البوت هوستنج", chats)

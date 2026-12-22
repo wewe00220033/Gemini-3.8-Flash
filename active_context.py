@@ -348,5 +348,5 @@ def transparency_line(chat, hits):
     """سطر واحد في ذيل الرسالة التالتة يكشف للمالك أي سياق استُخدم."""
     mins = chat["age_s"] // 60
     if chat["tier"] == "active":
-        return f"🧭 سياق {'مرتبط' if hits else 'محتمل'}: {chat['project'] or chat['title'] or 'شات مفتوح'} (منذ {mins} د)"
+        return f"🧭 سياق {'مرتبط' if hits else 'محتمل'}: {(chat['title'] or chat['project'] or 'شات مفتوح')[:60]} (منذ {mins} د)"
     return f"🧭 مصطلحات من شات سابق (منذ {mins} د)"
