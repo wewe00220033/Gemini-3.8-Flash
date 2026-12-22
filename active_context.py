@@ -253,13 +253,14 @@ class Spoken:
                         self.parts.add("|".join(_skeleton(x) for x in [st] + rest))
                         self.loose.add(_skeleton(st + "".join(rest)))
 
-    def has(self, term):
+    def has(self, term, min_size=_MIN_SKELETON):
+        """min_size أصغر = تسامح أكتر مع الأسماء القصيرة زي «جيميني» ← GEMINI."""
         term = str(term or "")
         if _has_word(self.low, term):
             return True
         if re.search(r"[\d.]", term):            # الإصدارات وأسماء الملفات: حرفياً فقط
             return False
-        whole = {k for k in _skeletons(term) if _size(k) >= _MIN_SKELETON}
+        whole = {k for k in _skeletons(term) if _size(k) >= min_size}
         if whole & self.single or {k for k in whole if _size(k) >= _MIN_LOOSE} & self.loose:
             return True
         pieces = "|".join(_skeleton(x.casefold()) for x in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", term))

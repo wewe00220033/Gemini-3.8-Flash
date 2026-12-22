@@ -370,4 +370,81 @@ def is_refusal_text(text: str) -> bool:
     return bool(_REFUSAL_STRONG_RE.search(s[:280]))
 
 
+# ======================================================================
+# المسارات وأسماء الملفات (T-71، قرار المالك 2026-12-23): ولا مسار يظهر في الرسالة، أياً كان مصدره
+# ======================================================================
+_FILE_EXT = (r"(?:md|markdown|txt|log|jsonl?|ndjson|csv|ya?ml|toml|ini|cfg|conf|env|py|pyw|ipynb|m?jsx?|cjs|tsx?|html?|css|sh|bat|cmd|ps1|"
+             r"vbs|sql|db|sqlite|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|svg|ico|mp[34]|ogg|wav|zip|rar|7z|gz|exe|msi|apk|lnk|bak)")
+_LINK_RE = re.compile(r"(?<![A-Za-z])(?!file:)[A-Za-z][A-Za-z0-9+.\-]{1,9}://[^\s`»\"<>]+")
+_P = r"[^\s`\"'«»<>()\[\]|*؟!،؛,;\x00\x01]"               # حرف جوه مسار من غير مسافات
+_N = r"[^\s`\"'«»<>()\[\]|*؟!،؛,;:/\\\x00\x01]"             # حرف جوه اسم واحد
+_ROOT = (r"(?:file:/+|[A-Za-z]:[\\/]+|\\\\|(?:~|\.{1,2}|%\w+%|\$(?:env:)?\w+)[\\/]|"
+         r"/(?:home|root|mnt|media|usr|etc|var|tmp|opt|srv|proc|data|app|workspace|storage|sdcard|Users|Volumes)/)")
+_PATH_RE = re.compile(
+    rf"(?<![A-Za-z0-9_])(?:{_ROOT}{_P}+(?: (?!\d+/\d){_P}*{_N}[\\/]{_P}*)*"      # من أول القرص أو الجذر
+    rf"|(?:{_N}+[\\/])*\.[A-Za-z]{_N}*[\\/]{_P}+"                             # فولدر مخفي: .opencode/x
+    rf"|{_N}+(?:\\{_N}+)+\\?"                                              # أي حاجة بشرطة ويندوز
+    rf"|(?:{_N}+/)+{_N}+\.{_FILE_EXT}(?![\w.])"                             # فولدر/ملف.md
+    rf"|{_N}+/{_N}+/(?![\w/]))", re.I)                                      # فولدر/فولدر/
+_QUOTED_PATH_RE = re.compile(rf"([`\"'«])\s*({_ROOT}[^`\"'«»\n]+)([`\"'»])", re.I)
+_MD_LINK_RE = re.compile(rf"\[([^\]\n]+)\]\(\s*<?{_ROOT}[^)\n]*\)", re.I)
+_GAP = "\x00"          # مكان مسار اتشال
+_PATH_LABEL_RE = re.compile(
+    rf"(?:(?:^|(?<=[\s(،.]))(?:و|ف|ب|ل)?(?:(?:في|على|من|جوه|تحت)[ \t]+)?(?:ال)?مسار(?:ه|ها|هم)?"
+    rf"(?:(?:[ \t]+(?:المحلي|الكامل|بتاعه|بتاعها|بتاع|المشروع|ده|دوت|هو))*[ \t]*:?|[ \t]+[^\n:،.{_GAP}]{{1,40}}:)[ \t]*)[`\"'«(]?{_GAP}", re.M)
+_FILE_RE = re.compile(rf"(?:(?:ال)?ملف(?:ات)?[ \t]+)?[`«\"]?(?<![\w./\\-])((?:[\w\-]+\.)*[\w\-]+)\.{_FILE_EXT}(?![\w])[`»\"]?", re.I)
+_NOT_FILES = {"node", "next", "vue", "nuxt", "three", "express", "react", "chart", "d3"}     # Node.js اسم أداة مش ملف
 
+
+def strip_paths(text: str, known: Iterable[str] = ()) -> str:
+    """
+    يشيل أي مسار (ويندوز، لينكس، فولدر/ملف) ويسيب اسم الملف لو المسار آخره ملف. الروابط والكسور و«أحمد/محمود» و/now مابتتلمسش.
+    known: مسارات معروفة فيها مسافات، بتتشال بالنص. كلمة «المسار» اللي كانت بتقدّم المسار بتتشال معاه.
+    """
+    if not text or not re.search(r"[\\/]", text):
+        return text or ""
+    links = []
+
+    def _hold(m):
+        links.append(m.group(0))
+        return f"\x01{len(links) - 1}\x01"
+
+    def _name(path):
+        body = path.rstrip(".:")
+        last = re.split(r"[\\/]", body)[-1].strip()
+        return (last if re.search(rf"\w\.{_FILE_EXT}$", last, re.I) else _GAP) + path[len(body):]
+
+    out = _MD_LINK_RE.sub(r"\1", text)
+    out = _LINK_RE.sub(_hold, out)
+    for k in sorted({k for k in known if k and re.search(r"[\\/]", k)}, key=len, reverse=True):
+        out = re.sub(re.escape(k).replace("/", r"[\\/]") + rf"(?:[\\/]{_P}*)?", lambda m: _name(m.group(0)), out, flags=re.I)
+    out = _QUOTED_PATH_RE.sub(lambda m: _name(m.group(2)) if _GAP in _name(m.group(2)) else m.group(1) + _name(m.group(2)) + m.group(3), out)
+    out = _PATH_RE.sub(lambda m: _name(m.group(0)), out)
+    if _GAP in out:
+        drop = "\x02"                                                     # مسار كان له كلمة بتقدّمه: بيتشال هو وهي
+        out = _PATH_LABEL_RE.sub(drop, out)
+        lines = []
+        for ln in out.split("\n"):
+            if _GAP in ln or drop in ln:
+                ln = re.sub(rf"[ \t]*[(\[`\"'«]?[ \t]*([{_GAP}{drop}])(?:[ \t]*[)\]`\"'»])?", r"\1", ln)
+                ln = re.sub(rf"[—–،,:\-]+{_GAP}(?=[ \t]*(?:[.،,؛!؟)]|$))", drop, ln)
+                ln = re.sub(rf"[ \t]*[—–،,:\-]*{drop}(?=[ \t]*(?:[.،,؛!؟)]|$))|{drop}", "", ln)
+                ln = re.match(r"[ \t]*", ln).group(0) + ln.replace(_GAP, " (مكان مخفي)").strip()
+                if not re.search(r"\w", ln):
+                    continue
+            lines.append(ln)
+        out = "\n".join(lines)
+    return re.sub(r"\x01(\d+)\x01", lambda m: links[int(m.group(1))], out)
+
+
+def filter_file_names(text: str, keep) -> str:
+    """يبدّل بكلمة «الملف» كل اسم ملف keep(الاسم من غير امتداد) رفضته."""
+    def _one(m):
+        whole, stem = m.group(0), m.group(1)
+        lead = re.match(r"[وفبل]+(?=[A-Za-z0-9])", stem)
+        bare = stem[lead.end():] if lead else stem
+        if bare.lower() in _NOT_FILES or keep(bare):
+            return whole
+        return (lead.group(0) if lead else "") + "الملف"
+
+    return _FILE_RE.sub(_one, text or "")

@@ -477,6 +477,10 @@ class Config:
     _mcm = os.environ.get("MEMORY_CARDS_MODE", "off").strip().lower()
     MEMORY_CARDS_MODE = _mcm if _mcm in ("off", "on") else "off"
     del _mcm
+    # أسماء الملفات في الرسالة التالتة: spoken = اللي هو قاله في الفويس بس · all = كلها · off = ولا واحد. المسارات ممنوعة في التلاتة
+    _bfn = os.environ.get("BRIEF_FILE_NAMES", "spoken").strip().lower()
+    BRIEF_FILE_NAMES = _bfn if _bfn in ("spoken", "all", "off") else "spoken"
+    del _bfn
     WEB_SEARCH_IN_CHAT = os.environ.get("WEB_SEARCH_IN_CHAT", "1") not in ("0", "false", "False", "")
 
     # لو كل الموديلات وقعت في نفس اللحظة: جولات إضافية محدودة مع انتظار ذكي (min(أقرب فتح, الميزانية))

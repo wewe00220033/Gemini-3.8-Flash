@@ -65,6 +65,7 @@ SET_WHITELIST = {
     "agent_brief_parallel_from_raw": ("bool", None, "تجهيز الرسالة التالتة بالتوازي من الخام"),
     "active_context_mode":      ("choice", ("off", "shadow", "brief", "full"), "بطاقة السياق الحي"),
     "memory_cards_mode":        ("choice", ("off", "on"), "بطاقات الذاكرة"),
+    "brief_file_names":         ("choice", ("spoken", "all", "off"), "أسماء الملفات في الرسالة التالتة"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -101,6 +102,7 @@ SET_CONFIG_ATTR = {
     "agent_brief_parallel_from_raw": "AGENT_BRIEF_PARALLEL_FROM_RAW",
     "active_context_mode": "ACTIVE_CONTEXT_MODE",
     "memory_cards_mode": "MEMORY_CARDS_MODE",
+    "brief_file_names": "BRIEF_FILE_NAMES",
 }
 
 

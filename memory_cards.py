@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 LOG_HEADER = "## السجل"
 _ALIASES = re.compile(r"^- *بينطقه *: *(.+)$", re.M)
 _ONE_PREFIX = r"(?:و|ف)?(?:بال|كال|لل|ال|ب|ل|ك)?"
+_PATH_LINE = re.compile(r"^- *المسار *:.*\n?", re.M)           # محفوظ في الملف، ومابيتبعتش للموديل (T-71)
 _FRAME = re.compile(r"\[نسخة ذهبية[^\]]*\]|[📌🔹]")          # زينة النسخة المسبوكة، مابتفيدش الموديل
 _lock = threading.Lock()
 
@@ -48,6 +49,15 @@ def _clip(text: str, cap: int) -> str:
 def _norm(text: str) -> str:
     import memory_index
     return " " + re.sub(r"[^\w.]+", " ", memory_index._norm_arabic(text)) + " "
+
+
+def known_paths() -> list:
+    """المسارات المكتوبة في البطاقات، عشان الحارس يعرفها حتى لو فيها مسافات."""
+    try:
+        return [p for c in projects() for ln in _PATH_LINE.findall(c["body"]) for p in re.findall(r"`([^`]+)`", ln)]
+    except Exception as e:                  # البطاقات عمرها ما توقف الرسالة. الحارس بيمسح الشكل المعتاد من غيرها
+        logger.warning("⚠️ memory_cards: %s", type(e).__name__)
+        return []
 
 
 def owner_card(cap: int = 2000) -> str:
@@ -105,7 +115,7 @@ def label(cards: list, text: str) -> str:
 def show(card: dict, cap: int = 1700) -> str:
     log = "\n".join(re.sub(r" *<!--.*?-->", "", x) for x in card["log"][-3:])
     head = "" if card["sure"] else "(غالباً ده المشروع، من آخر رسالة مش من الفويس ده)\n"
-    return head + _clip(card["body"], cap - len(log)) + (f"\nآخر كلام عنه:\n{log}" if log else "")
+    return head + _clip(_PATH_LINE.sub("", card["body"]), cap - len(log)) + (f"\nآخر كلام عنه:\n{log}" if log else "")
 
 
 def recent_messages(skip_entry_id: str = "", limit: int = 4, cap: int = 260) -> list:
