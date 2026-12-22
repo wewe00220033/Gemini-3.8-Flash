@@ -371,8 +371,7 @@ def last_entries(n=10, tail_bytes=262144):
             for k, v in fields.items():
                 if v and not bucket.get(k):
                     bucket[k] = v
-    out = [_merge_addenda_into_entry(ent, eid, all_addenda) for ent, eid in parsed[-n:]]
-    return out
+    return [{**_merge_addenda_into_entry(ent, eid, all_addenda), "entry_id": eid} for ent, eid in parsed[-n:]]
 
 
 def count_entries():

@@ -17,6 +17,7 @@ import gc
 import hashlib
 import json
 import logging
+import math
 import os
 import random
 import re
@@ -546,6 +547,7 @@ def commit_entry(
 def search(query: str, limit: int = 5, *, force_fallback: bool = False) -> List[dict]:
     """
     بحث عربي في الذاكرة عبر SQLite FTS5 (`docs_fts`) مع بديل نصي صامت عند غياب FTS5 أو فشل DB.
+    لفويس كامل استعمل search_voice: هنا بتتاخد أول 8 كلمات بس.
     يعيد قائمة dicts: {"entry_id", "date", "kind", "topic", "snippet", "source"}.
     """
     q_norm = _norm_arabic(query)
@@ -652,6 +654,52 @@ def search(query: str, limit: int = 5, *, force_fallback: bool = False) -> List[
     except Exception:
         pass
     return hits
+
+
+def search_voice(text: str, limit: int = 5, skip_entry_id: str = "") -> List[dict]:
+    """
+    أقرب فويسات قديمة لفويس كامل. بيبحث بأكتر 8 كلمات مميِّزة فيه كله (متكررة هنا ونادرة في الأرشيف)، مش بأوله
+    اللي غالباً «بص يا صديقي دلوقتي». والمقتطف بيبقى الجزء المطابق نفسه.
+    """
+    counts: Dict[str, int] = {}
+    for t in re.findall(r"[\w\u0600-\u06FF]+", _norm_arabic(text)):
+        if len(t) >= 3 and not t.isdigit():
+            counts[t] = counts.get(t, 0) + 1
+    if not counts:
+        return []
+
+    def _query(conn):
+        total = conn.execute("SELECT count(*) FROM docs").fetchone()[0]
+        conn.execute("CREATE VIRTUAL TABLE temp.words USING fts5vocab('main', 'docs_fts', 'row')")
+        words, seen = list(counts), {}
+        for i in range(0, len(words), 400):
+            part = words[i:i + 400]
+            seen.update(conn.execute(f"SELECT term, doc FROM temp.words WHERE term IN ({','.join('?' * len(part))})", part))
+        # كلمة في فويس واحد بس غالباً غلطة تفريغ، وكلمة في أكتر من عُشر الأرشيف مابتميّزش حاجة
+        rank = {w: min(counts[w], 4) * math.log(total / n) for w, n in seen.items() if 2 <= n <= max(20, total / 10)}
+        best = sorted(rank, key=lambda w: -rank[w])[:8]
+        if not best:
+            return []
+        rows = conn.execute(
+            """
+            SELECT d.entry_id, d.date, d.kind, d.topic, d.snippet, snippet(docs_fts, 0, '', '', '…', 36)
+            FROM docs_fts f JOIN docs d ON d.id = f.rowid
+            WHERE docs_fts MATCH ? AND d.entry_id <> ?
+            ORDER BY bm25(docs_fts), d.updated_at DESC LIMIT ?
+            """,
+            (" OR ".join(f'"{w}"' for w in best), skip_entry_id, int(limit)),
+        ).fetchall()
+        return [{"entry_id": r[0], "date": r[1], "kind": r[2], "topic": r[3], "snippet": f"{r[4][:80]} … {r[5]}", "source": "fts5"} for r in rows]
+
+    def _query_or_none(conn):
+        try:
+            return _query(conn)
+        except sqlite3.DatabaseError as e:      # من غير كده _safe_sqlite_op هيعزل قاعدة سليمة. التالفة search بيكتشفها
+            logger.warning("⚠️ search_voice رجع للبحث القديم: %s", e)
+            return None
+
+    res = _safe_sqlite_op(_query_or_none) if check_fts5() else None
+    return res if res is not None else search(text, limit=limit)
 
 
 def _iter_all_md_blocks(path: str):

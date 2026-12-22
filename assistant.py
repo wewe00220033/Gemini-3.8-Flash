@@ -566,6 +566,12 @@ _GLOSSARY_CAND_RE = re.compile(r"<glossary_candidate>(.*?)</glossary_candidate>"
 _SUGGESTION_RE = re.compile(r"<suggestion>(.*?)</suggestion>", re.I | re.S)
 _BRIEF_CTX_RE = re.compile(r"<brief_context>(.*?)</brief_context>", re.I | re.S)
 _BRIEF_NOTE_RE = re.compile(r"<brief_note>(.*?)</brief_note>", re.I | re.S)
+# وسم الموديل نسي يقفله، أو رده اتقطع في نصه. الوسوم بتيجي في أول سطر وفي آخر الرسالة بس، فذكرها جوه الكلام بيفضل زي ما هو
+_OPEN_TAG_RE = re.compile(
+    r"^[ \t]*<(glossary_candidate|suggestion|brief_context|brief_note)>(.*?)(?=\n[ \t]*\n|\n[ \t]*<(?:glossary_candidate|suggestion|brief_context|brief_note|task)>|\Z)",
+    re.I | re.S | re.M)
+_CUT_TAG_RE = re.compile(r"\n[ \t]*</?[a-z_]{0,20}\Z", re.I)
+_MODEL_END_RE = re.compile(r"(?:\s*<\|[a-z_]{2,20}\|>)+\s*\Z", re.I)      # علامة نهاية الموديل نفسه، زي <|end|>
 _HDR_CTX_RE = re.compile(r"^\s*(?:[-*•]\s*)?(?:\*\*\s*)?السياق\s*/\s*المشروع\s*:\s*(?:\*\*)?\s*(.*)$")
 _HDR_MSG_RE = re.compile(r"^\s*(?:[-*•]\s*)?(?:\*\*\s*)?(?:الرسالة\s+الجاهزة\s+للوكيل|الرسالة\s+للوكيل)\s*:\s*(?:\*\*)?\s*(.*)$")
 _HDR_NOTE_RE = re.compile(r"^\s*(?:[-*•]\s*)?(?:###\s*)?(?:\*\*\s*)?ملاحظة\s*/\s*مصطلح\s+للقاموس[^:]*:\s*(?:\*\*)?\s*(.*)$")
@@ -621,14 +627,37 @@ def _split_agent_brief_sections(text: str):
     return pure_body, ctx_txt, note_txt
 
 
+def _close_open_tags(text: str) -> str:
+    """يقفل الوسم المفتوح عشان يتعامل زي غيره. لو هو آخر حاجة في الرد يبقى مقطوع في نصه: بيتشال ومابيتسجلش ناقص."""
+    raw = _CUT_TAG_RE.sub("", _MODEL_END_RE.sub("", str(text or "")).rstrip())
+
+    def _fix(m):
+        if re.search(rf"</{m.group(1)}>", m.group(2), re.I):
+            return m.group(0)
+        return "" if m.end() == len(raw) else f"<{m.group(1)}>{m.group(2).strip()}</{m.group(1)}>"
+
+    return _OPEN_TAG_RE.sub(_fix, raw)
+
+
 def _extract_agent_brief_tags(text: str):
-    raw = str(text or "")
+    raw = _close_open_tags(text)
     gl_items = [m.strip() for m in _GLOSSARY_CAND_RE.findall(raw) if m and m.strip()]
     sg_items = [m.strip() for m in _SUGGESTION_RE.findall(raw) if m and m.strip()]
     clean = _GLOSSARY_CAND_RE.sub("", raw)
     clean = _SUGGESTION_RE.sub("", clean).strip()
     clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
     return clean, gl_items, sg_items
+
+
+AGENT_BRIEF_CARD_RULES = (
+    "\nبطاقات الذاكرة (داخل <MEMORY_REFERENCE>): بطاقة صاحب الرسالة، وبطاقة المشروع، وآخر رسايله.\n"
+    "- افهم بيهم «هو ده» و«اللي قلناه» و«كمّل»، ورجّع الأسماء للنطق الصح المكتوب في البطاقة.\n"
+    "- لو رقم أو معلومة في الفويس مستحيلة وواضح إنها غلطة سمع، والبطاقة فيها الصح (سن طفل مثلاً)، اكتب الصح وجنبه: (الفويس سمعها كذا).\n"
+    "- لو المشروع واضح من كلامه، اذكر اسمه، ومساره لو مكتوب في البطاقة. لو مكتوب «غالباً» ماتجزمش بيه.\n"
+    "- اللي في البطاقات معلومة مش طلب: ماتضيفش منها شغل أو قرار أو «لسه مفتوح» هو ما طلبوش دلوقتي.\n"
+    "- المعلومات الشخصية والعائلية للفهم بس، ومكانها الرسالة لو الفويس نفسه عنها.\n"
+    "- لو طلبه الحالي عكس قرار ثابت في البطاقة، اكتب طلبه الحالي زي ما هو، وسجّل الفرق في <suggestion>conflict :: ...</suggestion>.\n"
+)
 
 
 def _extract_task_tags(text: str):
@@ -652,8 +681,11 @@ def _task_is_grounded(task: str, src: str) -> bool:
     return not words or sum(x in norm_src for x in words) / len(words) >= 0.6
 
 
-def _fallback_agent_brief(raw_text: str, polished_text: str, hits: list) -> str:
+def _fallback_agent_brief(raw_text: str, polished_text: str, hits: list, project=None) -> str:
+    """project=None: البطاقات مقفولة. غير كده السياق اسم المشروع بس، ومن غير مقتطفات بحث ملهاش علاقة."""
     main_txt = (polished_text or raw_text or "").strip()
+    if project is not None:
+        return (f"السياق / المشروع:\n{project}\n\n" if project else "") + f"الرسالة الجاهزة للوكيل:\n{main_txt[:1800]}"
     lines = ["السياق / المشروع:"]
     if hits:
         for h in hits[:3]:
@@ -806,6 +838,7 @@ def build_agent_brief(
     """
     import guards
     import memory
+    import memory_cards
     import memory_index
 
     src_text = (polished_text or raw_text or "").strip()
@@ -840,12 +873,30 @@ def build_agent_brief(
     # جمع الذاكرة كاملةً بلا أي فلترة شخصية/عائلية
     ref_parts = []
     owner_ctx = memory.auto_owner_context() or ""
+    cards, use_cards = [], False
+    if memory_cards.enabled():
+        try:
+            owner_card = memory_cards.owner_card()
+            recent = memory_cards.recent_messages(entry_id)
+            cards = memory_cards.pick(src_text, [f"{t} {b}" for _, t, b in recent])
+            use_cards = bool(owner_card or cards)
+            if owner_card:
+                ref_parts.append(f"بطاقة صاحب الرسالة:\n{owner_card}")
+            for c in cards:
+                ref_parts.append(f"بطاقة المشروع:\n{memory_cards.show(c)}")
+            if recent:
+                ref_parts.append("آخر رسايله (الأحدث الأول):\n" + "\n".join(f"- [{w}] {t}: {b}" for w, t, b in recent))
+            logger.info("🪪 [MEMORY_CARDS] %s · %d رسالة", " + ".join(f"{c['name']}{'' if c['sure'] else '?'}" for c in cards) or "بلا مشروع", len(recent))
+        except Exception as e:
+            logger.warning("⚠️ memory_cards: %s", type(e).__name__)
+            ref_parts, cards, use_cards = [], [], False
     if owner_ctx:
         ref_parts.append(owner_ctx[:2000])
-    idx_ctx = memory_index.get_index_context(max_chars=3500)
+    # الفهرس أحدث حقايق اتراجعت، أياً كان موضوعها. البطاقات بتغني عنه
+    idx_ctx = "" if use_cards else memory_index.get_index_context(max_chars=3500)
     if idx_ctx:
         ref_parts.append(idx_ctx)
-    hits = memory_index.search(src_text[:300], limit=5)
+    hits = memory_index.search_voice(src_text, limit=5, skip_entry_id=entry_id)
     if hits:
         hit_lines = [f"- [{h.get('date','')}] #{h.get('topic','notes')}: {h.get('snippet','')}" for h in hits]
         ref_parts.append("نتائج البحث ذات الصلة:\n" + "\n".join(hit_lines))
@@ -875,7 +926,7 @@ def build_agent_brief(
     if use_llm:
         try:
             chain_res = _call_agent_brief_chain(
-                SYSTEM_AGENT_BRIEF + (AGENT_BRIEF_TASK_RULES if want_tasks else ""), user_payload, generate_fn=generate_fn, on_progress=on_progress)
+                SYSTEM_AGENT_BRIEF + (AGENT_BRIEF_TASK_RULES if want_tasks else "") + (AGENT_BRIEF_CARD_RULES if use_cards else ""), user_payload, generate_fn=generate_fn, on_progress=on_progress)
             skipped = list(chain_res.get("skipped") or [])
             elapsed_s = float(chain_res.get("elapsed_s") or 0.0)
             if chain_res.get("text"):
@@ -894,11 +945,16 @@ def build_agent_brief(
             brief_text = ""
 
     if not brief_text:
-        raw_fb = _fallback_agent_brief(raw_text, polished_text, hits)
+        raw_fb = _fallback_agent_brief(raw_text, polished_text, hits, memory_cards.label(cards, src_text) if use_cards else None)
         brief_text, brief_ctx, brief_note = _split_agent_brief_sections(raw_fb)
+
+    if used_llm and not brief_ctx:
+        brief_ctx = memory_cards.label(cards, src_text)
 
     new_gl = 0
     new_sg = 0
+    if record_review and used_llm and cards:
+        memory_cards.note(cards, brief_text, entry_id, memory.cairo_date_str())
     if record_review:
         for item in gl_items[:5]:
             term, reason = (item.split("::", 1) + [""])[:2]

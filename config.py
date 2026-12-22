@@ -473,6 +473,10 @@ class Config:
     LIVE_REPLACE_ON_FINAL = os.environ.get("LIVE_REPLACE_ON_FINAL", "1") not in ("0", "false", "False", "")
     LIVE_REPLACE_ALLOW_IN_TESTS = False
     AGENT_BRIEF_ALLOW_IN_TESTS = False
+    # بطاقة صاحب البوت + بطاقة ثابتة لكل مشروع + آخر الرسايل في الرسالة التالتة (memory_cards.py): off = زي ما كانت · on
+    _mcm = os.environ.get("MEMORY_CARDS_MODE", "off").strip().lower()
+    MEMORY_CARDS_MODE = _mcm if _mcm in ("off", "on") else "off"
+    del _mcm
     WEB_SEARCH_IN_CHAT = os.environ.get("WEB_SEARCH_IN_CHAT", "1") not in ("0", "false", "False", "")
 
     # لو كل الموديلات وقعت في نفس اللحظة: جولات إضافية محدودة مع انتظار ذكي (min(أقرب فتح, الميزانية))
