@@ -44,6 +44,7 @@ BACKOFF_MAX_S = 1800
 MAX_IDLE_S = 6 * 3600          # أقدم من نافذة WARM لا يفيد البوت، فلا نكتبه أصلاً
 HEARTBEAT_S = 600              # نفس الموضوع والمالك ما زال يكتب ➔ تجديد العمر والمصطلحات كل 10 دقائق على الأكثر
 TERM_CHUNKS = 3
+LOG_MAX = 256 * 1024
 
 _NOISE_RE = re.compile(r"(?i)\b(?:https?|file|ftp)://\S+|[\w.+\-]+@[\w\-]+\.[\w.\-]+")
 _WORD_RE = re.compile(r"(?<![\w@/\\.\-])[A-Za-z][A-Za-z0-9_.\-]{1,30}[A-Za-z0-9](?![\w@/\\])")
@@ -277,6 +278,12 @@ def main(argv=None):
     args.out = args.out or (DEFAULT_PUSHED if args.push else DEFAULT_OUT)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if sys.stdout is None:                    # pythonw بلا نافذة: لولا هذا لاختفى سبب أي توقف
+        os.makedirs(os.path.dirname(args.out), exist_ok=True)
+        log = os.path.join(os.path.dirname(args.out), "watcher.log")
+        big = os.path.exists(log) and os.path.getsize(log) > LOG_MAX
+        sys.stdout = sys.stderr = open(log, "w" if big else "a", encoding="utf-8", buffering=1)
+        print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] بدأ الـ watcher (pid={os.getpid()})")
     lock = _single_instance(args.out + ".lock")
     if lock is None:
         print("نسخة أخرى من الـ watcher شغالة بالفعل.")

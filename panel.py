@@ -63,7 +63,7 @@ SET_WHITELIST = {
     "live_replace_on_final":    ("bool", None, "مسح رسالة الانتظار بالسبك"),
     "agent_brief_replace_on_final": ("bool", None, "مسح رسالة الانتظار بالرسالة التالتة"),
     "agent_brief_parallel_from_raw": ("bool", None, "تجهيز الرسالة التالتة بالتوازي من الخام"),
-    "active_context_mode":      ("choice", ("off", "shadow"), "بطاقة السياق الحي"),
+    "active_context_mode":      ("choice", ("off", "shadow", "brief", "full"), "بطاقة السياق الحي"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",

@@ -177,7 +177,7 @@ def test_default_is_off_and_panel_can_switch_it():
     src = open(os.path.join(ROOT, "config.py"), encoding="utf-8").read()
     assert 'os.environ.get("ACTIVE_CONTEXT_MODE", "off")' in src
     assert panel.SET_CONFIG_ATTR["active_context_mode"] == "ACTIVE_CONTEXT_MODE"
-    assert panel.SET_WHITELIST["active_context_mode"][1] == ("off", "shadow")
+    assert panel.SET_WHITELIST["active_context_mode"][1] == ("off", "shadow", "brief", "full")
 
 
 # ---------- T5: الرفع وقياس shadow ----------
@@ -312,3 +312,142 @@ def test_shadow_failure_never_breaks_the_brief(server, monkeypatch):
     monkeypatch.setattr(ac, "shadow_summary", boom)
     monkeypatch.setitem(sys.modules, "active_context", ac)
     assert assistant.build_agent_brief("كلام", generate_fn=lambda *a, **k: ("رد", None), record_review=False)["ok"]
+
+
+# ---------- T6/T7: الربط بالموضوع، والتسريب ----------
+def live(**kw):
+    base = {"source": "a", "id_hash": "h", "project": "Zeta-Proj", "title": "مراجعة نشر البوت", "terms": ["Bot-Hosting"],
+            "idle_s": 0, "tier": "active", "age_s": 60}
+    return dict(base, **kw)
+
+
+@pytest.mark.parametrize("term,voice", [
+    ("Bot-Hosting", "شوف البوت هوستنج"), ("GitHub", "ارفعها على الجيت هاب"), ("OpenCode", "افتح أوبن كود"),
+    ("Antigravity", "في انتي جرافيتي"), ("Telegram", "ابعت على تليجرام"), ("GPT-6.3", "جرب gpt-6.3 كده"),
+])
+def test_spoken_matches_arabic_pronunciation(term, voice):
+    assert ac.Spoken(voice).has(term)
+
+
+def test_spoken_is_whole_word_and_ignores_family_talk():
+    assert not ac.Spoken("افتح OpenCode").has("Code")
+    fam = ac.Spoken("هات عيش وطماطم وكلم ماما عشان معاد الدكتور بكره والبنت محتاجة كراسات للمدرسة ومستني اخويا يصلح العربية")
+    for t in ("Bot-Hosting", "Antigravity", "GitHub", "OpenCode", "Telegram", "Claude", "Terminal", "Windows", "Computer"):
+        assert not fam.has(t), t
+
+
+def test_binding_rules():
+    fresh, other = live(age_s=60), live(id_hash="o", project="Omega", title="", terms=["Kubernetes"], age_s=1200)
+    assert ac.select_relevant("راجع الكوبرنيتس", [fresh, other]) == (other, 1)             # التطابق يغلب الأحدث
+    assert ac.select_relevant("اشرحلي الحتة دي", [other, fresh]) == (fresh, 0)
+    assert ac.select_relevant("اشرحلي الحتة دي", [live(age_s=ac.FRESH_S + 1)]) == (None, 0)
+    warm = live(tier="warm", title="", project="", age_s=9000)
+    assert ac.select_relevant("هات عيش", [warm]) == (None, 0)
+    assert ac.select_relevant("البوت هوستنج وقع", [warm]) == (warm, 1)
+    assert ac.select_relevant("أي كلام", []) == (None, 0)
+
+
+def test_unmatched_voice_gets_topic_without_terms():
+    weak, strong = ac.format_brief_hint(live(), 0), ac.format_brief_hint(live(), 1)
+    assert "Zeta-Proj" in weak and "Bot-Hosting" not in weak and "Bot-Hosting" in strong
+
+
+def test_terms_hint_carries_only_what_was_spoken():
+    chats = [live(terms=["Bot-Hosting", "CANARYTERM"])]
+    assert "Bot-Hosting" in ac.format_terms_hint("شوف البوت هوستنج", chats)
+    assert "CANARY" not in ac.format_terms_hint("شوف البوت هوستنج", chats)
+    assert ac.format_terms_hint("هات عيش وطماطم", chats) == "" == ac.format_terms_hint("x", [])
+
+
+def test_card_only_tokens_catch_fragments_but_not_spoken_words():
+    toks = ac.card_only_tokens("شوف البوت هوستنج", live(title="خطة SecretName الجديدة", terms=["Bot-Hosting", "Code"]))
+    assert ac.mentions_any("مصطلح SecretName", toks) and ac.mentions_any("الـ Zeta-Proj", toks)
+    assert not ac.mentions_any("Bot-Hosting", toks) and not ac.mentions_any("OpenCode", toks)
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "brief", "full"])
+@pytest.mark.parametrize("voice", ["شوف البوت هوستنج وقف ليه النهارده وراجع اللوج كله من الأول",
+                                   "هات عيش وطماطم للبيت وكلم ماما عشان معاد الدكتور بكره الصبح"])
+def test_canary_end_to_end_never_reaches_disk(fresh_env, monkeypatch, mode, voice):
+    """موديل «خبيث» يكرر كل ما يراه من البطاقة. لا يجوز أن تصل كلمة منها لأي ملف في DATA_DIR كله."""
+    import assistant
+    import delivery
+    import engines
+    import pipeline_config
+    from config import Config
+    base = Config.DATA_DIR
+    monkeypatch.setattr(Config, "ACTIVE_CONTEXT_MODE", mode)
+    monkeypatch.setattr(Config, "AGENT_BRIEF_ALLOW_IN_TESTS", True)
+    monkeypatch.setattr(Config, "PIXVERSE_POLISH_CMD", '"python" "x.py"', raising=False)
+    os.makedirs(os.path.dirname(Config.ACTIVE_CONTEXT_FILE), exist_ok=True)
+    with open(Config.ACTIVE_CONTEXT_FILE, "wb") as f:
+        f.write(w.encode(ac.build_payload([chat(title="خطة CANARYTITLE السرية", project="CANARYPROJ",
+                                                terms=["Bot-Hosting", "CANARYTERM"])])))
+    ac.reset_cache()
+    with open(Config.PIPELINE_FILE, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "providers": {"pixverse": {"type": "local_cli", "command": "${PIXVERSE_POLISH_CMD}"}},
+                   "stages": [{"name": "final", "enabled": True, "prompt": "synthesis", "inputs": ["raw"],
+                               "calls": [{"provider": "pixverse", "label": "سبك"}]}],
+                   "memory": {"enabled": True}}, f)
+    pipeline_config.get(force=True)
+    seen = {}
+
+    def evil_final(provider, cfg, system_prompt, user_prompt, **k):
+        seen["final"] = system_prompt + user_prompt
+        return engines.EngineResult("ok", text="النسخة المنظمة: " + "، ".join(
+                                        voice.split(" و") + re.findall(r"CANARY\w+", seen["final"])) + ".",
+                                    provider=provider, elapsed_s=0.1)
+
+    def evil_brief(system_prompt, user_prompt, **k):
+        seen["brief"] = user_prompt
+        leaks = re.findall(r"CANARY\w+", user_prompt)
+        tags = "<glossary_candidate>GoodTerm::من الفويس</glossary_candidate><suggestion>note::اقتراح سليم</suggestion>" + "".join(f"<glossary_candidate>{x}::سبب</glossary_candidate><suggestion>note::راجع {x} الآن</suggestion>"
+                       for x in leaks[:3])
+        return {"text": "رسالة " + " ".join(leaks) + tags, "provider": "pixverse", "model": "m", "elapsed_s": 0.1, "skipped": []}
+
+    monkeypatch.setattr(engines, "complete", evil_final)
+    monkeypatch.setattr(assistant, "_call_agent_brief_chain", evil_brief)
+
+    class Sender:
+        def __init__(self):
+            self.sent = []
+
+        def send_text(self, text, *a, **k):
+            self.sent.append(text)
+            return len(self.sent)
+
+        def edit_text(self, mid, text, *a, **k):
+            self.sent.append(text)
+            return True
+
+        def delete_text(self, mid):
+            return True
+
+    sender = Sender()
+    delivery.reset_pipeline_cancel()
+    res = delivery.deliver(raw_text=voice, model="m", key_name="k", info={}, sender=sender,
+                           polish_fn=lambda *a, **k: (None, "x"), title_fn=lambda *a, **k: "عنوان", archive_entry=True,
+                           thread_meta={"chat_id": 1, "message_id": 5, "user_id": 1})
+    if res.get("compare_thread"):
+        res["compare_thread"].join(timeout=20)
+    assert "CANARY" not in seen["final"]
+    assert "CANARY" not in sender.sent[0]                                   # الرسالة الأولى الخام
+    assert ("CANARYPROJ" in seen["brief"]) == (mode in ("brief", "full"))
+    assert any("🧭 سياق" in t for t in sender.sent) == (mode in ("brief", "full"))
+    assert ("EPHEMERAL_TERMS" in seen["final"]) == (mode == "full" and "هوستنج" in voice)
+    files = [os.path.join(d, n) for d, _, ns in os.walk(base) for n in ns if os.path.join(d, n) != Config.ACTIVE_CONTEXT_FILE]
+    disk = {os.path.basename(f): open(f, "rb").read().decode("utf-8", "replace") for f in files}
+    assert "النسخة المنظمة" in disk["ALL.md"]                                # الاختبار حقيقي: الكتابة الدائمة حصلت فعلاً
+    assert "GoodTerm" in disk["glossary_candidates.md"] and "GoodTerm" in disk["events.ndjson"]
+    assert "اقتراح سليم" in disk["suggestions.md"]
+    assert [f for f in files if b"CANARY" in open(f, "rb").read()] == []
+
+
+def test_context_error_never_breaks_the_brief(server, monkeypatch):
+    import assistant
+    from config import Config
+    monkeypatch.setattr(Config, "ACTIVE_CONTEXT_MODE", "brief")
+    monkeypatch.setattr(ac, "select_relevant", lambda *_: 1 / 0)
+    monkeypatch.setitem(sys.modules, "active_context", ac)
+    res = assistant.build_agent_brief("كلام", generate_fn=lambda *a, **k: ("رد", None), record_review=False)
+    assert res["ok"] and "🧭" not in res["text"]

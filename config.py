@@ -344,9 +344,9 @@ class Config:
     MEMORY_INDEX_MAX_LINES = int(os.environ.get("MEMORY_INDEX_MAX_LINES", "300"))
     MEMORY_INDEX_MAX_CHARS = int(os.environ.get("MEMORY_INDEX_MAX_CHARS", "14000"))
     BACKUP_INCLUDE_MEMORY = os.environ.get("BACKUP_INCLUDE_MEMORY", "1") not in ("0", "false", "False", "")
-    # بطاقة السياق الحي من الكمبيوتر (active_context.py): off = معطّلة · shadow = قراءة وقياس بلا حقن في أي رسالة
+    # بطاقة السياق الحي من الكمبيوتر (active_context.py): off = معطّلة · shadow = قياس فقط · brief = حقن بالرسالة التالتة · full = التالتة + مصطلحات التانية
     _acm = os.environ.get("ACTIVE_CONTEXT_MODE", "off").strip().lower()
-    ACTIVE_CONTEXT_MODE = _acm if _acm in ("off", "shadow") else "off"
+    ACTIVE_CONTEXT_MODE = _acm if _acm in ("off", "shadow", "brief", "full") else "off"
     del _acm
     ACTIVE_CONTEXT_FILE = os.path.join(DATA_DIR, "runtime", "active_context.json")   # خارج memory/ وstate/ عمداً (لا ذاكرة ولا نسخ احتياطي)
     ACTIVE_CONTEXT_ACTIVE_MIN = max(1, int(os.environ.get("ACTIVE_CONTEXT_ACTIVE_MIN", "45") or 45))

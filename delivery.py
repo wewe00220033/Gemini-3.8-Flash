@@ -1731,6 +1731,12 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                     speakers_enabled=speakers_enabled,
                 )
                 p_sys = _inject_ctx(p_sys, "synthesis")
+                if getattr(Config, "ACTIVE_CONTEXT_MODE", "off") == "full":
+                    try:
+                        import active_context
+                        p_sys += active_context.format_terms_hint(raw)
+                    except Exception as e:
+                        logger.warning("⚠️ active_context terms: %s", type(e).__name__)
             elif p_type == "polish_multi" or (p_type == "polish" and collected_drafts):
                 p_sys, p_usr = prompts.compose_polish_multi_prompt(
                     raw_text=raw,
