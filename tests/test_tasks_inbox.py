@@ -333,7 +333,7 @@ def _line(i):
 
 def test_pull_reads_all_pages_and_skips_broken_lines(remote):
     assert w.fetch_tasks("d", "K") == []
-    remote["lines"] = [_line(1), "{broken", _line(2), _line(3), ""]
+    remote["lines"] = [_line(1), "{broken", '{"source":"s","ts":1,"pending":["مسودة"]}', '{"source":"s","closed":"not_a_task","ts":1}', _line(2), _line(3), ""]
     assert [x["text"] for x in w.fetch_tasks("d", "K")] == ["مهمة 1", "مهمة 2", "مهمة 3"]
 
 
