@@ -171,3 +171,17 @@ def test_guessed_project_is_shown_only_when_he_says_continue(mem, said, shown):
 def test_model_end_mark_never_reaches_him(mem):
     assert "<|" not in brief("ضيف خانة في زيزو هاب", "الرد كامل.<|end|>")[0]["text"]
     assert "اكتب <|x|> كده" in brief("ضيف خانة في زيزو هاب", "اكتب <|x|> كده في الملف")[0]["text"]
+
+
+def test_switch_is_saved_and_comes_back_after_restart(mem, monkeypatch):
+    import panel
+    import settings
+    saved = {}
+    monkeypatch.setattr(panel, "Config", config.Config)
+    monkeypatch.setattr(settings, "set_value", lambda k, v: saved.__setitem__(k, v))
+    monkeypatch.setattr(settings, "get", lambda k, default=None: saved.get(k, default))
+    panel.apply_setting("memory_cards_mode", "off")
+    assert not mc.enabled() and saved["memory_cards_mode"] == "off"
+    saved["memory_cards_mode"] = "on"
+    panel.apply_persisted_overrides()
+    assert mc.enabled() and panel.validate_setting("memory_cards_mode", "yes")[0] is False
