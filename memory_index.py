@@ -239,7 +239,7 @@ def build_memory_index_text(max_lines: Optional[int] = None, max_chars: Optional
                         txt = " ".join(str(ev.get("text") or "").split())
                         if not txt:
                             continue
-                        d = ev.get("date") or ""
+                        d = (ev.get("extra") or {}).get("voice_date") or ev.get("date") or ""      # تاريخ الفويس نفسه، مش يوم المراجعة
                         eid = ev.get("source_entry_id") or ev.get("event_id") or ""
                         if k in ("explicit_memory", "digest_fact"):
                             explicit_items.append({"date": d, "topic": ev.get("topic") or "notes", "text": txt[:260], "id": ev.get("event_id") or eid})
@@ -864,6 +864,49 @@ _DIGEST_SYSTEM_PROMPT = (
 )
 
 
+# T-69: زيادة على البرومبت، بسويتش MEMORY_FACT_DETAILS_MODE. القواعد اللي فوق زي ما هي
+_DIGEST_DETAILS_RULES = (
+    "\n\nتفاصيل كل معلومة (تلغي شكل facts اللي فوق):\n"
+    '- كل عنصر في `facts` كائن: {"text": "المعلومة", "project": "اسم المشروع", "by": "المالك" أو "شخص تاني" أو "غير واضح", "about": "المعلومة عن مين أو إيه"}.\n'
+    "- `project`: واحد من دول بس، حرفياً: {projects}. لو مش واضح من الكلام نفسه اكتبه فاضي، وممنوع التخمين.\n"
+    "- `by`: مين اللي قال الكلام. لو المدخل مكالمة أو فيديو أو ناس بتتكلم مع بعضها: اللي مش باين إنه المالك يتكتب «شخص تاني» أو «غير واضح». رأي حد تاني مش قرار المالك.\n"
+    "- `glossary_candidates`: اسم أداة أو شخص أو مكان مكتوب غلط أو مش معروف بس. ممنوع الكلام العادي، وممنوع كتابة تانية لاسم معروف (زي 6.3 و6 3).\n"
+    "- `conflict`: لما كلام المالك يناقض كلام قديم ليه بس، ويتكتب فيه القديم والجديد. النصايح وملاحظات الأمان نوعها note."
+)
+_FACT_BY = ("المالك", "شخص تاني", "غير واضح")
+
+
+def _project_names() -> List[str]:
+    try:
+        import memory_cards
+        return [c["name"] for c in memory_cards.projects()]
+    except Exception as e:
+        logger.warning("⚠️ memory_digest: أسماء المشاريع: %s", type(e).__name__)
+        return []
+
+
+def _digest_system_prompt() -> str:
+    if getattr(Config, "MEMORY_FACT_DETAILS_MODE", "off") != "on":
+        return _DIGEST_SYSTEM_PROMPT
+    return _DIGEST_SYSTEM_PROMPT + _DIGEST_DETAILS_RULES.replace("{projects}", "، ".join(_project_names()) or "(مفيش)")
+
+
+def _fact_with_details(item: Any) -> Tuple[str, dict]:
+    """(نص المعلومة، تفاصيلها). النص بيتكتب قدامه المشروع، و«كلام شخص تاني» لو مش المالك، عشان أي حد يقراه يعرف."""
+    if not isinstance(item, dict):
+        return (item, {}) if isinstance(item, str) else ("", {})
+    text = " ".join(str(item.get("text") or "").split())
+    by = str(item.get("by") or "").strip()
+    known = {n.casefold(): n for n in _project_names()}
+    info = {
+        "project": known.get(str(item.get("project") or "").strip().casefold(), ""),
+        "by": by if by in _FACT_BY else "غير واضح",
+        "about": " ".join(str(item.get("about") or "").split())[:80],
+    }
+    tags = [x for x in (info["project"], {"شخص تاني": "كلام شخص تاني", "غير واضح": "المتكلم مش واضح"}.get(info["by"], "")) if x]
+    return (f"[{' · '.join(tags)}] {text}" if tags and text else text), info
+
+
 _ALLOWED_SUGGESTION_KINDS = ("prompt", "conflict", "note")
 _TEMP_FACT_RE = re.compile(
     r"(?:\[\s*[؟?]\s*\]|"
@@ -945,14 +988,18 @@ def parse_digest_json(text: str) -> Tuple[Optional[dict], Optional[str]]:
 
     # حارس حتمي: الحقائق الدائمة فقط في facts، والمؤقت أو [؟] يُنقل بدون حذف إلى suggestions
     norm_facts: List[str] = []
+    fact_details: Dict[str, dict] = {}
     for x in facts_raw[:15]:
-        if not isinstance(x, str) or not x.strip():
+        x, info = _fact_with_details(x)
+        if not x.strip():
             continue
         f_clean = " ".join(x.split())[:300]
         if _is_temporary_or_uncertain_fact(f_clean):
             norm_sg.append({"kind": "note", "text": f"[مؤقت/غير مؤكد] {f_clean}"[:300]})
         else:
             norm_facts.append(f_clean)
+            if info:
+                fact_details[f_clean] = info
 
     raw_topic = str(obj.get("topic") or "notes").strip().lower()
     allowed_topics = tuple(getattr(memory, "DEFAULT_TOPICS", ("coding", "family", "friends", "education", "religion", "notes")))
@@ -962,6 +1009,7 @@ def parse_digest_json(text: str) -> Tuple[Optional[dict], Optional[str]]:
         "summary": summary[:400],
         "topic": topic,
         "facts": norm_facts,
+        "fact_details": fact_details,
         "glossary_candidates": norm_gl,
         "suggestions": norm_sg[:15],
         "reason": reason[:200],
@@ -1285,6 +1333,7 @@ def _process_entry_with_pixverse(
 
     caller = pixverse_fn or _default_pixverse_digest_caller
     models = _pick_digest_models()
+    details_on = getattr(Config, "MEMORY_FACT_DETAILS_MODE", "off") == "on"
     user_payload = (
         f"معرّف المدخل: {entry_id}\n"
         f"التاريخ: {date_s}\n"
@@ -1302,7 +1351,7 @@ def _process_entry_with_pixverse(
         nxt = "تبديل للموديل التالي" if attempts < len(models) else "بلا موديل بديل"
         t0 = time.monotonic()
         try:
-            raw_out, confirmed_model, reported_elapsed, err = caller(model, _DIGEST_SYSTEM_PROMPT, user_payload)
+            raw_out, confirmed_model, reported_elapsed, err = caller(model, _digest_system_prompt(), user_payload)
         except Exception as e:
             raw_out, confirmed_model, reported_elapsed, err = None, model, time.monotonic() - t0, f"{type(e).__name__}: {e}"
         el = float(reported_elapsed or (time.monotonic() - t0))
@@ -1403,7 +1452,7 @@ def _process_entry_with_pixverse(
                 source_entry_id=entry_id,
                 status="active",
                 topic=topic,
-                extra={"model": eff_model, "source_path": source_path},
+                extra={"model": eff_model, "source_path": source_path, **({"voice_date": date_s, **parsed["fact_details"].get(fact, {})} if details_on else {})},
             )
             if not ev_f.get("duplicate"):
                 facts_written += 1

@@ -53,6 +53,7 @@ SET_WHITELIST = {
     "transcribe_tier_wait":      ("int", (0, 120), "انتظار الفئة الأعلى (ث)"),
     "pixverse_model":           ("choice", Config.PIXVERSE_CHAT_MODELS, "موديل PixVerse"),
     "agent_brief_enabled":      ("bool", None, "الرسالة التالتة للوكيل"),
+    "tasks_answer_enabled":     ("bool", None, "الرد على «عندي إيه مفتوح؟»"),
     "agent_brief_max_chars":    ("int", (500, 12000), "سقف الرسالة التالتة"),
     "agent_brief_pixverse_timeout": ("int", (30, 300), "مهلة PixVerse للرسالة التالتة (ث)"),
     "memory_digest_interval":   ("int", (5, 360), "أقل فاصل لتنظيم الذاكرة (د)"),
@@ -66,6 +67,7 @@ SET_WHITELIST = {
     "active_context_mode":      ("choice", ("off", "shadow", "brief", "full"), "بطاقة السياق الحي"),
     "memory_cards_mode":        ("choice", ("off", "on"), "بطاقات الذاكرة"),
     "brief_file_names":         ("choice", ("spoken", "all", "off"), "أسماء الملفات في الرسالة التالتة"),
+    "memory_fact_details_mode": ("choice", ("off", "on"), "تفاصيل كل معلومة في المراجعة"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -103,6 +105,8 @@ SET_CONFIG_ATTR = {
     "active_context_mode": "ACTIVE_CONTEXT_MODE",
     "memory_cards_mode": "MEMORY_CARDS_MODE",
     "brief_file_names": "BRIEF_FILE_NAMES",
+    "tasks_answer_enabled": "TASKS_ANSWER_ENABLED",
+    "memory_fact_details_mode": "MEMORY_FACT_DETAILS_MODE",
 }
 
 

@@ -16,6 +16,7 @@ import re
 import os
 import threading
 import requests
+import tasks_answer
 import tasks_inbox
 import tg_format
 from config import Config
@@ -1793,13 +1794,22 @@ def _capture_text_task(token, chat_id, msg, msg_text):
     return True
 
 
+def _answer_tasks_question(token, chat_id, msg, msg_text):
+    """«عندي إيه مفتوح؟» كتابةً: الرد فوري ومن غير موديل."""
+    want = "" if msg.get("forward_origin") or msg.get("forward_date") else tasks_answer.asked(msg_text)
+    if want:
+        import assistant
+        assistant._send_smart_html(make_sender(token, chat_id), tasks_answer.reply(want), msg.get("message_id"))      # بيقسّم الطويل
+    return bool(want)
+
+
 def handle_text(token, chat_id, msg, msg_text):
     audit.set_actor("telegram")   # 09 §2: كل تغيير إداري من هذا الخيط يُنسب لتليجرام
     # 0) حالة إدخال جارية (11 §3)؟ تستهلك النص (إلا الأوامر). المنتهية → «انتهت المهلة» مرة واحدة
     if handle_fsm_text(token, chat_id, msg, msg_text):
         return
     # 0a) «سجل مهمة: ...» كتابةً — قبل وضع المحادثة حتى لا يبتلعها. المحوّل ونص فيه مفتاح لا يُلتقطان
-    if _capture_text_task(token, chat_id, msg, msg_text):
+    if _capture_text_task(token, chat_id, msg, msg_text) or _answer_tasks_question(token, chat_id, msg, msg_text):
         return
     # 0b) وضع /chat (12 §1): النص غير الأمري = سؤال متابعة؛ المهلة المنقضية → إشعار واحد
     if handle_chat_text(token, chat_id, msg, msg_text):

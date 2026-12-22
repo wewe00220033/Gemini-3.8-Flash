@@ -29,6 +29,7 @@ import glossary as glossary_mod
 import sessions
 import logkit
 import guards
+import tasks_answer
 import tasks_inbox
 import tg_format
 
@@ -1384,8 +1385,17 @@ def _sync_autothread_result(
             logger.warning("⚠️ send_agent_brief error: %s", e)
     _settle_tasks(raw_text, result, sender, reply_anchor)      # الرسالة التالتة متوقفة أو فشلت ➔ الاحتياطي
 
+    about_tasks = tasks_answer.asked(raw_text) if sender is not None else ""
+    if about_tasks:                                            # «عندي إيه مفتوح؟» بالصوت: الرد من ملخص المهام، بدل الموديل
+        try:
+            import assistant
+            assistant._send_smart_html(sender, tasks_answer.reply(about_tasks), reply_anchor)
+        except Exception as e:
+            logger.warning("⚠️ tasks_answer: %s", e)
+
     if (
-        getattr(Config, "SMART_PARTNER_ENABLED", True)
+        not about_tasks
+        and getattr(Config, "SMART_PARTNER_ENABLED", True)
         and chat_id is not None
         and sender is not None
         and (intent in ("ask_bot", "memory_update") or (thread_res and int(thread_res.get("count") or 0) >= 2))

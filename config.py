@@ -350,6 +350,8 @@ class Config:
     ACTIVE_CONTEXT_MODE = _acm if _acm in ("off", "shadow", "brief", "full") else "off"
     del _acm
     ACTIVE_CONTEXT_FILE = os.path.join(DATA_DIR, "runtime", "active_context.json")   # خارج memory/ وstate/ عمداً (لا ذاكرة ولا نسخ احتياطي)
+    ZIZO_HUB_STATE_FILE = os.path.join(DATA_DIR, "runtime", "zizo_hub_state.json")   # ملخص المهام المرفوع من الكمبيوتر (قراءة فقط)
+    TASKS_ANSWER_ENABLED = os.environ.get("TASKS_ANSWER_ENABLED", "1").strip().lower() not in ("0", "false", "off")   # «عندي إيه مفتوح؟»
     ACTIVE_CONTEXT_ACTIVE_MIN = max(1, int(os.environ.get("ACTIVE_CONTEXT_ACTIVE_MIN", "45") or 45))
     ACTIVE_CONTEXT_WARM_MIN = max(1, int(os.environ.get("ACTIVE_CONTEXT_WARM_MIN", "360") or 360))
     SHORT_VOICE_WORDS = int(os.environ.get("SHORT_VOICE_WORDS", "45"))
@@ -481,6 +483,8 @@ class Config:
     _bfn = os.environ.get("BRIEF_FILE_NAMES", "spoken").strip().lower()
     BRIEF_FILE_NAMES = _bfn if _bfn in ("spoken", "all", "off") else "spoken"
     del _bfn
+    # مراجعة الذاكرة تكتب مع كل معلومة: المشروع، ومين قالها، وعن مين (T-69). off = زي ما كانت
+    MEMORY_FACT_DETAILS_MODE = "on" if os.environ.get("MEMORY_FACT_DETAILS_MODE", "off").strip().lower() == "on" else "off"
     WEB_SEARCH_IN_CHAT = os.environ.get("WEB_SEARCH_IN_CHAT", "1") not in ("0", "false", "False", "")
 
     # لو كل الموديلات وقعت في نفس اللحظة: جولات إضافية محدودة مع انتظار ذكي (min(أقرب فتح, الميزانية))
