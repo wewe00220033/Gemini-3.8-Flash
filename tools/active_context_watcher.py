@@ -9,6 +9,8 @@ tools/active_context_watcher.py — يبني «بطاقة السياق الحي�
 - المصدر: قاعدة ملخصات Antigravity بوضع القراءة فقط (mode=ro). لا يخرج منها نص محادثة:
   العنوان واسم المشروع والمصطلحات الإنجليزية المتكررة فقط، وكلها تمر على active_context.scrub_field.
 - مع --push أيضاً: يسحب مهام «سجل مهمة: ...» من البوت كل 5 دقائق إلى ملف مهام مقروء (إلحاق فقط، ولا يمسح شيئاً على السيرفر).
+- مع --push أيضاً: يرفع ملخصاً للقراءة فقط من مهام Zizo Hub (tools/zizo_hub_state.py) لو اتغيّرت، ومرة كل 5 دقائق على الأكثر.
+  فشله لا يوقف البطاقة ولا سحب المهام. الإيقاف: --hub-tasks ""
 - «النشاط» = آخر رسالة كتبها المالك (last_user_input_time)، لا آخر حركة للوكيل: فلا تُبقي مهمة خلفية الشات حياً.
 
     python tools/active_context_watcher.py --once --show     # لقطة واحدة وعرضها
@@ -34,6 +36,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 import active_context as ac  # noqa: E402
+import zizo_hub_state as zhs  # noqa: E402  (بجانب هذا الملف)
 
 DEFAULT_DB = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity", "conversation_summaries.db")
 DEFAULT_OUT = os.path.join(ROOT, "runtime", "active_context.json")
@@ -43,6 +46,10 @@ REMOTE_PATH = "/runtime/active_context.json"
 REMOTE_TASKS = "/memory/tasks.ndjson"
 HUB_DIR = os.path.join(os.path.dirname(ROOT), "Zizo_Hub")
 DEFAULT_TASKS = os.path.join(HUB_DIR if os.path.isdir(HUB_DIR) else os.path.join(ROOT, "runtime"), "مهام_الفويس.md")
+DEFAULT_HUB_TASKS = os.path.join(HUB_DIR, "tasks.json")
+DEFAULT_HUB_PUSHED = os.path.join(ROOT, "runtime", "zizo_hub_state.pushed.json")   # آخر نسخة أكّد السيرفر استلامها
+REMOTE_HUB = "/runtime/zizo_hub_state.json"
+HUB_EVERY_S = 300              # أقل فاصل بين محاولتين لرفع ملخص المهام، مهما كثرت التعديلات
 TASKS_EVERY_S = 300
 TASKS_PAGE = 400
 CRED_TARGET = "BotHosting-ActiveContext"
@@ -197,11 +204,11 @@ def read_api_key(target=CRED_TARGET):
         return None
 
 
-def push(data, deployment, api_key, opener=None):
-    """يرفع البطاقة ويتأكد من عدد البايتات المحفوظة. يرفع PushStop أو PushRetry، ولا يضع المفتاح في أي رسالة."""
+def push(data, deployment, api_key, opener=None, path=REMOTE_PATH):
+    """يرفع الملف (البطاقة افتراضياً) ويتأكد من عدد البايتات المحفوظة. يرفع PushStop أو PushRetry، ولا يضع المفتاح في أي رسالة."""
     req = urllib.request.Request(
         API_BASE + urllib.parse.quote(deployment, safe="") + "/files/content", method="POST",
-        data=json.dumps({"path": REMOTE_PATH, "content": data.decode("utf-8"), "mode": "overwrite"}).encode("utf-8"),
+        data=json.dumps({"path": path, "content": data.decode("utf-8"), "mode": "overwrite"}).encode("utf-8"),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
                  "User-Agent": "active-context-watcher"})
     opener = opener or urllib.request.build_opener(_NoRedirect())
@@ -321,6 +328,54 @@ def run_once(db_path, out_path, now=None, send=None):
     return payload, write_atomic(out_path, data)
 
 
+class HubUploader:
+    """
+    يرفع ملخص مهام Zizo Hub: عند تغيّر البصمة فقط، وبفاصل HUB_EVERY_S على الأقل بعد آخر محاولة (ناجحة أو فاشلة).
+    ملف out_path = آخر نسخة استلمها السيرفر، ووقته يحفظ الفاصل حتى لو أُعيد تشغيل الـ watcher.
+    """
+
+    def __init__(self, tasks_path, out_path, send):
+        self.tasks_path, self.out_path, self.send = tasks_path, out_path, send
+        self.next_at, self.fails, self.off = 0.0, 0, not tasks_path
+
+    def _last(self):
+        try:
+            at = os.stat(self.out_path).st_mtime
+            with open(self.out_path, encoding="utf-8") as f:
+                return at, json.load(f).get("sha256")
+        except FileNotFoundError:
+            return 0.0, None
+        except (ValueError, AttributeError):                 # نسخة محلية تالفة: نرفع من جديد، والفاصل محفوظ
+            return at, None
+
+    def step(self, now=None):
+        """يعيد عدد البايتات المرفوعة، أو 0 لو لا جديد أو لم يحن الوقت. يرفع PushStop أو PushRetry أو OSError أو ValueError."""
+        now = time.time() if now is None else now
+        if self.off or now < self.next_at:
+            return 0
+        at, seen = self._last()
+        if 0 <= now - at < HUB_EVERY_S:
+            return 0
+        with open(self.tasks_path, encoding="utf-8-sig") as f:
+            payload = zhs.build(json.load(f), time.strftime("%Y-%m-%d %H:%M", time.localtime(now)))
+        if payload["sha256"] == seen:
+            return 0
+        data = zhs.encode(payload)
+        zhs.check(data)
+        self.next_at = now + HUB_EVERY_S
+        try:
+            self.send(data)
+        except PushStop:
+            self.off = True                                  # رفض نهائي لهذا الملف وحده؛ البطاقة تكمل
+            raise
+        except PushRetry as e:
+            self.fails += 1
+            self.next_at = now + max(HUB_EVERY_S, retry_delay(self.fails, e.retry_after))
+            raise
+        self.fails = 0
+        return write_atomic(self.out_path, data)
+
+
 def _single_instance(path):
     """قفل ملف يتحرر تلقائياً بموت العملية. None = نسخة أخرى تعمل."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -349,6 +404,8 @@ def main(argv=None):
     ap.add_argument("--push", action="store_true", help="ارفع البطاقة للبوت (المفتاح من Credential Manager)")
     ap.add_argument("--deployment", default="", help="معرّف الاستضافة، مطلوب مع --push")
     ap.add_argument("--tasks-out", default=DEFAULT_TASKS, help="ملف المهام المسحوبة من البوت (مع --push)")
+    ap.add_argument("--hub-tasks", default=DEFAULT_HUB_TASKS, help="ملف مهام Zizo Hub للقراءة فقط (مع --push). فارغ = لا يُرفع")
+    ap.add_argument("--hub-out", default=DEFAULT_HUB_PUSHED, help="آخر ملخص مهام أكّد السيرفر استلامه")
     args = ap.parse_args(argv)
     if args.push and not args.deployment:
         ap.error("--push يحتاج --deployment")
@@ -365,7 +422,7 @@ def main(argv=None):
     if lock is None:
         print("نسخة أخرى من الـ watcher شغالة بالفعل.")
         return 1
-    send, fails, tasks_at = None, 0, 0.0
+    send, hub, fails, tasks_at = None, None, 0, 0.0
     try:
         if args.push:
             api_key = read_api_key()
@@ -374,6 +431,8 @@ def main(argv=None):
                       f"  cmdkey /generic:{CRED_TARGET} /user:api /pass")
                 return 3
             send = lambda data: push(data, args.deployment, api_key)  # noqa: E731
+            hub = HubUploader(args.hub_tasks, args.hub_out,
+                              lambda data: push(data, args.deployment, api_key, path=REMOTE_HUB))
         while True:
             wait = max(10.0, args.interval)
             try:
@@ -404,6 +463,18 @@ def main(argv=None):
                         print(f"[{time.strftime('%H:%M:%S')}] وصلت {n} مهمة جديدة من البوت", flush=True)
                 except (PushRetry, OSError, ValueError) as e:
                     print(f"[{time.strftime('%H:%M:%S')}] سحب المهام متعذر مؤقتاً ({str(e) or type(e).__name__})", flush=True)
+            if hub and not fails:                             # السيرفر طلب انتظاراً؟ لا نزيد عليه طلباً آخر
+                try:
+                    size = hub.step()
+                    if size:
+                        print(f"[{time.strftime('%H:%M:%S')}] رُفع ملخص مهام Zizo Hub: {size} بايت", flush=True)
+                except FileNotFoundError:
+                    pass                                      # Zizo Hub غير مثبت على هذا الجهاز
+                except PushStop as e:
+                    print(f"[{time.strftime('%H:%M:%S')}] رفع ملخص المهام توقف: السيرفر رفضه ({e}). البطاقة مستمرة.", flush=True)
+                except Exception as e:                        # ملحق: أي عطل فيه لا يوقف البطاقة ولا سحب المهام
+                    why = str(e) if isinstance(e, PushRetry) else type(e).__name__
+                    print(f"[{time.strftime('%H:%M:%S')}] رفع ملخص المهام متعذر مؤقتاً ({why})", flush=True)
             if args.once:
                 return 0
             time.sleep(wait)
