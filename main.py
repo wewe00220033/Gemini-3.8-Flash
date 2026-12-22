@@ -767,7 +767,7 @@ def main():
         rt.start_model_watcher()
         try:
             _dg_lbl = _digest_interval_label()
-            _dg_models = ", ".join(getattr(Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2")))
+            _dg_models = ", ".join(getattr(Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra",)))
             _dg_mode = getattr(Config, "MEMORY_DIGEST_MODEL_MODE", "order")
             _dg_to = int(getattr(Config, "MEMORY_DIGEST_TIMEOUT_SEC", 180.0) or 180)
             _dg_pv = "مفعّل" if getattr(Config, "PIXVERSE_POLISH_CMD", "") else "غير مهيأ"

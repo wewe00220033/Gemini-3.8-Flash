@@ -780,13 +780,13 @@ def _append_digest_log(rec: dict) -> bool:
 
 def _pick_digest_models() -> List[str]:
     """يختار قائمة موديلات PixVerse لمعالج الذاكرة فقط (order أو random مع تجربة البديل عند الرفض)."""
-    raw = getattr(Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))
+    raw = getattr(Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra",))
     if isinstance(raw, str):
         models = [m.strip() for m in raw.split(",") if m.strip()]
     else:
         models = [str(m).strip() for m in raw if str(m).strip()]
     if not models:
-        models = ["gpt-6.3-astra", "claude-fable-5-2"]
+        models = ["gpt-6.3-astra"]
     mode = str(getattr(Config, "MEMORY_DIGEST_MODEL_MODE", "order") or "order").strip().lower()
     if mode == "random" and len(models) > 1:
         shuffled = list(models)
@@ -1251,6 +1251,7 @@ def _process_entry_with_pixverse(
     all_refused = True
     for model in models:
         attempts += 1
+        nxt = "تبديل للموديل التالي" if attempts < len(models) else "بلا موديل بديل"
         t0 = time.monotonic()
         try:
             raw_out, confirmed_model, reported_elapsed, err = caller(model, _DIGEST_SYSTEM_PROMPT, user_payload)
@@ -1280,7 +1281,7 @@ def _process_entry_with_pixverse(
                 content_blocked = True
                 logger.info("🛡️ memory_digest: [%s] · %s · %.1fث · رفض محتوى PixVerse (500063) — فهرسة بحثية وتخطي بلا تكرار", entry_id[:12], eff_model, el)
                 break
-            logger.info("⚠️ memory_digest: [%s] · %s · %.1fث · error=%s — تبديل للموديل التالي", entry_id[:12], eff_model, el, last_err[:60])
+            logger.info("⚠️ memory_digest: [%s] · %s · %.1fث · error=%s — %s", entry_id[:12], eff_model, el, last_err[:60], nxt)
             continue
 
         if guards.is_refusal_text(raw_out):
@@ -1295,7 +1296,7 @@ def _process_entry_with_pixverse(
                 "reason": "كشف رفض فلتر أمان — إعادة بموديل بديل",
                 "written_to": [],
             })
-            logger.info("🛡️ memory_digest: [%s] · %s · %.1fث · refusal — تبديل للموديل التالي", entry_id[:12], eff_model, el)
+            logger.info("🛡️ memory_digest: [%s] · %s · %.1fث · refusal — %s", entry_id[:12], eff_model, el, nxt)
             continue
 
         all_refused = False
@@ -1313,7 +1314,7 @@ def _process_entry_with_pixverse(
                 "error": last_err,
                 "written_to": [],
             })
-            logger.info("⚠️ memory_digest: [%s] · %s · %.1fث · invalid_output=%s — تبديل للموديل التالي", entry_id[:12], eff_model, el, last_err)
+            logger.info("⚠️ memory_digest: [%s] · %s · %.1fث · invalid_output=%s — %s", entry_id[:12], eff_model, el, last_err, nxt)
             continue
 
         # نجاح التحقق! الالتزام بالمدخل الأساسي أولاً (commit_entry) قبل كتابة الحقائق/المرشحات لمنع الآثار الجزئية

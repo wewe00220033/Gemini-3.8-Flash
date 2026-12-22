@@ -328,9 +328,10 @@ class Config:
     MEMORY_HANDOFF_WARN_FROM = max(0, int(os.environ.get("MEMORY_HANDOFF_WARN_FROM", "50") or 50))
     MEMORY_HANDOFF_WARN_STEP = max(1, int(os.environ.get("MEMORY_HANDOFF_WARN_STEP", "5") or 5))
     MEMORY_HANDOFF_TARGET_MODEL = os.environ.get("MEMORY_HANDOFF_TARGET_MODEL", "claude-fable-5-2").strip() or "claude-fable-5-2"
+    # Astra فقط: قرار المالك يمنع أي تحويل تلقائي إلى Fable (02_القرارات §21). عند الخطأ يُعاد المدخل في الدورة التالية
     MEMORY_DIGEST_MODELS = tuple(
         m.strip()
-        for m in os.environ.get("MEMORY_DIGEST_MODELS", "gpt-6.3-astra,claude-fable-5-2").split(",")
+        for m in os.environ.get("MEMORY_DIGEST_MODELS", "gpt-6.3-astra").split(",")
         if m.strip()
     )
     _mdm = os.environ.get("MEMORY_DIGEST_MODEL_MODE", "order").strip().lower()

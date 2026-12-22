@@ -724,6 +724,26 @@ def test_agent_brief_clean_copy_strips_headings_and_replace_mode_order(tmp_path,
     assert brief_calls == ["e_ask_brief"]
 
 
+def test_digest_never_switches_to_fable_by_default(tmp_path, monkeypatch):
+    """قرار المالك §21: طابور مشغول ➔ المدخل ينتظر Astra في الدورة التالية، ولا يذهب إلى Fable."""
+    _bind_mem_paths(monkeypatch, tmp_path)
+    assert config.Config.MEMORY_DIGEST_MODELS == ("gpt-6.3-astra",)
+    archive.append("راجع نشر البوت على الاستضافة بكرة الصبح", model="gemini-helium", entry_id="busy_e1")
+    called = []
+
+    def _busy_then_ok(model, sys_p, usr_p):
+        called.append(model)
+        if len(called) == 1:
+            return None, model, 45.0, "طابور 'pixverse' مشغول (تجاوز انتظار القفل 45ث)"
+        return json.dumps({"status": "ok", "summary": "نشر البوت", "topic": "notes", "facts": ["نشر البوت بكرة"]},
+                          ensure_ascii=False), model, 5.0, None
+
+    r1 = memory_index.digest_new_entries(pixverse_fn=_busy_then_ok)
+    assert r1["processed"] == 0 and r1["failed"] == 1 and called == ["gpt-6.3-astra"]
+    r2 = memory_index.digest_new_entries(pixverse_fn=_busy_then_ok)
+    assert r2["processed"] == 1 and called == ["gpt-6.3-astra"] * 2
+
+
 def test_pixverse_only_digest_rotation_noop_and_retry_proof(tmp_path, monkeypatch):
     mem_dir, _ = _bind_mem_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(config.Config, "MEMORY_DIGEST_MODELS", ("gpt-6.3-astra", "claude-fable-5-2"))

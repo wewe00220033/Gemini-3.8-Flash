@@ -95,9 +95,12 @@ def test_bundled_glossary_json_has_141_entries_and_guest_vs_gist(tmp_path):
     assert "DuckDuckGo" in m_out and "Claude Haiku" in m_out and "GPT-6 Luna" in m_out
     assert "Kimi K3" in m_out and "LiteLLM Proxy" in m_out and "Reload" in m_out
     # g_169: كل النطق الذي ظهر فعلاً في تفريغ فويسات المالك (2026-12-22)
-    for heard in ("ريسيو بريست", "بريسيو ريسيت", "ريشيو ريسيت"):
+    for heard in ("ريسيو بريست", "ريشيو ريسيت", "ratio preset", "Ratio Reset", "ريشيو بريست", "راشيو بريست",
+                  "ريسيو ريسيت", "ريسيو ريست", "ريشيو ريست", "ريسيو فيرست", "ريشو فيرست"):
         r_out, _ = g.apply(f"ابحث الأول {heard} قبل ما نبني", target="polished", count_hits=False)
         assert r_out == "ابحث الأول Reuse-First قبل ما نبني"
+    # «بريسيو ريسيت» = الباء + «ريسيو ريسيت» منذ إضافة الصيغة الثانية
+    assert g.apply("اشتغل بريسيو ريسيت", target="polished", count_hits=False)[0] == "اشتغل بـ Reuse-First"
     hulk_out, _ = g.apply("شفت فيلم هالك الأخضر", target="polished", count_hits=False)
     assert "Claude Haiku" not in hulk_out
     duck_person_out, _ = g.apply("رايح أسلم على بطة", target="polished", count_hits=False)
