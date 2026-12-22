@@ -184,3 +184,10 @@ def load(now=None):
             item["title"] = item["project"] = ""
         out.append(item)
     return sorted(out, key=lambda c: c["age_s"])
+
+
+def shadow_summary(text):
+    """سطر قياس لوضع shadow: درجة كل شات وعمره وعدد مصطلحاته الواردة في الفويس — بلا أي نص أو اسم."""
+    low = str(text or "").casefold()
+    parts = [f"{c['tier']}/{c['age_s']}s/terms={sum(t.casefold() in low for t in c['terms'])}" for c in load()]
+    return " · ".join(parts) or "empty"

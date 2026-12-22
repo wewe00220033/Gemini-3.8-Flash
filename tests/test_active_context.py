@@ -5,7 +5,9 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
@@ -176,3 +178,137 @@ def test_default_is_off_and_panel_can_switch_it():
     assert 'os.environ.get("ACTIVE_CONTEXT_MODE", "off")' in src
     assert panel.SET_CONFIG_ATTR["active_context_mode"] == "ACTIVE_CONTEXT_MODE"
     assert panel.SET_WHITELIST["active_context_mode"][1] == ("off", "shadow")
+
+
+# ---------- T5: الرفع وقياس shadow ----------
+@pytest.fixture
+def api(monkeypatch):
+    """سيرفر HTTP محلي حقيقي يرد بما نحدده ويسجّل ما وصله."""
+    seen, plan = [], []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.path, self.headers["Authorization"], body))
+            code, headers, reply = plan.pop(0) if plan else (200, {}, None)
+            if reply is None:
+                reply = {"ok": True, "bytes": len(body["content"].encode("utf-8"))}
+            raw = json.dumps(reply).encode()
+            self.send_response(code)
+            for k, v in headers.items():
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr(w, "API_BASE", f"http://127.0.0.1:{srv.server_port}/d/")
+    api.base = f"http://127.0.0.1:{srv.server_port}"
+    yield seen, plan
+    srv.shutdown()
+    srv.server_close()
+
+
+DATA = w.encode(ac.build_payload([chat()]))
+
+
+def test_push_sends_documented_request(api):
+    seen, _ = api
+    w.push(DATA, "dep/1", "KEY")
+    path, auth, body = seen[0]
+    assert (path, auth) == ("/d/dep%2F1/files/content", "Bearer KEY")
+    assert body == {"path": "/runtime/active_context.json", "content": DATA.decode("utf-8"), "mode": "overwrite"}
+    assert ac.parse_payload(body["content"].encode("utf-8"))
+
+
+@pytest.mark.parametrize("code", [301, 302, 307, 400, 401, 403, 404])
+def test_push_stops_on_permanent_refusal_and_never_follows_redirects(api, code):
+    seen, plan = api
+    plan.append((code, {"Location": "/elsewhere"}, {}))
+    with pytest.raises(w.PushStop) as e:
+        w.push(DATA, "d", "TOPKEY")
+    assert len(seen) == 1 and "TOPKEY" not in str(e.value)
+
+
+@pytest.mark.parametrize("reply,after", [
+    ((429, {"Retry-After": "42"}, {}), 42), ((503, {}, {}), None),
+    ((200, {}, {"ok": True, "bytes": 1}), None), ((200, {}, {"ok": False}), None), ((200, {}, []), None),
+])
+def test_push_temporary_failures_are_retryable(api, reply, after):
+    api[1].append(reply)
+    with pytest.raises(w.PushRetry) as e:
+        w.push(DATA, "d", "K")
+    assert e.value.retry_after == after
+
+
+def test_retry_delay_honours_server_then_backs_off_to_cap():
+    assert 42 <= w.retry_delay(9, 42) <= 47
+    assert 60 <= w.retry_delay(1) <= 65 and 240 <= w.retry_delay(3) <= 245
+    assert w.BACKOFF_MAX_S <= w.retry_delay(50) <= w.BACKOFF_MAX_S + 5
+
+
+def test_failed_push_is_retried_with_a_fresh_card(tmp_path):
+    db, out = str(tmp_path / "s.db"), str(tmp_path / "r" / "p.json")
+    _make_db(db, [("a", "A", T0 - 60, "")])
+    sent = []
+
+    def down(_):
+        raise w.PushRetry("down")
+    with pytest.raises(w.PushRetry):
+        w.run_once(db, out, now=T0, send=down)
+    assert not os.path.exists(out)
+    assert w.run_once(db, out, now=T0 + 300, send=sent.append)[1] > 0
+    assert ac.parse_payload(sent[0])["chats"][0]["idle_s"] in (359, 360)
+
+
+def test_main_without_key_or_with_revoked_key_exits(tmp_path, monkeypatch, capsys):
+    db = str(tmp_path / "s.db")
+    _make_db(db, [("a", "A", w.time.time() - 60, "")])
+    args = ["--db", db, "--out", str(tmp_path / "r" / "p.json"), "--push", "--deployment", "d"]
+    monkeypatch.setattr(w, "read_api_key", lambda: None)
+    assert w.main(args) == 3
+
+    def refuse(*a):
+        raise w.PushStop("HTTP 401")
+    monkeypatch.setattr(w, "read_api_key", lambda: "TOPKEY")
+    monkeypatch.setattr(w, "push", refuse)
+    assert w.main(args) == 3                      # بلا --once: لا يدور في حلقة
+    assert "TOPKEY" not in capsys.readouterr().out
+
+
+def test_shadow_logs_numbers_only_and_leaves_brief_untouched(server, monkeypatch, caplog):
+    import assistant
+    from config import Config
+    prompts = []
+
+    def gen(*a, **k):
+        prompts.append(repr((a, k)))
+        return "الرسالة", None
+    text = "شوف bot-hosting النهارده"
+    server([chat(title="CANARYTITLE", project="CANARYPROJ", terms=["Bot-Hosting", "CANARYTERM"])], at=w.time.time())
+    out = {}
+    for mode in ("off", "shadow"):
+        monkeypatch.setattr(Config, "ACTIVE_CONTEXT_MODE", mode)
+        caplog.clear()
+        with caplog.at_level("INFO"):
+            out[mode] = assistant.build_agent_brief(text, generate_fn=gen, record_review=False)["text"]
+        lines = [r.getMessage() for r in caplog.records if "[ACTIVE_CONTEXT]" in r.getMessage()]
+        assert len(lines) == (mode == "shadow")
+    assert re.search(r"shadow · active/\d+s/terms=1$", lines[0])
+    assert out["off"] == out["shadow"] == "الرسالة" and prompts[0] == prompts[1]
+    assert "CANARY" not in "".join(prompts) + "".join(lines) + out["shadow"]
+
+
+def test_shadow_failure_never_breaks_the_brief(server, monkeypatch):
+    import assistant
+
+    def boom(_):
+        raise RuntimeError("x")
+    monkeypatch.setattr(ac, "shadow_summary", boom)
+    monkeypatch.setitem(sys.modules, "active_context", ac)
+    assert assistant.build_agent_brief("كلام", generate_fn=lambda *a, **k: ("رد", None), record_review=False)["ok"]

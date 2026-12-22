@@ -342,22 +342,22 @@ def test_major7_corrupt_keys_json_quarantined_and_legacy_groups_upgraded_to_hash
 
 
 def test_major9_jobs_load_state_cache_and_main_runtime_has_no_dead_pool(monkeypatch):
-    import store
     import main as main_mod
 
     jobs._invalidate_cache()
     jobs.record("j_cache_1", "received", file_id="F1", file_unique_id="U1")
     read_calls = {"n": 0}
-    orig_read = store.read_json_lines
+    orig_read = jobs._iter_json_lines_with_offset
 
     def counted_read(path, on_bad_line=None):
         read_calls["n"] += 1
         return orig_read(path, on_bad_line=on_bad_line)
 
-    monkeypatch.setattr(store, "read_json_lines", counted_read)
-    s1 = jobs.load_state()
-    s2 = jobs.load_state()
-    s3 = jobs.load_state()
+    # منذ جولة 13: الكاش لبيانات load_state_meta الخفيفة فقط، وload_state الكاملة تقرأ من القرص عمداً (توفير الرام)
+    monkeypatch.setattr(jobs, "_iter_json_lines_with_offset", counted_read)
+    s1 = jobs.load_state_meta()
+    s2 = jobs.load_state_meta()
+    s3 = jobs.load_state_meta()
     assert read_calls["n"] == 1
     assert "j_cache_1" in s1 and s2["j_cache_1"]["state"] == "received"
     s1["j_cache_1"]["events"].append("MUTATED")

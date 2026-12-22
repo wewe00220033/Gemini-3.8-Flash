@@ -779,6 +779,14 @@ def build_agent_brief(
 
     cap = int(getattr(Config, "AGENT_BRIEF_MAX_CHARS", 3500) or 3500)
 
+    # بطاقة السياق الحي — قياس فقط: لا يدخل منها شيء في البرومبت أو الرسالة أو الذاكرة
+    if getattr(Config, "ACTIVE_CONTEXT_MODE", "off") == "shadow":
+        try:
+            import active_context
+            logger.info("🧷 [ACTIVE_CONTEXT] shadow · %s", active_context.shadow_summary(src_text))
+        except Exception as e:
+            logger.warning("⚠️ active_context shadow: %s", type(e).__name__)
+
     # جمع الذاكرة كاملةً بلا أي فلترة شخصية/عائلية
     ref_parts = []
     owner_ctx = memory.auto_owner_context() or ""
