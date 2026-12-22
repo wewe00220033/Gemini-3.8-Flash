@@ -28,6 +28,7 @@ import delivery
 import preflight
 import watchdog
 import supervisor
+import tasks_inbox
 import incidents
 import jobs
 import store
@@ -387,6 +388,18 @@ def _restart_notice():
     gen = os.environ.get("WORKER_GENERATION")
     gen_txt = f" (العامل #{gen})" if gen else ""
     return f"\n🔁 أعدت تشغيل نفسي قبل {age}ث{gen_txt} — السبب: {labels.get(reason, reason)}: {data.get('detail') or ''}".rstrip(": ")
+
+
+def _recover_tasks(bot_token, chat_id):
+    """مهام فويس كان البوت توقف قبل ما يثبّتها: تُعتمد الآن ويصل للمالك تأكيدها."""
+    try:
+        saved = tasks_inbox.recover()
+        if saved:
+            print(f"📝 استُعيدت {len(saved)} مهمة معلّقة من قبل إعادة التشغيل")
+            if bot_token and chat_id:
+                telegram_bot.send_telegram_message(bot_token, chat_id, tasks_inbox.ack(saved) + "\n(من قبل إعادة التشغيل)")
+    except Exception as e:
+        print(f"⚠️ تعذّر استعادة المهام المعلّقة: {type(e).__name__}: {e}")
 
 
 def _startup_ping(bot_token, chat_id, web_error=None, web_token=None, web_open=False):
@@ -775,6 +788,7 @@ def main():
         except Exception:
             pass
         time.sleep(1.5)
+        _recover_tasks(bot_token, chat_id)
         _startup_ping(bot_token, chat_id, web_error=web_error, web_token=(web_token if web_token_mode == "generated" else None),
                       web_open=(web_token_mode == "open"))
     else:

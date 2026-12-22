@@ -1,19 +1,26 @@
 # -*- coding: utf-8 -*-
 """
-tasks_inbox.py — التقاط «سجل مهمة: ...» من الفويس أو النص، بلا LLM وبلا شبكة.
+tasks_inbox.py — مهام المالك من الفويس أو النص: memory/tasks.ndjson (Append-Only + fsync).
 
-- السيرفر يضيف سطراً واحداً لكل مهمة إلى memory/tasks.ndjson (Append-Only + fsync) لحظة الأرشفة وقبل أي إرسال.
+- الفويس: نداء الرسالة التالتة نفسه يحدد بداية المهمة ونهايتها عبر <task> (بلا نداء إضافي)، والـ Regex هنا
+  شبكة أمان: يحفظ مسودة معلّقة قبل أي إرسال، ويُعتمد وحده فقط لو فشلت الرسالة التالتة.
+- النص المكتوب الذي يبدأ بالأمر: يُحفظ فوراً كاملاً بلا LLM.
 - الكمبيوتر يسحب الملف عبر tools/active_context_watcher.py، ولا يمسح منه شيئاً أبداً.
-- الأمر يُقبل في أول الجملة فقط، حتى لا يتحول الكلام *عن* الميزة إلى مهام.
+- الـ Regex يقبل الأمر في أول الجملة فقط، حتى لا يتحول الكلام *عن* الميزة إلى مهام.
 """
 import hashlib
+import json
 import os
 import re
+import threading
 import time
 
+import glossary
 import store
 
 MAX_CHARS = 4000
+_LOCK = threading.RLock()
+_STARTED = time.time()
 
 _D = "[\u064b-\u0652\u0640]*"                      # تشكيل وتطويل اختياري بعد أي حرف
 
@@ -42,10 +49,21 @@ _CMD_RE = re.compile(
     + rf"(?:و{_D}\s*)?{_VERB}{_END}(?:\s+{_FOR_ME}{_END})?\s+"
     + "(?:"
     + rf"(?:{_w('مهمه')}|تاسك|task){_END}(?!\s+{_any('جدا', 'اوي', 'قوي')}{_END})(?:\s+{_NEW}{_END})?{_SEP}"
+    + rf"|(?:{_w('المهمه')}|{_w('التاسك')}){_END}(?!\s+{_any('دي', 'ده', 'في', 'عند', 'عندك', 'على', 'جوه', 'اللي', 'كده', 'بس')}{_END}){_SEP}"
     + rf"|(?:{_w('مهام')}|{_w('المهمه')}\s+{_w('دي')}|{_w('المهام')}\s+{_w('دي')}){_END}\s*[:：،,]\s*"
     + ")",
     re.I,
 )
+
+
+_VERBISH = r"(?:سجل|سجيل|ضيف|اضف|حفظ|اكتب|دون|حط)\w*"
+_TASKISH = r"(?:مهمه|مهمت|مهام|تاسك|task)"
+_MAYBE_RE = re.compile(rf"{_VERBISH}(?:\W+\w+){{0,6}}?\W+\w*{_TASKISH}|{_TASKISH}\w*(?:\W+\w+){{0,6}}?\W+\w*{_VERBISH}", re.I)
+
+
+def maybe(text):
+    """بوابة واسعة ورخيصة: هل ذُكر تسجيل مهمة أصلاً؟ لو لا، لا يتغير برومبت الرسالة التالتة حرفاً واحداً."""
+    return bool(_MAYBE_RE.search(glossary.normalize(text or "")))
 
 
 def parse(text):
@@ -86,32 +104,100 @@ def _close_torn_line(p):
         store.append_line(p, "")
 
 
-def capture(text, source_id, via="voice", ts=None):
-    """يحفظ المهام الموجودة في النص ويعيد السجلات المحفوظة فعلاً. نفس المصدر لا يتكرر. يرفع OSError لو فشلت الكتابة."""
+def _task(body, source, via, ts):
+    tid = "V-" + hashlib.sha256(f"{source}\n{body}".encode("utf-8")).hexdigest()[:8]
+    return {"id": tid, "text": body, "ts": int(ts), "source": source, "via": via}
+
+
+def _records():
+    return [r for r in store.read_json_lines(path()) if isinstance(r, dict)]
+
+
+def _append(records):
+    """كل السجلات في كتابة واحدة: إما تُحفظ معاً أو لا يُحفظ شيء."""
+    _close_torn_line(path())
+    store.append_line(path(), "\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in records))
+
+
+def _save(bodies, source, via, ts=None):
+    """يحفظ ما ليس محفوظاً من نفس المصدر، ويعيد كل السجلات. يرفع OSError لو فشلت الكتابة."""
+    ts = time.time() if ts is None else ts
+    known = {r.get("id") for r in _records()}
+    recs = list({r["id"]: r for r in (_task(b, str(source), via, ts) for b in bodies)}.values())
+    fresh = [r for r in recs if r["id"] not in known]
+    if fresh:
+        _append(fresh)
+    return recs
+
+
+def capture(text, source, via="text", ts=None):
+    """النص المكتوب: الرسالة كلها هي المهمة، فتُحفظ فوراً كما هي."""
+    bodies = parse(text)
+    with _LOCK:
+        return _save(bodies, source, via, ts) if bodies else []
+
+
+# ---------- الفويس: مسودة معلّقة فوراً، ثم الحدود النهائية من الرسالة التالتة ----------
+def hold(text, source, ts=None):
+    """
+    أمر صريح في فويس ➔ سطر «معلّق» قبل أي إرسال. لا يُعد مهمة (بلا id، والكمبيوتر يتجاهله)،
+    ووظيفته ألا تضيع المهمة لو توقف البوت قبل اكتمال الرسالة التالتة: recover() يعتمده عند الإقلاع.
+    """
     bodies = parse(text)
     if not bodies:
-        return []
-    known = {r.get("id") for r in store.read_json_lines(path()) if isinstance(r, dict)}
-    _close_torn_line(path())
-    ts = time.time() if ts is None else ts
+        return False
+    with _LOCK:
+        if not any(r.get("source") == str(source) for r in _records()):
+            _append([{"source": str(source), "ts": int(time.time() if ts is None else ts), "pending": bodies}])
+    return True
+
+
+def settle(text, source, found=None, doubtful=False):
+    """
+    يغلق مهام فويس واحد مرة واحدة فقط، ويعيد (رسالة التأكيد، ملاحظة لذيل الرسالة التالتة).
+    - found=None: الرسالة التالتة لم تنجح ➔ الأمر الصريح يُحفظ كاملاً كاحتياطي.
+    - found=[...]: ما حدده الموديل. doubtful: رُفض بعض ما كتبه لأنه ليس من كلام المالك.
+    """
+    source = str(source)
+    explicit = parse(text)
+    if not (explicit or found or doubtful):
+        lost = found is None and maybe(text)
+        return "", "ℹ️ ذكرت تسجيل مهمة، بس الموديل ماردش فماقدرتش أحددها. لو قصدك مهمة ابعتها تاني" if lost else ""
+    with _LOCK:
+        if any(r.get("source") == source and (r.get("id") or r.get("closed")) for r in _records()):
+            return "", ""
+        if explicit and (found is None or doubtful):
+            return ack(_save(explicit, source, "voice")) + "\nℹ️ ماقدرتش أحدد آخرها، فممكن يكون فيها كلام زيادة.", ""
+        if found:
+            note = "⚠️ فيه مهمة تانية محتملة ماسجلتهاش: صياغتها ماطلعتش مطابقة لكلامك" if doubtful else ""
+            return ack(_save([b[:MAX_CHARS] for b in found], source, "voice")), note
+        if doubtful:
+            return "", "⚠️ فيه مهمة محتملة ماسجلتهاش: صياغتها ماطلعتش مطابقة لكلامك"
+        _append([{"source": source, "closed": "not_a_task", "ts": int(time.time())}])
+    return "", "📝 ذكرت تسجيل مهمة، بس فهمته كلام عابر فماسجلتش حاجة"
+
+
+def recover():
+    """عند الإقلاع فقط: مسودات أقدم من هذا التشغيل بقيت معلّقة لأن البوت توقف ➔ تُعتمد مهاماً. يعيد ما حُفظ."""
     saved = []
-    for body in bodies:
-        tid = "V-" + hashlib.sha256(f"{source_id}\n{body}".encode("utf-8")).hexdigest()[:8]
-        rec = {"id": tid, "text": body, "ts": int(ts), "source": str(source_id), "via": via}
-        if tid not in known:
-            store.append_json_line(path(), rec)
-            known.add(tid)
-        saved.append(rec)
+    with _LOCK:
+        records = _records()
+        closed = {r.get("source") for r in records if r.get("id") or r.get("closed")}
+        for r in records:
+            if isinstance(r.get("pending"), list) and r.get("source") not in closed and int(r.get("ts") or 0) < int(_STARTED):
+                saved += _save([str(b) for b in r["pending"]], r["source"], "voice", r.get("ts"))
+                closed.add(r["source"])
     return saved
 
 
 def ack(saved):
-    """رسالة التأكيد (نص عادي): تعرض ما حُفظ ليظهر أي خطأ سمع فوراً."""
-    head = "📝 اتسجلت المهمة" if len(saved) == 1 else f"📝 اتسجلت {len(saved)} مهام"
+    """رسالة التأكيد (نص عادي): تعرض ما حُفظ بالضبط ليظهر أي خطأ فوراً."""
+    n = len(saved)
+    head = {1: "📝 اتسجلت المهمة", 2: "📝 اتسجلت مهمتين"}.get(n, f"📝 اتسجلت {n} مهام")
     lines = [f"{head} ✅"]
     for r in saved[:10]:
         one = " ".join(r["text"].split())
         lines.append(f"• {one[:200]}{'…' if len(one) > 200 else ''}")
-    if len(saved) > 10:
-        lines.append(f"… و{len(saved) - 10} كمان")
+    if n > 10:
+        lines.append(f"… و{n - 10} كمان")
     return "\n".join(lines)

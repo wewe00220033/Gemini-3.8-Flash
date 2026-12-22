@@ -23,6 +23,7 @@ from config import Config
 import clock
 import sessions
 import archive
+import tasks_inbox
 import text_assist
 
 _lock = threading.Lock()
@@ -548,6 +549,19 @@ SYSTEM_AGENT_BRIEF = (
     "   (سجّل مرشح القاموس عند ظهور مصطلح تقني جديد أو التباس سمعي ولو مرة واحدة وبلا [؟]).\n"
 )
 
+# تُضاف فقط لو ذكر الفويس تسجيل مهمة (tasks_inbox.maybe)، فلا يتغير البرومبت لأي فويس آخر
+AGENT_BRIEF_TASK_RULES = (
+    "8. الفويس الحالي فيه كلام عن تسجيل مهمة. لو المالك طلب فعلاً تسجيل مهمة محددة، اكتب بعد باقي الوسوم سطراً مستقلاً لكل مهمة:\n"
+    "   <task>نص المهمة</task>\n"
+    "   - المهمة هي الفعل المطلوب وتفاصيله التابعة له (مين، إمتى، فين، إزاي) حتى لو جاءت في جملة تالية، بكلمات المالك نفسها وبدون عبارة «سجل مهمة».\n"
+    "   - قف عند نهايتها الطبيعية: أي سؤال أو تعليق أو موضوع آخر بعدها ليس جزءاً منها.\n"
+    "   - لا تكتب <task> لو الكلام شرح للميزة أو مثال على طريقة استخدامها أو نقل لتعليمات عنها، أو حكاية عن تسجيل سابق، أو طلب بلا مضمون محدد مثل «سجل المهام اللي فاضلة».\n"
+    "   - باقي طلبات المالك من الوكيل ليست مهام للتسجيل: الوسم فقط لما طلب تسجيله صراحةً.\n"
+    "   - ممنوع إدخال أي معلومة أو اسم من <MEMORY_REFERENCE> أو من تلميح الكمبيوتر داخل <task>.\n"
+    "   - الوسم لا يغيّر متن الرسالة، ولا تذكره فيه.\n"
+)
+
+_TASK_TAG_RE = re.compile(r"^[ \t]*<task>(.*?)(?:</task>[ \t]*|(?=^[ \t]*<task>)|\Z)", re.I | re.S | re.M)
 _GLOSSARY_CAND_RE = re.compile(r"<glossary_candidate>(.*?)</glossary_candidate>", re.I | re.S)
 _SUGGESTION_RE = re.compile(r"<suggestion>(.*?)</suggestion>", re.I | re.S)
 _BRIEF_CTX_RE = re.compile(r"<brief_context>(.*?)</brief_context>", re.I | re.S)
@@ -615,6 +629,27 @@ def _extract_agent_brief_tags(text: str):
     clean = _SUGGESTION_RE.sub("", clean).strip()
     clean = re.sub(r"\n{3,}", "\n\n", clean).strip()
     return clean, gl_items, sg_items
+
+
+def _extract_task_tags(text: str):
+    """يعيد (النص بلا وسوم المهام، قائمة المهام). الوسم في أول السطر فقط: ذكر <task> داخل الكلام يبقى كما هو."""
+    raw = str(text or "")
+    items = [" ".join(m.split()) for m in _TASK_TAG_RE.findall(raw)]
+    clean = re.sub(r"\n{3,}", "\n\n", _TASK_TAG_RE.sub("", raw)).strip()
+    return clean, list(dict.fromkeys(m for m in items if re.search(r"\w", m)))[:20]
+
+
+def _task_is_grounded(task: str, src: str) -> bool:
+    """هل المهمة من كلام المالك فعلاً؟ أي رقم أو اسم لاتيني لم يُنطق، أو أغلب كلماتها من خارج الفويس ➔ لا."""
+    import active_context
+    import glossary
+    import guards
+    spoken = active_context.Spoken(src)
+    if any(not spoken.has(x) for x in guards.numbers_latin_subset_check(golden_text=task, raw_text=src)):
+        return False
+    norm_src = glossary.normalize(src)
+    words = [x for x in re.findall(r"[^\W\d_]+", glossary.normalize(task)) if len(x) >= 3 and not re.match(r"[a-z]", x)]
+    return not words or sum(x in norm_src for x in words) / len(words) >= 0.6
 
 
 def _fallback_agent_brief(raw_text: str, polished_text: str, hits: list) -> str:
@@ -823,6 +858,10 @@ def build_agent_brief(
         f"النص المنظم (إن وُجد):\n{(polished_text or '').strip()}"
     )
 
+    # فويس ذكر تسجيل مهمة: نفس النداء يحدد حدودها. entry_id فارغ = إعادة تسليم سبق تسجيل مهامها
+    want_tasks = bool(entry_id) and tasks_inbox.maybe(src_text)
+    tasks, tasks_doubtful = None, False
+
     brief_text = ""
     gl_items = []
     sg_items = []
@@ -835,11 +874,18 @@ def build_agent_brief(
     brief_note = ""
     if use_llm:
         try:
-            chain_res = _call_agent_brief_chain(SYSTEM_AGENT_BRIEF, user_payload, generate_fn=generate_fn, on_progress=on_progress)
+            chain_res = _call_agent_brief_chain(
+                SYSTEM_AGENT_BRIEF + (AGENT_BRIEF_TASK_RULES if want_tasks else ""), user_payload, generate_fn=generate_fn, on_progress=on_progress)
             skipped = list(chain_res.get("skipped") or [])
             elapsed_s = float(chain_res.get("elapsed_s") or 0.0)
             if chain_res.get("text"):
-                raw_brief, gl_items, sg_items = _extract_agent_brief_tags(chain_res["text"])
+                llm_text = chain_res["text"]
+                if want_tasks:
+                    llm_text, found = _extract_task_tags(llm_text)
+                    spoken_src = f"{raw_text or ''}\n{polished_text or ''}"
+                    tasks = [t for t in found if _task_is_grounded(t, spoken_src) and not (ac_hint and ac_blocked(t, ac_tokens))]
+                    tasks_doubtful = len(tasks) < len(found)
+                raw_brief, gl_items, sg_items = _extract_agent_brief_tags(llm_text)
                 brief_text, brief_ctx, brief_note = _split_agent_brief_sections(raw_brief)
                 used_llm = True
                 used_provider = str(chain_res.get("provider") or "llm")
@@ -918,6 +964,8 @@ def build_agent_brief(
         "elapsed_s": round(elapsed_s, 2),
         "skipped": skipped,
         "hits": len(hits),
+        "tasks": tasks,
+        "tasks_doubtful": tasks_doubtful,
     }
 
 
@@ -952,6 +1000,7 @@ def send_agent_brief(
     generate_fn=None,
     use_llm: bool = True,
     pre_brief: dict = None,
+    settle_tasks=None,
 ):
     """
     يرسل الرسالة التالتة (🧭 تجهيز للوكيل):
@@ -1029,6 +1078,10 @@ def send_agent_brief(
         )
     copy_part = res.get("copy_text") or res.get("text")
     footer_part = res.get("footer") or ""
+    if settle_tasks is not None:
+        task_note = settle_tasks(res.get("tasks"), bool(res.get("tasks_doubtful")))
+        if task_note:
+            footer_part = f"{footer_part}\n{task_note}".strip()
     body_html = _agent_brief_html(copy_part, footer_part)
     limit = int(getattr(Config, "TELEGRAM_MAX_MSG", 4000) or 4000) - 50
 

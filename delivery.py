@@ -1273,6 +1273,24 @@ def _start_parallel_agent_brief(raw_text, gl, entry_id):
     return pre
 
 
+def _settle_tasks(raw_text, result, sender, anchor, found=None, doubtful=False):
+    """يحفظ مهام الفويس نهائياً ويرسل التأكيد. آمن عند التكرار: أول نداء فقط يؤثر. يعيد ملاحظة لذيل الرسالة التالتة."""
+    source = (result or {}).get("_task_source")
+    if not source or not raw_text:
+        return ""
+    try:
+        ack, note = tasks_inbox.settle(raw_text, source, found, doubtful)
+    except Exception as e:
+        logger.warning("⚠️ تعذّر حفظ المهمة %s: %s", source, e)
+        ack, note = "⚠️ سمعت «سجل مهمة» لكن الحفظ فشل. ابعت المهمة تاني.", ""
+    if ack and sender is not None:
+        try:
+            sender.send_text(html.escape(ack), anchor, "HTML")
+        except Exception as e:
+            logger.warning("⚠️ تعذّر إرسال تأكيد المهمة: %s", e)
+    return note
+
+
 def _sync_autothread_result(
     chat_id,
     thread_res,
@@ -1316,6 +1334,7 @@ def _sync_autothread_result(
                 logger.warning("⚠️ sync_autothread_result error: %s", e)
 
     if leak_blocked:
+        _settle_tasks(raw_text, result, sender, reply_anchor)
         return
 
     if raw_text is not None and getattr(Config, "MEMORY_ENABLED", True):
@@ -1353,6 +1372,7 @@ def _sync_autothread_result(
                 polished_text=polished_text or "",
                 sender=sender,
                 reply_to_id=reply_anchor,
+                settle_tasks=lambda found, doubtful: _settle_tasks(raw_text, result, sender, reply_anchor, found, doubtful),
             )
             if pre_brief is not None:
                 brief_kw["pre_brief"] = pre_brief
@@ -1362,6 +1382,7 @@ def _sync_autothread_result(
                     result["brief_msg_id"] = brief_mid
         except Exception as e:
             logger.warning("⚠️ send_agent_brief error: %s", e)
+    _settle_tasks(raw_text, result, sender, reply_anchor)      # الرسالة التالتة متوقفة أو فشلت ➔ الاحتياطي
 
     if (
         getattr(Config, "SMART_PARTNER_ENABLED", True)
@@ -2619,15 +2640,16 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
             result["session_written"] = sessions.append_entry(raw, model=model, elapsed=(info or {}).get("elapsed"),
                                                               key_name=key_name, session_id=session_id, entry_id=entry_id)
 
-    # 2a) «سجل مهمة: ...» — تُحفظ مع الأرشفة وقبل أي إرسال، والتأكيد يصل بعد الخام
-    task_ack = None
+    # 2a) «سجل مهمة» — مسودة معلّقة قبل أي إرسال، والرسالة التالتة تحدد نصها النهائي (_settle_tasks).
+    #     المصدر هو رسالة تليجرام: فويس يُستأنف بعد إعادة التشغيل لا يسجّل مهمته مرتين.
+    brief_follows = False
     if archive_entry:
+        _msg_id = _tmeta.get("msg_id") if _tmeta.get("msg_id") is not None else reply_to_id
+        result["_task_source"] = f"tg_{_chat_id}_{_msg_id}" if _chat_id is not None and _msg_id is not None else entry_id
         try:
-            _tasks = tasks_inbox.capture(raw, entry_id)
-            task_ack = tasks_inbox.ack(_tasks) if _tasks else None
+            tasks_inbox.hold(raw, result["_task_source"])
         except Exception as e:
-            logger.warning("⚠️ تعذّر حفظ مهمة من الفويس %s: %s", entry_id, e)
-            task_ack = "⚠️ سمعت «سجل مهمة» لكن الحفظ فشل. المهمة موجودة في نص الفويس، ابعتها تاني."
+            logger.warning("⚠️ تعذّر حفظ مسودة المهمة %s: %s", entry_id, e)
 
     # 2b) عنوان الفويس (08 §3) — نداء lite واحد قصير، يُسجَّل append-only في الملفين.
     #     ⚠️ يُؤجَّل إلى ما بعد إرسال الخام: كان النداء المتزامن هنا يؤخر ظهور أول رسالة
@@ -2693,12 +2715,6 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
                 sender.set_reaction(Config.REACTION_DONE)
             except Exception:
                 pass
-
-    if task_ack:
-        try:
-            sender.send_text(html.escape(task_ack), reply_to_id, "HTML")
-        except Exception as e:
-            logger.warning("⚠️ تعذّر إرسال تأكيد المهمة: %s", e)
 
     # 3a) العنوان صار بعد إرسال الخام — نداء lite واحد هنا، لا يعطّل وصول النص للمستخدم.
     _attach_title()
@@ -2826,6 +2842,7 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
 
         if not polished and is_compare:
             if cmp_mode == "synthesizer" and has_disk_cfg:
+                brief_follows = True
                 result["compare_thread"] = _deliver_synthesizer(
                     raw, None, role_id, gl, l2, session_name, sender, anchor, local_polish_fn,
                     t0_flow, gemini_elapsed, res_lock, result, _bg_finalize,
@@ -2873,6 +2890,7 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
 
             if is_compare:
                 if cmp_mode == "synthesizer":
+                    brief_follows = True
                     result["compare_thread"] = _deliver_synthesizer(
                         raw, polished, role_id, gl, l2, session_name, sender, anchor, local_polish_fn,
                         t0_flow, gemini_elapsed, res_lock, result, _bg_finalize,
@@ -2937,6 +2955,9 @@ def deliver(raw_text, model, key_name, info, sender, reply_to_id=None, polish_fn
             result=result,
             res_lock=res_lock,
         )
+
+    if result.get("compare_thread") and not brief_follows:      # merged/split/إنقاذ شلبي: لا رسالة تالتة
+        _settle_tasks(raw, result, sender, reply_to_id)
 
     # 6) L2 (10 §2): كل SESSION_SUMMARY_EVERY فويسات → تحديث ملخص الجلسة (نداء lite نصي واحد) — للتنظيم القادم فقط
     if archive_entry and session_name:
