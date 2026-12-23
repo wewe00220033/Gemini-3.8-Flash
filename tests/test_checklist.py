@@ -146,8 +146,9 @@ def html_text(m):
 
 # ---------- الجرد ----------
 def test_items_come_numbered_with_one_hidden_code(cfg):
-    items = checklist.extract(VOICE, lambda raw: (ITEMS, None))
-    assert len(items) == 6
+    calls = []
+    items = checklist.extract(VOICE, lambda system, text: (calls.append(system), (ITEMS, None))[1])
+    assert len(items) == 6 and len(calls) == 1                            # مفيش ناقص = نداء واحد بس
     block = checklist.render(items)
     assert [int(n) for n in re.findall(r"^(\d+)\. ", block, re.M)] == [1, 2, 3, 4, 5, 6]
     assert len(re.findall(r"\[كود: [A-Z0-9]{4}\]", block)) == 1 and "الـ6 بند" in block and "قبل ما تنهي ردك" in block
@@ -156,13 +157,26 @@ def test_items_come_numbered_with_one_hidden_code(cfg):
 
 def test_what_the_model_drops_comes_back_in_his_words(cfg):
     short = "\n".join(x for x in ITEMS.splitlines() if "التقرير" not in x and "العملاء" not in x)
-    items = checklist.extract(VOICE, lambda raw: (short, None))
+    said = []
+
+    def lazy(system, text):                                               # المراجعة كمان قالت «كامل» غلط
+        said.append(text)
+        return (short if len(said) == 1 else "كامل"), None
+    items = checklist.extract(VOICE, lazy)
     assert len(items) == 6 and any("التقرير الشهري" in x and "بالنص" in x for x in items) and any("العملاء" in x for x in items)
+    assert "التقرير الشهري" in said[1].split("جمل شكلها وقعت:")[1] and "شاشة الدفع" not in said[1].split("جمل شكلها وقعت:")[1]
 
 
-@pytest.mark.parametrize("answer", [(None, "503"), ("", None), ("مش قادر أساعدك في هذا الطلب", None), ("- حاجة واحدة بس", None), RuntimeError("x")])
+def test_review_adds_what_matters_and_leaves_the_chatter(cfg):
+    raw = VOICE + " وأنا امبارح كنت قاعد مع الجيران في البلكونة بنشرب شاي بالنعناع. والسيرفر القديم اتقفل من أسبوع وبقى شغال على الجديد."
+    answers = [(ITEMS, None), ("- السيرفر القديم اتقفل من أسبوع والشغل على الجديد", None)]
+    items = checklist.extract(raw, lambda system, text: answers.pop(0))
+    assert len(items) == 7 and "السيرفر القديم" in items[-1] and not any("نعناع" in x for x in items)
+
+
+@pytest.mark.parametrize("answer", [(None, "503"), ("", None), ("مش قادر أساعدك في هذا الطلب", None), RuntimeError("x")])
 def test_no_model_still_lists_every_sentence(cfg, answer):
-    def ask(raw):
+    def ask(system, text):
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -172,7 +186,7 @@ def test_no_model_still_lists_every_sentence(cfg, answer):
 
 def test_long_speech_without_stops_is_not_cut(cfg):
     raw = " ".join(f"كلمة{i} مهمة" for i in range(400))
-    items = checklist.extract(raw, lambda r: (None, "x"))
+    items = checklist.extract(raw, lambda *a: (None, "x"))
     assert " ".join(items) == raw and max(map(len, items)) <= checklist.ITEM_CAP
 
 
@@ -183,12 +197,24 @@ def test_paths_stay_out_of_the_list(cfg):
 
 def test_slow_model_never_holds_the_message(cfg, monkeypatch):
     monkeypatch.setattr(cfg, "MESSAGE_CHECKLIST_TIMEOUT", -4.7)           # السقف = 0.3ث
-    c = checklist.Checklist(VOICE, lambda raw: (time.sleep(3), (ITEMS, None))[1])
+    c = checklist.Checklist(VOICE, lambda *a: (time.sleep(3), (ITEMS, None))[1])
     t0 = time.monotonic()
     first = c.block()
     assert time.monotonic() - t0 < 1.5 and "شاشة الدفع" in first
     time.sleep(3.2)
     assert c.block() == first                                             # اللي اتبعت في التانية هو اللي بيتبعت في التالتة
+
+
+def test_slow_review_sends_the_first_full_list(cfg, monkeypatch):
+    monkeypatch.setattr(cfg, "MESSAGE_CHECKLIST_TIMEOUT", -4.5)
+    short, n = "\n".join(ITEMS.splitlines()[:3]), []
+
+    def ask(system, text):
+        n.append(1)
+        time.sleep(0 if len(n) == 1 else 3)
+        return short, None
+    block = checklist.Checklist(VOICE, ask).block()
+    assert len(n) == 2 and "ضيف خانة" in block and "التقرير الشهري" in block and "العملاء" in block
 
 
 def test_short_voice_and_off_have_no_list(cfg, monkeypatch):
@@ -210,7 +236,7 @@ def _live(brief, monkeypatch, tmp_path, cfg, voice, answer, items=ITEMS):  # noq
     monkeypatch.setattr(cfg, "AGENT_BRIEF_PARALLEL_FROM_RAW", True)
     monkeypatch.setattr(delivery.settings, "delivery_mode", lambda: "dual")
     monkeypatch.setattr(delivery.settings, "compare_mode", lambda: "synthesizer")
-    monkeypatch.setattr(checklist, "_ask_model", lambda raw: (items, None))
+    monkeypatch.setattr(checklist, "_ask_model", lambda *a: (items, None))
     golden = "النص المنظم للفويس:\n" + "\n".join(f"- {s.strip()}" for s in reversed(voice.split(".")) if s.strip())
     monkeypatch.setattr(pipeline_runner, "run_stage", lambda **k: StageResult(
         k["stage_name"], "ok", [CallResult("c", "f", "m", "ok", golden, elapsed_s=0.1)], final_output=golden))
@@ -251,6 +277,15 @@ def test_long_list_is_split_between_items(brief, cfg, monkeypatch, tmp_path):  #
         got = [x for m in parts for x in html_text(m).splitlines() if re.match(r"\d+\. راجع الشاشة", x)]
         assert len(parts) >= 3 and [int(x.split(".")[0]) for x in got] == list(range(1, 101))
         assert all("على الموبايل" in x for x in got)
+
+
+def test_split_happens_where_the_list_starts(cfg):
+    block = checklist.render([f"بند فيه كلام كتير شوية رقم {i} " * 3 for i in range(25)])
+    body = assistant._agent_brief_html("كلام الرسالة نفسها. " * 90 + "\n\n" + block, "تذييل")
+    parts = tg_format.html_chunks(body, 3950, checklist.HEAD)
+    assert len(parts) == 2 and parts[1].startswith("<pre>" + checklist.HEAD) and html_text(parts[1]).startswith(block)
+    assert html_text("".join(parts)) == html_text(body) and all(p.count("<pre>") == p.count("</pre>") == 1 for p in parts)
+    assert tg_format.html_chunks(body, 3950) == tg_format.html_chunks(body, 3950, "") and tg_format.html_chunks("قصير", 3950, "ص") == ["قصير"]
 
 
 def test_the_list_never_enters_memory_or_archive(brief, cfg, monkeypatch, tmp_path):  # noqa: F811

@@ -305,7 +305,7 @@ class LiveMessageController:
                                 pass
 
             else:
-                raw_chunks = list(html_chunks_fn(full_html, limit))
+                raw_chunks = list(html_chunks_fn(full_html, limit, getattr(checklist, "HEAD", "")))
                 total_chunks = len(raw_chunks)
                 if max_chunks > 0 and total_chunks > max_chunks:
                     raw_chunks = raw_chunks[:max_chunks]

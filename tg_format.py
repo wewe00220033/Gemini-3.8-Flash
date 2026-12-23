@@ -91,8 +91,8 @@ def _pick_pua_sentinel(text):
     return sentinel
 
 
-def html_chunks(text, limit):
-    """يقسم HTML جاهزاً لقطع ≤ limit بوحدات UTF-16 دون قطع أي وسم أو placeholder ويوازن الوسوم المفتوحة."""
+def html_chunks(text, limit, prefer=""):
+    """يقسم HTML جاهزاً لقطع ≤ limit بوحدات UTF-16 دون قطع أي وسم أو placeholder ويوازن الوسوم المفتوحة. لو لازم تقسيم، prefer (نص) يبدأ رسالة لوحده."""
     if utf16_len(text) <= limit:
         return [text]
 
@@ -115,6 +115,8 @@ def html_chunks(text, limit):
                 cut = rest.rfind(" ", 0, max_idx)
             if cut < max_idx // 2:
                 cut = max_idx
+            if prefer and rest.find(prefer, 1, max_idx) > 0:
+                cut = rest.find(prefer, 1, max_idx)
             for m in marker_re.finditer(rest):
                 if m.start() < cut < m.end():
                     cut = m.start() if m.start() > 0 else m.end()

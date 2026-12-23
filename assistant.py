@@ -397,13 +397,13 @@ def free_reply(chat_id, user_text, *, is_reply_to_bot=False, force_memory_hint=F
     return {"ok": True, "answer": clean_ans, "delta_saved": delta_saved, "used_search": do_search}
 
 
-def _send_smart_html(sender, html_body, reply_to_id):
+def _send_smart_html(sender, html_body, reply_to_id, prefer=""):
     if sender is None:
         return None
     try:
         import tg_format
         limit = int(getattr(Config, "TELEGRAM_MAX_MSG", 4000) or 4000) - 50
-        chunks = list(tg_format.html_chunks(html_body, limit))
+        chunks = list(tg_format.html_chunks(html_body, limit, prefer))
     except Exception:
         chunks = [html_body]
     first_mid = None
@@ -1185,7 +1185,7 @@ def send_agent_brief(
     limit = int(getattr(Config, "TELEGRAM_MAX_MSG", 4000) or 4000) - 50
 
     if replace_mode:
-        new_mid = _send_smart_html(sender, body_html, reply_to_id)
+        new_mid = _send_smart_html(sender, body_html, reply_to_id, getattr(checklist, "HEAD", ""))
         if new_mid is not None and wait_mid is not None and can_delete:
             try:
                 sender.delete_text(wait_mid)
@@ -1199,4 +1199,4 @@ def send_agent_brief(
                 return wait_mid
         except Exception:
             pass
-    return _send_smart_html(sender, body_html, reply_to_id)
+    return _send_smart_html(sender, body_html, reply_to_id, getattr(checklist, "HEAD", ""))
