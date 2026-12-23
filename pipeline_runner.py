@@ -87,7 +87,7 @@ def _execute_call_with_retry(
     p_cfg = dict(providers.get(provider_name) or {})
     model = str(call_cfg.get("model") or p_cfg.get("model") or "")
 
-    for k in ("model", "temperature", "thinking_budget"):
+    for k in ("model", "temperature", "thinking_budget", "lock_wait_s"):
         if k in call_cfg and call_cfg[k] is not None:
             p_cfg[k] = call_cfg[k]
 

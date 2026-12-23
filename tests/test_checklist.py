@@ -220,16 +220,150 @@ def test_slow_review_sends_the_first_full_list(cfg, monkeypatch):
 def test_short_voice_and_off_have_no_list(cfg, monkeypatch):
     assert checklist.start("كلمة قصيرة وخلاص") is None
     monkeypatch.setattr(cfg, "MESSAGE_CHECKLIST", "off")
-    assert checklist.start(VOICE) is None and checklist.render(["1", "2"]) == ""
+    assert checklist.start(VOICE) is None and checklist.render(["بند لوحده"]) == ""
+
+
+# ---------- T-94: السؤال الواحد بند واحد، والأسماء والأرقام مابتقعش ----------
+ASKING = ("طيب في نقطة كمان مهمة. نظام Orion كان نازل قبل كده على السيرفر القديم، ماشي؟ وفي طريقة تانية نزلت، لو بحثت على موقع GitHub هتلاقي شرحها. "
+          "المهم عايز أعرف بقى هل كان نفس التقرير يتعمل عليه برضه ونشغل Script... Script عليه فقط؟ ولا كان لازم... ولا كان برضه هيضطر يتعمل على الشبكة كلها؟ "
+          "أنا مش عايز على الشبكة كلها، أنا عايز على الـ Script-ات زي ما إنت عملت كده. حلو جداً.")
+INFO = "- نظام Orion كان نازل على السيرفر القديم، وفي طريقة تانية شرحها على GitHub"
+
+
+@pytest.mark.parametrize("answer", [
+    INFO + "\n- هل كان نفس التقرير يتعمل عليه ونشغل Script عليه فقط؟\n+ ولا كان هيضطر يتعمل على الشبكة كلها؟\n+ أنا مش عايز على الشبكة كلها، عايز على الـ Script-ات",
+    INFO + "\n- هل كان نفس التقرير يتعمل عليه ونشغل Script عليه فقط؟\n+ ولا كان هيضطر يتعمل على الشبكة كلها؟\n- أنا مش عايز على الشبكة كلها، أنا عايز على الـ Script-ات",
+    INFO + "\n- هل التقرير ده كان ممكن يشتغل على Script لوحده، ولا لازم يتطبق على الشبكة بالكامل؟ أنا عايزه على الـ Scripts بس",       # الموديل لمّها وأعاد الصياغة
+])
+def test_a_question_keeps_its_choices_and_never_bounces_back(cfg, answer):
+    calls = []
+    items = checklist.extract(ASKING, lambda system, text: (calls.append(1), (answer if len(calls) == 1 else "كامل", None))[1])
+    assert len(items) == 2 and len(calls) == (2 if "بالكامل" in answer else 1) and "الشبكة" in items[1] and "Script" in items[1] and not any("بالنص" in x for x in items)
+
+
+@pytest.mark.parametrize("review", [("", "timeout"), None, ("كامل", None)])
+def test_a_request_with_no_trace_is_never_lost(cfg, review):
+    """شبكة الأمان زي ما هي: المراجعة وقعت أو قالت «كامل» غلط، والطلب اللي مالوش أي أثر بينزل بكلامه."""
+    said = []
+    items = checklist.extract(VOICE, lambda *a: (said.append(1), (ITEMS.replace(ITEMS.splitlines()[3] + "\n", ""), None) if len(said) == 1 else review)[1])
+    assert len(said) == 2 and sum("(من كلامي بالنص)" in x for x in items) == 1
+
+
+def test_a_new_request_after_a_question_stays_alone(cfg):
+    lines = ["- ليه التقرير الشهري بيتأخر؟", "- راجع زرار التقرير الشهري في شاشة الموبايل", "- ماتلمسش جدول العملاء", "- هو التقرير بيروح للمدير؟", "- عايزك تراجع التقرير", "- ليه الزرار مخفي؟", "- راجع الزرار"]
+    assert checklist._join_choice(checklist._read_items(("\n".join(lines), None))) == [x[2:] for x in lines]
+    long = "- " + "كلمة " * 70 + "؟\n+ " + "تكملة " * 30
+    assert len(checklist._read_items((long, None))) == 2                    # التكملة ماتعدّيش طول البند
+
+
+def test_a_dropped_name_or_number_goes_back_once_and_lands_in_its_item(cfg):
+    raw = VOICE + " وخلي المهلة 3.5 ثانية وشغل الاختبارات على Playwright."
+    said, first = [], ITEMS + "\n- ظبط المهلة وشغل الاختبارات"
+
+    def ask(system, text):
+        said.append(text)
+        return (first if len(said) == 1 else "- [7] ظبط المهلة على 3.5 ثانية وشغل الاختبارات على Playwright\n- [2] ضيف خانة"), None
+    items = checklist.extract(raw, ask)
+    assert len(said) == 2 and "Playwright" in said[1].split("مش ظاهرة في الجرد:")[1] and "3.5" in said[1].split("مش ظاهرة في الجرد:")[1]
+    assert len(items) == 7 and "3.5" in items[6] and "Playwright" in items[6]
+    assert items[1] == "ضيف خانة للعنوان في صفحة التسجيل"                    # تكميل بيقصّ البند القديم مابيتقبلش
+
+
+def test_a_very_long_voice_is_listed_in_parts_and_a_failed_part_is_not_lost(cfg):
+    raw = " ".join(f"وعايزك تراجع الشاشة رقم {i} وتظبط الزرار بتاع{'ابتثجحخدذرزسشصضطظعغفقكلمنهوي'[i % 28] * 3}{i} اللي فيها ولونه وحجمه على الموبايل." for i in range(1, 121))
+    parts = checklist._parts(raw)
+    assert len(parts) == 3 and " ".join("\n".join(parts).split()) == raw and max(len(x.split()) for x in parts) < 800 and checklist._parts(VOICE) == [VOICE]
+    asked = []
+
+    def ask(system, text):
+        nums = [int(x) for x in re.findall(r"الشاشة رقم (\d+)", text)]
+        asked.append(nums)
+        return ("" if 60 in nums and len(nums) < 100 else "\n".join(f"- راجع الشاشة رقم {i} وظبط زرارها على الموبايل" for i in nums) if len(nums) < 100 else "كامل"), None
+    items = checklist.extract(raw, ask)
+    assert len(asked) in (3, 4) and all(any(re.search(rf"رقم {i}(?!\d)", x) for x in items) for i in range(1, 121))
+
+
+def test_a_completed_item_longer_than_one_item_keeps_the_question_whole(cfg):
+    old = "هو التنبيه هيروح للمدير بس؟ ولا هيوصل للشركة كلها؟ أنا مش عايزه للشركة كلها، عايزه للمدير."
+    extra = "التنبيهات بقت بتوصل متأخر من بعد التحديث الأخير على السيرفر. " + "وموقعهم كاتب طريقة جديدة ليها بالصور والخطوات والأمثلة. " * 5
+    done, new = checklist._apply_review([old, "ضيف خانة"], (f"- [1] {extra} {old}\n- بند جديد", None))
+    assert done[0] == old and done[-1] == "ضيف خانة" and new == ["بند جديد"] and len(done) == 3 and "متأخر" in done[1] and "بالصور" in done[1] and "المدير" not in done[1]
+
+
+def test_a_completion_without_the_item_itself_loses_nothing(cfg):
+    """المراجعة ساعات بتكتب الناقص لوحده وقبله رقم البند: القديم بيفضل والناقص بينزل بعده، و«ماشي؟» مابتتكتبش."""
+    done, new = checklist._apply_review(["في طرق تانية نزلت من غير محاكاة"], ("- [1] نظام Orion كان نازل قبل كده على السيرفر، ماشي؟", None))
+    assert done == ["في طرق تانية نزلت من غير محاكاة", "نظام Orion كان نازل قبل كده على السيرفر"] and new == []
+    old = "عايز أعرف قبل ما يشيلوا النظام، هل كان نفس التقرير يتعمل عليه؟ ولا على الشبكة كلها؟"
+    done, _ = checklist._apply_review([old], ("- [1] في طريقة تانية نزلت شرحها على GitHub، وعايز أعرف قبل ما يشيلوا النظام، هل كان نفس التقرير يتعمل عليه؟", None))
+    assert done == [old, "في طريقة تانية نزلت شرحها على GitHub"]               # السؤال مابيتكررش في بند تاني
+    assert checklist._clean("- هو كده تمام؟") == "هو كده تمام؟"
+
+
+@pytest.mark.parametrize("raw, item", [
+    ("شغل الـ Scripts على GitHub", "شغّل الـ Script-ات على Github"), ("المهلة ٣.٥ ثانية", "المهلة 3.5 ثانية"), ("التقييم 9/10", "التقييم 9/10"), ("استنى 3 ساعات", "استنى تلات ساعات"),
+    ("المبلغ 1,000 جنيه", "المبلغ 1000 جنيه"), ("على OpenCode Desktop", "على Opencode desktop"), ("يوم 23.", "يوم 23"), ("🗣️1: راجع الشاشة\n🗣️2: تمام", "راجع الشاشة"),
+])
+def test_the_same_name_in_another_shape_is_no_alarm(cfg, raw, item):
+    assert checklist.unseen(raw, [item]) == []
+
+
+def test_a_really_missing_name_or_number_is_seen(cfg):
+    assert checklist.unseen("شغل VPN على 25 جهاز بنسبة 3.5 على Render", ["شغل الجهاز على 35 بنسبة 5"]) == ["VPN", "25", "3.5", "Render"]
+
+
+def test_an_item_that_was_never_said_is_dropped(cfg):
+    items = checklist.extract(VOICE, lambda *a: (ITEMS + "\n- السفينة وصلت المينا امبارح بالليل", None))
+    assert len(items) == 6 and not any("السفينة" in x for x in items)
+
+
+@pytest.mark.parametrize("n, places", [(2, {2}), (3, {2}), (4, {2, 3}), (6, {2, 3, 4, 5})])
+def test_the_code_hides_in_the_middle(cfg, n, places):
+    items = [f"بند {i}" for i in range(n)]
+    assert {int(re.search(r"^(\d+)\..*كود", checklist.render(items), re.M).group(1)) for _ in range(120)} == places
+
+
+def test_the_closing_note_has_a_state_for_questions(cfg):
+    assert "اتجاوب عليه" in checklist.render(["1", "2", "3"]) and checklist.TEMPLATE.count("، أو ") == 4
+
+
+# ---------- T-94: مهلة الرسالة التانية لوحدها ----------
+@pytest.mark.parametrize("mode, provider", [("normal", "shelby"), ("long", "pixverse")])
+def test_the_final_wait_is_its_own_switch(cfg, monkeypatch, mode, provider):
+    """الطابور ممسوك ثانية: بالمهلة العامة بيروح للبديل، وبالإعداد الجديد بيستنى دوره. والبديل مهلته زي ما هي."""
+    import pipeline_runner
+    monkeypatch.setattr(cfg, "FINAL_LOCK_WAIT_SEC", 5.0)
+    calls = [{"provider": "pixverse", "priority": True}, {"provider": "shelby", "only_if_previous_failed": True}]
+    if mode == "long":
+        calls = delivery._final_queue_calls(calls)
+    waits = []
+    real = engines._effective_lock_wait
+    monkeypatch.setattr(engines, "_effective_lock_wait", lambda p, t, o: (waits.append(p.get("lock_wait_s")), real(p, t, o))[1])
+    monkeypatch.setattr(engines.subprocess, "Popen", lambda cmd, **kw: _Proc(out="رد كامل من الموديل"))
+    base = {"type": "local_cli", "input_format": "stdin_delimited", "timeout_s": 20, "lock_wait_s": 0.2}
+    lock = engines.get_queue_lock("pixverse")
+    assert lock.acquire(timeout=1)
+    threading.Timer(1.0, lock.release).start()
+    res = pipeline_runner.run_stage(stage_name="final", stage_config={"name": "final", "calls": calls}, inputs={"raw": "x"}, deadline_s=30, system_prompt="s", user_prompt="u",
+                                    providers={"pixverse": dict(base, command="pv", queue="pixverse"), "shelby": dict(base, command="sh", queue="gpu94")})
+    time.sleep(1.1 if mode == "normal" else 0)
+    assert [c.provider for c in res.calls if c.status == "ok"] == [provider] and waits[0] == (5.0 if mode == "long" else 0.2) and set(waits[1:]) <= {0.2}
+
+
+def test_the_final_wait_is_closed_by_default(cfg):
+    import panel
+    assert cfg.FINAL_QUEUE_WAIT == "normal" and cfg.FINAL_LOCK_WAIT_SEC == 120 and cfg.LOCAL_LOCK_WAIT_SEC == 45
+    assert delivery._final_queue_calls([{"provider": "p"}]) == [{"provider": "p", "lock_wait_s": 120.0}]
+    assert panel.SET_CONFIG_ATTR["final_queue_wait"] == "FINAL_QUEUE_WAIT" and panel.SET_WHITELIST["final_queue_wait"][1] == ("normal", "long")
 
 
 # ---------- المسار الحي كله ----------
-def _live(brief, monkeypatch, tmp_path, cfg, voice, answer, items=ITEMS):  # noqa: F811
+def _live(brief, monkeypatch, tmp_path, cfg, voice, answer, items=ITEMS, calls=({"id": "c", "provider": "f", "label": "سبك"},)):  # noqa: F811
     import pipeline_config
     import pipeline_runner
     from pipeline_runner import CallResult, StageResult
     doc = {"version": 1, "providers": {"f": {"type": "gemini", "model": "m"}}, "display": {"max_chunks_per_output": 0},
-           "stages": [{"name": "final", "enabled": True, "prompt": "synthesis", "calls": [{"id": "c", "provider": "f", "label": "سبك"}]}]}
+           "stages": [{"name": "final", "enabled": True, "prompt": "synthesis", "calls": list(calls)}]}
     path = tmp_path / "pipeline.json"
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(cfg, "PIPELINE_FILE", str(path))
@@ -249,6 +383,16 @@ def _live(brief, monkeypatch, tmp_path, cfg, voice, answer, items=ITEMS):  # noq
     finally:
         pipeline_config.reset_cache()
     return sent
+
+
+@pytest.mark.parametrize("mode, waits", [("normal", [None, None]), ("long", [120.0, None])])
+def test_the_live_path_reads_the_final_wait_switch(brief, cfg, monkeypatch, tmp_path, mode, waits):  # noqa: F811
+    import pipeline_config
+    seen, real = [], pipeline_config.stage_deadline_sec
+    monkeypatch.setattr(cfg, "FINAL_QUEUE_WAIT", mode)
+    monkeypatch.setattr(pipeline_config, "stage_deadline_sec", lambda st, p: (seen.append([c.get("lock_wait_s") for c in st["calls"]]), real(st, p))[1])
+    _live(brief, monkeypatch, tmp_path, cfg, VOICE, "الرسالة", calls=[{"id": "c", "provider": "f", "label": "سبك"}, {"id": "d", "provider": "f", "only_if_previous_failed": True}])
+    assert waits in seen and ([120.0, None] in seen) == (mode == "long")
 
 
 def _messages(sent):

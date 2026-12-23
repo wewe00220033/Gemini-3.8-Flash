@@ -1221,6 +1221,11 @@ def _deliver_shelby_rescue(raw, model, role_id, gl, l2, reason, mode, footer_htm
     return _start_bg_thread(_bg_shelby_rescue)
 
 
+def _final_queue_calls(calls):
+    """السبك يستنى دوره FINAL_LOCK_WAIT_SEC (T-94). البدايل مهلتها زي ما هي."""
+    return [c if c.get("only_if_previous_failed") else dict(c, lock_wait_s=Config.FINAL_LOCK_WAIT_SEC) for c in calls]
+
+
 def _start_checklist(raw_text, gl):
     """جرد بنود الفويس في الخلفية (T-90). None لو السويتش مقفول أو الفويس قصير."""
     try:
@@ -1807,6 +1812,8 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 p_sys = _inject_ctx(p_sys, "polish")
                 p_usr = raw
 
+            if stage_idx == len(enabled_stages) - 1 and getattr(Config, "FINAL_QUEUE_WAIT", "normal") == "long":
+                st_calls_to_run = _final_queue_calls(st_calls_to_run)
             st_cfg_to_run = dict(stage, calls=st_calls_to_run)
             st_budget = pipeline_config.stage_deadline_sec(st_cfg_to_run, providers)
             if st_budget <= 0:
