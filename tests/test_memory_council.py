@@ -2,6 +2,7 @@
 """المراجعة الدورية للذاكرة (T-82): حَكَم أساسي واحتياطي، حارس على كل تعديل، ورجوع كامل."""
 import json
 import os
+import re
 import time
 
 import pytest
@@ -49,7 +50,7 @@ def box(mem, monkeypatch):  # noqa: F811
     return mem
 
 
-AUTO = {"op": "replace", "card": "zizo_hub", "old": ["zizo_hub.2"], "text": "المهام بتتسجل لوحدها", "facts": ["F1"], "why": "أحدث"}
+AUTO = {"op": "replace", "card": "zizo_hub", "old": ["zizo_hub.2"], "text": "المهام بتتسجل لوحدها", "facts": ["F1"]}
 WORK = {"op": "replace", "card": "OWNER_CARD", "old": ["OWNER_CARD.2"], "text": "محل ورد وبيع هدايا", "facts": ["F2"]}
 
 
@@ -57,13 +58,18 @@ def answer(*changes, questions=()):
     return json.dumps({"changes": list(changes), "questions": list(questions)}, ensure_ascii=False)
 
 
-def models(calls=None, **behave):
-    """behave: astra / fable / judge_fable / judge_astra = نص الرد أو استثناء."""
+KEEP_ALL = object()
+
+
+def models(calls=None, final=None, **behave):
+    """behave: astra / fable / judge_fable / judge_astra = نص الرد أو استثناء. final: اللي المراجعين اقترحوه، والحَكَم بياخده كله."""
     def ask(model, system, user, timeout, queue=""):
         key = ("judge_" if "إنت الحَكَم" in system else "") + ("fable" if model == FABLE else "astra")
         if calls is not None:
             calls.append((key, user))
-        out = behave.get(key, answer(AUTO))
+        out = behave.get(key, KEEP_ALL if key.startswith("judge_") else final or answer(AUTO))
+        if out is KEEP_ALL:                                              # كل اللي اقترحه المراجع الأول
+            out = json.dumps({"keep": re.findall(r"^(1\.\d+) ", user, re.M)})
         if isinstance(out, Exception):
             raise out
         return out
@@ -82,7 +88,7 @@ def test_fable_is_the_judge_and_sees_both_without_names(box):
     assert "المراجع رقم 1" in said and "المراجع رقم 2" in said and "Astra" not in said and "Fable" not in said
 
 
-@pytest.mark.parametrize("broken", [TimeoutError("late"), RuntimeError("down"), "آسف مش هقدر", '{"changes": "x"}', '{"changes": [', ""])
+@pytest.mark.parametrize("broken", [TimeoutError("late"), RuntimeError("down"), "آسف مش هقدر", '{"keep": "x"}', '{"keep": ["1.1"', '{"keep": ["9.9"]}', '{"changes": []}', ""])
 def test_astra_judges_when_fable_fails(box, broken):
     run = council.run_once(models(judge_fable=broken))
     assert run["judge"] == ASTRA and run["status"] == "waiting" and len(run["changes"]) == 1
@@ -121,7 +127,7 @@ def test_proposal_writes_nothing_until_approved(box):
 
 def test_undo_brings_back_exactly_what_the_model_saw(box):
     seen = mc.show({**mc.pick("زيزو هاب")[0], "sure": True}), mc.owner_card()
-    run = council.run_once(models(judge_fable=answer(AUTO, WORK)))
+    run = council.run_once(models(final=answer(AUTO, WORK)))
     council.apply(run["id"])
     assert "هدايا" in mc.owner_card() and "**الشغل:** محل ورد\n" not in mc.owner_card() + "\n"
     mc.note([{**mc.pick("زيزو هاب")[0], "sure": True}], "كلام جديد", "v9", "2026-12-23")
@@ -158,7 +164,7 @@ def test_what_he_refused_does_not_come_back(box):
     ({"op": "new_card", "name": "سواق", "aliases": ["سواق"], "what": "شغل", "lines": [], "facts": ["F3"]}, "3 فويسات"),
 ])
 def test_the_code_refuses_what_has_no_proof(box, change, why):
-    run = council.run_once(models(judge_fable=answer(change)))
+    run = council.run_once(models(final=answer(change)))
     assert not run["changes"] and why in run["refused"][0]["why"] and run["status"] == "nothing"
 
 
@@ -171,7 +177,7 @@ def test_older_words_do_not_beat_a_newer_decision(box):
 def test_new_project_gets_a_card_and_undo_retires_it(box):
     new = {"op": "new_card", "name": "ورشة النجارة", "aliases": ["ورشة النجارة", "زيزو هاب", "كلمة ماتقالتش"], "what": "تجهيز الورشة",
            "lines": [{"section": "آخر نقطة", "text": "اللون الأبيض"}, {"section": "آخر نقطة", "text": "السعر 9000"}], "facts": ["F4", "F5", "F6"]}
-    run = council.run_once(models(judge_fable=answer(new)))
+    run = council.run_once(models(final=answer(new)))
     assert run["changes"][0]["aliases"] == ["ورشة النجارة"] and len(run["changes"][0]["lines"]) == 1
     council.apply(run["id"])
     assert [c["name"] for c in mc.pick("إيه أخبار ورشة النجارة؟")] == ["ورشة النجارة"]
@@ -238,3 +244,14 @@ def test_only_one_extra_lane_and_only_with_free_memory(box, monkeypatch, tight, 
     lanes, fake = [], models()
     council.run_once(lambda m, s, u, t, q="": lanes.append((m, q)) or fake(m, s, u, t))
     assert [m for m, q in lanes if q] == extra and len(lanes) == 3       # والحَكَم دايماً في طابور البوت
+
+
+def test_the_judge_picks_by_number_and_can_fix_the_words(box):
+    two = answer({**AUTO, "text": "المهام بتتسجل"}, WORK)
+    run = council.run_once(models(astra=answer(AUTO), fable=two, judge_fable='كلام {"keep": ["2.1", "2.1"], "edit": {"2.1": "المهام بتتسجل لوحدها"}, "questions": ["تكمّل؟"]}'))
+    assert [c["new"] for c in run["changes"]] == ["- [2026-12-21] المهام بتتسجل لوحدها"] and run["questions"] == ["تكمّل؟"]
+
+
+def test_a_cut_answer_is_not_half_accepted(box):
+    run = council.run_once(models(astra=answer(AUTO)[:-9], fable=answer(AUTO)))
+    assert run["proposers"] == [FABLE]
