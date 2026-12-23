@@ -70,7 +70,7 @@ SET_WHITELIST = {
     "memory_fact_details_mode": ("choice", ("off", "on"), "تفاصيل كل معلومة في المراجعة"),
     "memory_related_facts":     ("choice", ("off", "on"), "معلومات قديمة عن موضوع الفويس"),
     "message_checklist":        ("choice", ("off", "on"), "جرد البنود والمراجعة الذاتية"),
-    "final_queue_wait":         ("choice", ("normal", "long"), "انتظار الرسالة التانية لدورها (45ث / 120ث)"),
+    "final_queue_wait":         ("choice", ("normal", "long"), "انتظار الرسالة التانية لدورها (45ث / 180ث)"),
     "memory_council_mode":      ("choice", ("off", "review", "auto"), "مراجعة الذاكرة الدورية"),
 }
 # ممنوعة نهائياً (11 §4)

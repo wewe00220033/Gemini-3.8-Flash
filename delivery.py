@@ -1812,13 +1812,15 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 p_sys = _inject_ctx(p_sys, "polish")
                 p_usr = raw
 
+            extra_wait = 0.0
             if stage_idx == len(enabled_stages) - 1 and getattr(Config, "FINAL_QUEUE_WAIT", "normal") == "long":
                 st_calls_to_run = _final_queue_calls(st_calls_to_run)
+                extra_wait = max(0.0, Config.FINAL_LOCK_WAIT_SEC - Config.LOCAL_LOCK_WAIT_SEC)   # الانتظار الزيادة مايتخصمش من وقت البدايل
             st_cfg_to_run = dict(stage, calls=st_calls_to_run)
             st_budget = pipeline_config.stage_deadline_sec(st_cfg_to_run, providers)
             if st_budget <= 0:
                 st_budget = pipeline_config.stage_deadline_sec(stage, providers)
-            st_deadline = min(rem_time, st_budget) if st_budget > 0 else rem_time
+            st_deadline = (min(rem_time, st_budget) if st_budget > 0 else rem_time) + extra_wait
             with progress_lock:
                 active_stage_info["is_final"] = (stage_idx == len(enabled_stages) - 1)
                 active_stage_info["calls_cfg"] = {

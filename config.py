@@ -386,7 +386,7 @@ class Config:
     LOCAL_LOCK_WAIT_SEC = float(os.environ.get("LOCAL_LOCK_WAIT_SEC", "45.0"))
     # الرسالة التانية (السبك) بس: تستنى دورها قد إيه قبل ما تروح للبديل (T-94). normal = المهلة العامة اللي فوق · long = FINAL_LOCK_WAIT_SEC
     FINAL_QUEUE_WAIT = "long" if os.environ.get("FINAL_QUEUE_WAIT", "normal").strip().lower() == "long" else "normal"
-    FINAL_LOCK_WAIT_SEC = float(os.environ.get("FINAL_LOCK_WAIT_SEC", "120"))
+    FINAL_LOCK_WAIT_SEC = float(os.environ.get("FINAL_LOCK_WAIT_SEC", "180"))
     # مزود PixVerse Agent للشات والتنظيم النصي فقط (محلياً في .local/pixverse/ خارج Git والحزم)
     _DEFAULT_PIXVERSE_SCRIPT = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), ".local", "pixverse", "pixverse_polish.py"

@@ -350,15 +350,26 @@ def test_the_final_wait_is_its_own_switch(cfg, monkeypatch, mode, provider):
     assert [c.provider for c in res.calls if c.status == "ok"] == [provider] and waits[0] == (5.0 if mode == "long" else 0.2) and set(waits[1:]) <= {0.2}
 
 
+@pytest.mark.parametrize("extra, second", [({"lock_wait_s": 180.0}, 45), ({}, 45)])
+def test_the_long_wait_happens_once(monkeypatch, extra, second):
+    """المحرك وقع بالمهلة بعد ما استنى دوره: الإعادة بالانتظار العادي، عشان يفضل وقت للبديل."""
+    import pipeline_runner
+    waits = []
+    monkeypatch.setattr(engines, "complete", lambda name, p, *a, **k: (waits.append(p.get("lock_wait_s")), engines.EngineResult("retry_same", error="تجاوز مهلة المحرك المحلي"))[1])
+    pipeline_runner.run_stage(stage_name="final", stage_config={"name": "final", "calls": [dict(provider="pixverse", **extra)]}, inputs={"raw": "x"}, deadline_s=30,
+                              system_prompt="s", user_prompt="u", default_retry_s=0.01, providers={"pixverse": {"type": "local_cli", "command": "pv", "lock_wait_s": 45}})
+    assert waits == [extra.get("lock_wait_s", 45), second]
+
+
 def test_the_final_wait_is_closed_by_default(cfg):
     import panel
-    assert cfg.FINAL_QUEUE_WAIT == "normal" and cfg.FINAL_LOCK_WAIT_SEC == 120 and cfg.LOCAL_LOCK_WAIT_SEC == 45
-    assert delivery._final_queue_calls([{"provider": "p"}]) == [{"provider": "p", "lock_wait_s": 120.0}]
+    assert cfg.FINAL_QUEUE_WAIT == "normal" and cfg.FINAL_LOCK_WAIT_SEC == 180 and cfg.LOCAL_LOCK_WAIT_SEC == 45
+    assert delivery._final_queue_calls([{"provider": "p"}]) == [{"provider": "p", "lock_wait_s": 180.0}]
     assert panel.SET_CONFIG_ATTR["final_queue_wait"] == "FINAL_QUEUE_WAIT" and panel.SET_WHITELIST["final_queue_wait"][1] == ("normal", "long")
 
 
 # ---------- المسار الحي كله ----------
-def _live(brief, monkeypatch, tmp_path, cfg, voice, answer, items=ITEMS, calls=({"id": "c", "provider": "f", "label": "سبك"},)):  # noqa: F811
+def _live(brief, monkeypatch, tmp_path, cfg, voice, answer, items=ITEMS, calls=({"id": "c", "provider": "f", "label": "سبك"},), limits=None):  # noqa: F811
     import pipeline_config
     import pipeline_runner
     from pipeline_runner import CallResult, StageResult
@@ -372,7 +383,7 @@ def _live(brief, monkeypatch, tmp_path, cfg, voice, answer, items=ITEMS, calls=(
     monkeypatch.setattr(delivery.settings, "compare_mode", lambda: "synthesizer")
     monkeypatch.setattr(checklist, "_ask_model", lambda *a: (items, None))
     golden = "النص المنظم للفويس:\n" + "\n".join(f"- {s.strip()}" for s in reversed(voice.split(".")) if s.strip())
-    monkeypatch.setattr(pipeline_runner, "run_stage", lambda **k: StageResult(
+    monkeypatch.setattr(pipeline_runner, "run_stage", lambda **k: (limits.append(k["deadline_s"]) if limits is not None else None) or StageResult(
         k["stage_name"], "ok", [CallResult("c", "f", "m", "ok", golden, elapsed_s=0.1)], final_output=golden))
     pipeline_config.reset_cache()
     before = set(threading.enumerate())
@@ -385,14 +396,15 @@ def _live(brief, monkeypatch, tmp_path, cfg, voice, answer, items=ITEMS, calls=(
     return sent
 
 
-@pytest.mark.parametrize("mode, waits", [("normal", [None, None]), ("long", [120.0, None])])
+@pytest.mark.parametrize("mode, waits", [("normal", [None, None]), ("long", [180.0, None])])
 def test_the_live_path_reads_the_final_wait_switch(brief, cfg, monkeypatch, tmp_path, mode, waits):  # noqa: F811
     import pipeline_config
-    seen, real = [], pipeline_config.stage_deadline_sec
+    seen, limits, real = [], [], pipeline_config.stage_deadline_sec
     monkeypatch.setattr(cfg, "FINAL_QUEUE_WAIT", mode)
     monkeypatch.setattr(pipeline_config, "stage_deadline_sec", lambda st, p: (seen.append([c.get("lock_wait_s") for c in st["calls"]]), real(st, p))[1])
-    _live(brief, monkeypatch, tmp_path, cfg, VOICE, "الرسالة", calls=[{"id": "c", "provider": "f", "label": "سبك"}, {"id": "d", "provider": "f", "only_if_previous_failed": True}])
-    assert waits in seen and ([120.0, None] in seen) == (mode == "long")
+    _live(brief, monkeypatch, tmp_path, cfg, VOICE, "الرسالة", calls=[{"id": "c", "provider": "f", "label": "سبك"}, {"id": "d", "provider": "f", "only_if_previous_failed": True}], limits=limits)
+    assert waits in seen and ([180.0, None] in seen) == (mode == "long")
+    assert limits == [pytest.approx(120 + (180 - 45 if mode == "long" else 0), abs=1)]       # الانتظار الزيادة مش من وقت البدايل
 
 
 def _messages(sent):

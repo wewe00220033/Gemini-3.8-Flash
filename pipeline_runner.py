@@ -155,6 +155,8 @@ def _execute_call_with_retry(
                 t1 = time.monotonic()
                 rem2 = max(0.01, deadline_ts - time.monotonic())
                 opts["timeout_s"] = min(call_timeout, rem2)
+                if "lock_wait_s" in call_cfg:                   # استنى دوره الطويل مرة خلاص: الإعادة بالانتظار العادي (T-94)
+                    p_cfg = dict(p_cfg, lock_wait_s=(providers.get(provider_name) or {}).get("lock_wait_s"))
                 eng_res2 = eng_mod.complete(provider_name, p_cfg, sys_p, usr_p, **opts)
                 elapsed += (time.monotonic() - t1)
                 if eng_res2.status == "ok" and eng_res2.text:
