@@ -414,6 +414,8 @@ def _live(brief, monkeypatch, tmp_path, cfg, voice, answer, items=ITEMS, calls=(
     try:
         sent = brief(voice, answer)
         for th in set(threading.enumerate()) - before:
+            while th.ident is None:                                        # ظهر في القايمة قبل ما يبدأ فعلاً
+                time.sleep(0.01)
             th.join(timeout=20)
     finally:
         pipeline_config.reset_cache()
@@ -555,6 +557,10 @@ def test_a_repeat_keeps_the_fuller_wording(cfg):
         assert _tidied("2 زي 1", items) == ([full, "ضيف خانة"], [short])
     words = ["شوف إيه ناقص في الموضوع أو محتاج تحسين عشان أحدده بالضبط", "شوف إيه ناقص أو عايز يتحسن ونبحث عنه، بدل ما يكون فيه حاجات كويسة وحاجات محتاجة تحسين ومش عارف أجيبها أو أملكها", "ضيف خانة"]
     assert _tidied("2 زي 1", words) == ([f"{words[0]} — {words[1]}", "ضيف خانة"], [])
+    words = ["شوف إيه اللي ناقص أو عايز يتحسن", "شوف إيه الدنيا وإيه الحاجات اللي محتاجة تحسين", "ضيف خانة للعنوان"]             # تصريف مختلف لنفس الكلمة
+    assert _tidied("2 زي 1", words) == ([f"{words[0]} — {words[1]}", words[2]], []) and _tidied("3 زي 1", words) == (words, [])
+    three = ["راجع مشاريع أحمد كلها", "راجع مشاريع تانية زيها على GitHub", "راجع مشاريع الباك إند والسكريبتات"]                          # مابيتلمّش تلات طلبات في بند
+    assert _tidied("2 زي 1\n3 زي 1", three) == ([f"{three[0]} — {three[1]}", three[2]], [])
 
 
 @pytest.mark.parametrize("item", ["ليه مش Dynamic ومرونة عالية؟", "ماقلتليش إيه اللي حصل بالبلدي", "للأسف كل ده مش موجود", "عايزك تبعت الملخص", "ممنوع تلمس صفحة الدخول", "الزرار فيه مشكلة", "متوجعش دماغك بالفيديو دلوقتي", "نأجل الفيديو خالص", "هاخد البرومبت وأروح لمزود تاني", "كلام طويل " * 18])

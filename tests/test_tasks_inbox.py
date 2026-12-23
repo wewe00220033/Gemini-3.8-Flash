@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -199,6 +200,8 @@ def test_live_pipeline_path_with_parallel_brief(brief, inbox, monkeypatch, tmp_p
     try:
         sent = brief(ASK, reply)
         for th in set(threading.enumerate()) - before:
+            while th.ident is None:                                        # ظهر في القايمة قبل ما يبدأ فعلاً
+                time.sleep(0.01)
             th.join(timeout=20)
     finally:
         pipeline_config.reset_cache()
