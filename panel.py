@@ -69,6 +69,7 @@ SET_WHITELIST = {
     "brief_file_names":         ("choice", ("spoken", "all", "off"), "أسماء الملفات في الرسالة التالتة"),
     "memory_fact_details_mode": ("choice", ("off", "on"), "تفاصيل كل معلومة في المراجعة"),
     "memory_related_facts":     ("choice", ("off", "on"), "معلومات قديمة عن موضوع الفويس"),
+    "message_checklist":        ("choice", ("off", "on"), "جرد البنود والمراجعة الذاتية"),
     "memory_council_mode":      ("choice", ("off", "review", "auto"), "مراجعة الذاكرة الدورية"),
 }
 # ممنوعة نهائياً (11 §4)
@@ -110,6 +111,7 @@ SET_CONFIG_ATTR = {
     "tasks_answer_enabled": "TASKS_ANSWER_ENABLED",
     "memory_fact_details_mode": "MEMORY_FACT_DETAILS_MODE",
     "memory_related_facts": "MEMORY_RELATED_FACTS",
+    "message_checklist": "MESSAGE_CHECKLIST",
     "memory_council_mode": "MEMORY_COUNCIL_MODE",
 }
 

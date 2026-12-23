@@ -401,6 +401,7 @@ def test_agent_brief_chain_pixverse_180_shelby_flash_with_proof(tmp_path, monkey
     assert "refusal" in res["text"]
 
     # عند فشل PixVerse و شلبي -> يرتد تلقائياً إلى فلاش ويعرض الثواني والموديل
+    monkeypatch.setattr(assistant, "BRIEF_RETRY_GAP", 0)
     def _all_local_fail(self, prov_name, prov_cfg, sys_p, usr_p, **opts):
         return engines.EngineResult("try_next", error="timeout", provider=prov_name, model=prov_cfg.get("model") or prov_name, elapsed_s=1.0)
 

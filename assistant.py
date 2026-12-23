@@ -700,7 +700,7 @@ def _fallback_agent_brief(raw_text: str, polished_text: str, hits: list, project
     """project=None: البطاقات مقفولة. غير كده السياق اسم المشروع بس، ومن غير مقتطفات بحث ملهاش علاقة."""
     main_txt = (polished_text or raw_text or "").strip()
     if project is not None:
-        return (f"السياق / المشروع:\n{project}\n\n" if project else "") + f"الرسالة الجاهزة للوكيل:\n{main_txt[:1800]}"
+        return (f"السياق / المشروع:\n{project}\n\n" if project else "") + f"الرسالة الجاهزة للوكيل:\n{main_txt}"
     lines = ["السياق / المشروع:"]
     if hits:
         for h in hits[:3]:
@@ -709,7 +709,7 @@ def _fallback_agent_brief(raw_text: str, polished_text: str, hits: list, project
             lines.append(f"- [{d}] {snip}")
     else:
         lines.append("- فويس مستقل (لا تطابقات أقدم في الفهرس بعد).")
-    lines.extend(["", "الرسالة الجاهزة للوكيل:", main_txt[:1800]])
+    lines.extend(["", "الرسالة الجاهزة للوكيل:", main_txt])
     return "\n".join(lines).strip()
 
 
@@ -727,10 +727,13 @@ def _format_brief_provider_label(prov: str, model: str) -> str:
     return f"{icon} {label}{m_txt}"
 
 
+BRIEF_RETRY_GAP = 6.0          # ثواني قبل المحاولة التانية على PixVerse
+
+
 def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn=None, on_progress=None):
     """
     يشغّل سلسلة الرسالة التالتة بنفس ترتيب السبك:
-      1) PixVerse (مهلة 180ث افتراضياً — AGENT_BRIEF_PIXVERSE_TIMEOUT)
+      1) PixVerse (مهلة 180ث افتراضياً — AGENT_BRIEF_PIXVERSE_TIMEOUT): بيستنى دوره لحد AGENT_BRIEF_LOCK_WAIT_SEC، ومحاولة تانية لو وقع بسرعة
       2) شلبي (shelby)
       3) فلاش (flash_lite)
     يرجع dict: {text, provider, model, elapsed_s, skipped}.
@@ -761,7 +764,7 @@ def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn
     import importlib
     engines = importlib.import_module("engines")
 
-    deadline_s = float(getattr(Config, "AGENT_BRIEF_CHAIN_DEADLINE_SEC", 300.0) or 300.0)
+    deadline_s = float(getattr(Config, "AGENT_BRIEF_CHAIN_DEADLINE_SEC", 420.0) or 420.0)
     t_start = time.monotonic()
     skipped = []
 
@@ -772,16 +775,29 @@ def _call_agent_brief_chain(system_prompt: str, user_prompt: str, *, generate_fn
     pv_cmd = str(getattr(Config, "PIXVERSE_POLISH_CMD", "") or "").strip()
     if pv_cmd and _remaining() >= 5.0:
         pv_model = str(getattr(Config, "PIXVERSE_CHAT_MODEL", "gpt-6.3-astra") or "gpt-6.3-astra").strip()
-        pv_timeout = min(float(getattr(Config, "AGENT_BRIEF_PIXVERSE_TIMEOUT", 180.0) or 180.0), _remaining())
+        spare = min(60.0, deadline_s / 4)                       # وقت محجوز للبدايل
+        pv_timeout = min(float(getattr(Config, "AGENT_BRIEF_PIXVERSE_TIMEOUT", 180.0) or 180.0), max(5.0, _remaining() - spare))
+        lock_wait = float(getattr(Config, "AGENT_BRIEF_LOCK_WAIT_SEC", 200.0) or 200.0)
         _emit(f"⏳ جاري تجهيز الرسالة التالتة بـ 🎬 PixVerse ({pv_model} · مهلة {int(pv_timeout)}ث)...")
-        try:
-            res = engines.LocalCliDriver().complete(
+
+        def _ask_pixverse():
+            return engines.LocalCliDriver().complete(
                 "pixverse",
-                {"command": pv_cmd, "model": pv_model, "timeout_s": pv_timeout, "input_format": "stdin_delimited", "queue": "pixverse"},
+                {"command": pv_cmd, "model": pv_model, "timeout_s": pv_timeout, "input_format": "stdin_delimited", "queue": "pixverse",
+                 "lock_wait_s": max(1.0, min(lock_wait, _remaining() - spare))},
                 system_prompt,
                 user_prompt,
-                priority=True,
+                priority=0.5,                                   # بعد السبك النهائي لأي فويس، وقبل فهرسة الذاكرة
+                deadline_at=t_start + deadline_s - spare,
             )
+
+        try:
+            res = _ask_pixverse()
+            # وقع بسرعة (زي err=5000): محاولة تانية. مش لو الحسابات خلصت أو الطابور فضل مشغول، لأن الإعادة وقتها تضييع وقت
+            if res.status == "try_next" and "مشغول" not in str(res.error) and "no eligible" not in str(res.error) and _remaining() > spare + 60:
+                logger.info("🔁 [AGENT_BRIEF] PixVerse وقع (%s)، محاولة تانية", str(res.error or "")[:80])
+                time.sleep(BRIEF_RETRY_GAP)
+                res = _ask_pixverse()
             if res.ok and not guards.is_refusal_text(res.text):
                 return {"text": res.text.strip(), "provider": "pixverse", "model": res.model or pv_model, "elapsed_s": res.elapsed_s, "skipped": skipped}
             why = "refusal" if (res.ok and guards.is_refusal_text(res.text)) else (res.error or "empty")
@@ -860,7 +876,7 @@ def build_agent_brief(
     if not src_text:
         return {"ok": False, "text": "", "warnings": [], "new_glossary": 0, "new_suggestions": 0, "provider": "", "model": "", "elapsed_s": 0.0}
 
-    cap = int(getattr(Config, "AGENT_BRIEF_MAX_CHARS", 3500) or 3500)
+    cap = int(getattr(Config, "AGENT_BRIEF_MAX_CHARS", 12000) or 12000)
 
     # بطاقة السياق الحي: shadow = قياس فقط · brief/full = تلميح مؤقت غير موثوق. أي خطأ ➔ نكمل بلا سياق
     ac_mode = getattr(Config, "ACTIVE_CONTEXT_MODE", "off")
@@ -1002,7 +1018,9 @@ def build_agent_brief(
 
     # قص حسب الميزانية المستقلة
     if len(brief_text) > cap:
-        brief_text = brief_text[:cap].rsplit("\n", 1)[0].strip()
+        logger.warning("✂️ [AGENT_BRIEF] الرسالة %d حرف واتقصت عند %d", len(brief_text), cap)
+        cut = brief_text[:cap]
+        brief_text = cut[:max(cut.rfind("\n"), cut.rfind(" "), cap // 2)].strip() + "\n[… الباقي اتقص، كمّل من الخام]"
 
     footer_notes = []
     if used_llm and used_provider != "custom":
@@ -1079,6 +1097,7 @@ def send_agent_brief(
     use_llm: bool = True,
     pre_brief: dict = None,
     settle_tasks=None,
+    checklist=None,
 ):
     """
     يرسل الرسالة التالتة (🧭 تجهيز للوكيل):
@@ -1126,7 +1145,7 @@ def send_agent_brief(
             else:
                 cur_status = str(pre_brief.get("last_status") or "").strip()
             _on_progress(cur_status or "⏳ جاري تجهيز رسالة الوكيل...")
-            wait_cap = float(getattr(Config, "AGENT_BRIEF_CHAIN_DEADLINE_SEC", 300.0) or 300.0) + 15.0
+            wait_cap = float(getattr(Config, "AGENT_BRIEF_CHAIN_DEADLINE_SEC", 420.0) or 420.0) + 15.0
             done_ev.wait(timeout=wait_cap)
         if done_ev.is_set():
             cand = pre_brief.get("res")
@@ -1155,6 +1174,8 @@ def send_agent_brief(
             f" · تخطي: {', '.join(res.get('skipped') or [])}" if res.get("skipped") else "",
         )
     copy_part = res.get("copy_text") or res.get("text")
+    if checklist is not None:                                   # بعد السقف وبعد الذاكرة: للعرض بس
+        copy_part = checklist.add_to(copy_part)
     footer_part = res.get("footer") or ""
     if settle_tasks is not None:
         task_note = settle_tasks(res.get("tasks"), bool(res.get("tasks_doubtful")))

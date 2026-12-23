@@ -181,7 +181,7 @@ class LiveMessageController:
                 return False
 
     def finalize(self, golden_text, is_golden=True, telemetry=None, reply_markup=None,
-                 gemini_text=None, shelby_text=None, synth_provider=None, drafts=None, synth_model=None):
+                 gemini_text=None, shelby_text=None, synth_provider=None, drafts=None, synth_model=None, checklist=None):
         """
         اعتماد وتسليم النتيجة النهائية:
         1. يقفل الحية نهائياً (finalized = True).
@@ -201,6 +201,9 @@ class LiveMessageController:
         max_chunks = int(display_cfg.get("max_chunks_per_output", MAX_FINAL_CHUNKS))
         silent_followups = bool(display_cfg.get("silent_followups", True))
 
+        # الجرد في الرسالة بس، والمسودة المحفوظة من غيره
+        shown_text = checklist.add_to(golden_text) if checklist is not None and is_golden else golden_text
+
         # لو كان مؤقت التراجع نشطاً: انتظار لمرة واحدة بحد أقصى 10 ثوانٍ خارج القفل (DEC-P2-04/09)
         now = time.monotonic()
         if self._rate_limited_until > now:
@@ -214,7 +217,7 @@ class LiveMessageController:
 
             if is_golden:
                 full_html = synthesizer_final_message_html(
-                    golden_text,
+                    shown_text,
                     gemini_text=gemini_text,
                     shelby_text=shelby_text,
                     role_id=self.role_id,
@@ -1218,6 +1221,18 @@ def _deliver_shelby_rescue(raw, model, role_id, gl, l2, reason, mode, footer_htm
     return _start_bg_thread(_bg_shelby_rescue)
 
 
+def _start_checklist(raw_text, gl):
+    """جرد بنود الفويس في الخلفية (T-90). None لو السويتش مقفول أو الفويس قصير."""
+    try:
+        import checklist
+        if not checklist.enabled():
+            return None
+        return checklist.start(_apply_glossary(gl, raw_text, target="polished", count_hits=False)[0] if gl is not None else raw_text)
+    except Exception as e:
+        logger.warning("⚠️ checklist start: %s", type(e).__name__)
+        return None
+
+
 def _start_parallel_agent_brief(raw_text, gl, entry_id):
     """
     التوازي في التجهيز والترتيب في التسليم (إجماع جولة 11 — 4 موديلات):
@@ -1309,6 +1324,7 @@ def _sync_autothread_result(
     result=None,
     res_lock=None,
     pre_brief=None,
+    checklist=None,
 ):
     """يربط نتيجة الفويس بالخيط التلقائي، يحدّث الذاكرة المتطورة، ويطلق بوابة الرسالة التالتة 🧠 (P4-03/04)."""
     if thread_res and chat_id is not None:
@@ -1377,6 +1393,8 @@ def _sync_autothread_result(
             )
             if pre_brief is not None:
                 brief_kw["pre_brief"] = pre_brief
+            if checklist is not None:
+                brief_kw["checklist"] = checklist
             brief_mid = assistant.send_agent_brief(**brief_kw)
             if brief_mid is not None and result is not None and res_lock is not None:
                 with res_lock:
@@ -1501,6 +1519,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
 
     use_short_above = (draft_separated and draft_sent)
     pre_brief = _start_parallel_agent_brief(raw, gl, entry_id)
+    items_list = _start_checklist(raw, gl)
 
     def _draft_fallback_view(status, short_html, err_detail=None):
         if use_short_above or not polished:
@@ -2050,6 +2069,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                 telemetry=telemetry,
                 synth_provider=synth_prov,
                 synth_model=synth_model,
+                checklist=items_list,
             )
             if sent_mids:
                 with res_lock:
@@ -2151,6 +2171,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             result=result,
             res_lock=res_lock,
             pre_brief=pre_brief,
+            checklist=items_list,
         )
 
     def _bg_synthesizer():
@@ -2264,6 +2285,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
                         gemini_text=polished,
                         shelby_text=s_text,
                         synth_provider=synth_provider,
+                        checklist=items_list,
                     )
                     if sent_mids:
                         with res_lock:
@@ -2360,6 +2382,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
             result=result,
             res_lock=res_lock,
             pre_brief=pre_brief,
+            checklist=items_list,
         )
 
     return _start_bg_thread(_bg_synthesizer)

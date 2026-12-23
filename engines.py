@@ -203,9 +203,11 @@ class LocalCliDriver:
         queue_name = str(prov_cfg.get("queue") or prov_name).strip()
         q_lock = get_queue_lock(queue_name, max_waiters=opts.get("max_waiters", 8))
         lock_wait = _effective_lock_wait(prov_cfg, timeout_s, opts)
-        if not q_lock.acquire(timeout=lock_wait, priority=bool(opts.get("priority", False))):
+        if not q_lock.acquire(timeout=lock_wait, priority=opts.get("priority") or False):
             return EngineResult("try_next", error=f"طابور '{queue_name}' مشغول (تجاوز انتظار القفل {lock_wait:.0f}ث)",
                                 provider=prov_name, model=model_label, elapsed_s=time.monotonic() - t0)
+        if opts.get("deadline_at"):                             # اللي استنى دوره كتير مهلته بتقل، فالميعاد الكلي ثابت
+            timeout_s = max(5.0, min(timeout_s, float(opts["deadline_at"]) - time.monotonic()))
 
         popen_fn = opts.get("process_factory") or subprocess.Popen
         popen_kwargs = {

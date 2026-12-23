@@ -467,9 +467,11 @@ class Config:
     FREE_CHAT_ENABLED = os.environ.get("FREE_CHAT_ENABLED", "1") not in ("0", "false", "False", "")
     SMART_PARTNER_ENABLED = os.environ.get("SMART_PARTNER_ENABLED", "1") not in ("0", "false", "False", "")
     AGENT_BRIEF_ENABLED = os.environ.get("AGENT_BRIEF_ENABLED", "1") not in ("0", "false", "False", "")
-    AGENT_BRIEF_MAX_CHARS = int(os.environ.get("AGENT_BRIEF_MAX_CHARS", "3500"))
+    AGENT_BRIEF_MAX_CHARS = int(os.environ.get("AGENT_BRIEF_MAX_CHARS", "12000"))     # حماية من رد جامح بس. الطويل بيتقسم رسايل، مابيتقصش
     AGENT_BRIEF_PIXVERSE_TIMEOUT = float(os.environ.get("AGENT_BRIEF_PIXVERSE_TIMEOUT", "180.0"))
-    AGENT_BRIEF_CHAIN_DEADLINE_SEC = float(os.environ.get("AGENT_BRIEF_CHAIN_DEADLINE_SEC", "300.0"))
+    # بتستنى دورها في طابور pixverse أطول من أطول مرحلة بتمسكه (السبك 180ث)، بدل ما تروح لبديل أضعف (T-90)
+    AGENT_BRIEF_LOCK_WAIT_SEC = float(os.environ.get("AGENT_BRIEF_LOCK_WAIT_SEC", "200.0"))
+    AGENT_BRIEF_CHAIN_DEADLINE_SEC = float(os.environ.get("AGENT_BRIEF_CHAIN_DEADLINE_SEC", "420.0"))
     AGENT_BRIEF_REPLACE_ON_FINAL = os.environ.get("AGENT_BRIEF_REPLACE_ON_FINAL", "1") not in ("0", "false", "False", "")
     AGENT_BRIEF_PARALLEL_FROM_RAW = os.environ.get("AGENT_BRIEF_PARALLEL_FROM_RAW", "1") not in ("0", "false", "False", "")
     LIVE_REPLACE_ON_FINAL = os.environ.get("LIVE_REPLACE_ON_FINAL", "1") not in ("0", "false", "False", "")
@@ -487,6 +489,9 @@ class Config:
     MEMORY_FACT_DETAILS_MODE = "on" if os.environ.get("MEMORY_FACT_DETAILS_MODE", "off").strip().lower() == "on" else "off"
     # مع البطاقات: معلومات قديمة عن موضوع الفويس نفسه، حتى لو مالوش بطاقة (T-82). off = زي ما كانت
     MEMORY_RELATED_FACTS = "on" if os.environ.get("MEMORY_RELATED_FACTS", "off").strip().lower() == "on" else "off"
+    # جرد البنود المرقمة والمراجعة الذاتية في آخر الرسالتين التانية والتالتة (checklist.py). off = زي ما كانت
+    MESSAGE_CHECKLIST = "on" if os.environ.get("MESSAGE_CHECKLIST", "off").strip().lower() == "on" else "off"
+    MESSAGE_CHECKLIST_TIMEOUT = float(os.environ.get("MESSAGE_CHECKLIST_TIMEOUT", "25"))
     # المراجعة الدورية للبطاقات (memory_council.py): off · review = يعرض ويستنى موافقة · auto = يكتب ومعاه زرار رجوع
     _mco = os.environ.get("MEMORY_COUNCIL_MODE", "off").strip().lower()
     MEMORY_COUNCIL_MODE = _mco if _mco in ("off", "review", "auto") else "off"

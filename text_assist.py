@@ -40,7 +40,7 @@ class _ShelbyQueueCoordinator:
     يدعم:
       - سقف أقصى للمنتظرين (MAX_WAITERS = 8).
       - مهلة انتظار منفصلة للقفل (LOCAL_LOCK_WAIT_SEC = 45.0ث).
-      - أسبقية اختيارية للفويس النشط في مرحلة السبك النهائي (priority=True).
+      - أسبقية اختيارية: السبك النهائي (True) قبل الرسالة التالتة (0.5) قبل شغل الخلفية (False). المتساويين بترتيب وصولهم.
       - توافق كامل كبديل لـ Lock العادي (.acquire(timeout=...), .release()).
     """
     def __init__(self, max_waiters=8):
@@ -73,7 +73,7 @@ class _ShelbyQueueCoordinator:
             entry = [ticket_id, evt, priority]
             if priority:
                 idx = 0
-                while idx < len(self._waiters) and self._waiters[idx][2]:
+                while idx < len(self._waiters) and self._waiters[idx][2] >= priority:
                     idx += 1
                 self._waiters.insert(idx, entry)
             else:
