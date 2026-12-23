@@ -6,8 +6,9 @@ tools/active_context_watcher.py — يبني «بطاقة السياق الحي�
 - بلا --push: لا شبكة ولا مفاتيح؛ يكتب runtime/active_context.json محلياً لا غير.
 - مع --push: المفتاح من Windows Credential Manager فقط (لا ملف ولا متغير بيئة ولا سطر أوامر)، ولا يُطبع أبداً.
   المالك يخزّنه بنفسه: cmdkey /generic:BotHosting-ActiveContext /user:api /pass   (يسأل عنه ولا يظهر على الشاشة)
-- المصدر: قاعدة ملخصات Antigravity بوضع القراءة فقط (mode=ro). لا يخرج منها نص محادثة:
-  العنوان واسم المشروع والمصطلحات الإنجليزية المتكررة فقط، وكلها تمر على active_context.scrub_field.
+- المصدر: قاعدة ملخصات Antigravity وقاعدة OpenCode، والاتنين بوضع القراءة فقط (mode=ro). لا يخرج منهما نص محادثة:
+  العنوان (بلا أي مسار) واسم المشروع والمصطلحات الإنجليزية المتكررة فقط، وكلها تمر على active_context.scrub_field.
+- OpenCode ملحق: غيابه أو تغيّر شكل قاعدته لا يوقف بطاقة Antigravity. الإيقاف: --opencode-db ""
 - مع --push أيضاً: يسحب مهام «سجل مهمة: ...» من البوت كل 5 دقائق إلى ملف مهام مقروء (إلحاق فقط، ولا يمسح شيئاً على السيرفر).
 - مع --push أيضاً: يرفع ملخصاً للقراءة فقط من مهام Zizo Hub (tools/zizo_hub_state.py) لو اتغيّرت، ومرة كل 5 دقائق على الأكثر.
   فشله لا يوقف البطاقة ولا سحب المهام. الإيقاف: --hub-tasks ""
@@ -39,6 +40,7 @@ import active_context as ac  # noqa: E402
 import zizo_hub_state as zhs  # noqa: E402  (بجانب هذا الملف)
 
 DEFAULT_DB = os.path.join(os.path.expanduser("~"), ".gemini", "antigravity", "conversation_summaries.db")
+DEFAULT_OPENCODE_DB = os.path.join(os.path.expanduser("~"), ".local", "share", "opencode", "opencode.db")
 DEFAULT_OUT = os.path.join(ROOT, "runtime", "active_context.json")
 DEFAULT_PUSHED = os.path.join(ROOT, "runtime", "active_context.pushed.json")   # آخر نسخة أكّد السيرفر استلامها
 API_BASE = "https://bot-hosting.net/api/v1/deployments/"
@@ -57,11 +59,13 @@ BACKOFF_MAX_S = 1800
 MAX_IDLE_S = 6 * 3600          # أقدم من نافذة WARM لا يفيد البوت، فلا نكتبه أصلاً
 HEARTBEAT_S = 600              # نفس الموضوع والمالك ما زال يكتب ➔ تجديد العمر والمصطلحات كل 10 دقائق على الأكثر
 TERM_CHUNKS = 3
+TERM_TEXT_MAX = 20_000         # أقصى ما يُقرأ من رسالة OpenCode واحدة لاستخراج المصطلحات
 LOG_MAX = 256 * 1024
 
 _NOISE_RE = re.compile(r"(?i)\b(?:https?|file|ftp)://\S+|[\w.+\-]+@[\w\-]+\.[\w.\-]+")
 _WORD_RE = re.compile(r"(?<![\w@/\\.\-])[A-Za-z][A-Za-z0-9_.\-]{1,30}[A-Za-z0-9](?![\w@/\\])")
 _VERSIONED_RE = re.compile(r"^[A-Za-z]+[\-_]\d{1,3}(?:\.\d{1,2})?$")      # GPT-6.3 · g_169
+_UNTITLED_RE = re.compile(r"New session - \d{4}-")                      # عنوان OpenCode المؤقت قبل ما يسمّي الشات
 
 
 def _parse_ts(value):
@@ -98,10 +102,20 @@ def extract_terms(texts, limit=ac.MAX_TERMS):
     return [w for w, n in counts.most_common() if n >= 2][:limit]
 
 
+def _safe_title(text):
+    """العنوان بلا أي مسار على الجهاز، أو "" لو لم يبق منه شيء آمن."""
+    s = zhs.clean_title(text)
+    return "" if s == zhs.HIDDEN else s
+
+
+def _open_ro(db_path):
+    uri = "file:" + urllib.parse.quote(os.path.abspath(db_path).replace("\\", "/")) + "?mode=ro"
+    return sqlite3.connect(uri, uri=True, timeout=1.0)
+
+
 def collect_antigravity(db_path, now):
     """آخر 3 شاتات كتب فيها المالك خلال نافذة WARM (الأحدث أولاً)."""
-    uri = "file:" + urllib.parse.quote(os.path.abspath(db_path).replace("\\", "/")) + "?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=1.0)
+    conn = _open_ro(db_path)
     try:
         rows = conn.execute(
             "SELECT conversation_id, title, preview, workspace_uris, last_user_input_time"
@@ -118,7 +132,7 @@ def collect_antigravity(db_path, now):
             chats.append({
                 "source": "antigravity",
                 "id": cid,
-                "title": title or preview,
+                "title": _safe_title(title or preview),
                 "project": _project_name(uris),
                 "terms": extract_terms(t for row in chunks for t in row),
                 "idle_s": now - ts,
@@ -127,6 +141,99 @@ def collect_antigravity(db_path, now):
         conn.close()
     chats.sort(key=lambda c: c["idle_s"])
     return chats[:ac.MAX_CHATS]
+
+
+def _typed_by_owner(raw, viewed):
+    """
+    هل كتب المالك هذه الرسالة في تطبيق OpenCode، أم أرسلها سكربت (opencode run / API)؟
+    رسالة التطبيق معها metadata (الوكيل والموديل)، أو بلا حقل files وفي شات فتحه المالك. رسالة السكربت: files فارغ بلا metadata.
+    time_viewed وحده لا يكفي: التطبيق يحدّثه مع نهاية رد الوكيل، ومع جلسات آلية مثل AUTO_MEMORY_CYCLE.
+    """
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    return bool(data.get("metadata")) or ("files" not in data and bool(viewed))
+
+
+def _opencode_project(directory):
+    """اسم المجلد فقط. مجلد المستخدم نفسه أو جذر القرص ليس مشروعاً، واسمه قد يكون اسم صاحب الجهاز."""
+    path = str(directory or "").replace("\\", "/").rstrip("/")
+    home = os.path.expanduser("~").replace("\\", "/").rstrip("/")
+    name = path.rsplit("/", 1)[-1]
+    return "" if path.casefold() == home.casefold() or name.endswith(":") else name
+
+
+def _opencode_texts(conn, session_id):
+    """آخر رسائل المالك وآخر ردود الوكيل المكتوبة، بلا مسارات. ناتج الأدوات والتفكير لا يُقرآن."""
+    rows = conn.execute("SELECT data FROM session_message WHERE session_id = ? AND type = 'user'"
+                        " ORDER BY seq DESC LIMIT ?", (session_id, TERM_CHUNKS)).fetchall()
+    rows += conn.execute("SELECT data FROM session_part WHERE session_id = ? AND type = 'text'"
+                         " ORDER BY time_created DESC LIMIT ?", (session_id, TERM_CHUNKS)).fetchall()
+    for (raw,) in rows:
+        try:
+            text = json.loads(raw).get("text")
+        except (ValueError, AttributeError):
+            continue
+        yield zhs._PATH_RE.sub(" ", str(text or "")[:TERM_TEXT_MAX])
+
+
+def collect_opencode(db_path, now):
+    """آخر 3 شاتات OpenCode رئيسية كتب فيها المالك بنفسه خلال نافذة WARM. الوكلاء الفرعيون والمؤرشف والجلسات الآلية خارجها."""
+    conn = _open_ro(db_path)
+    try:
+        chats = {}
+        for sid, title, directory, viewed, raw, ms in conn.execute(
+                "SELECT s.id, s.title, s.directory, s.time_viewed, m.data, m.time_created"
+                " FROM session_message m JOIN session_v2 s ON s.id = m.session_id"
+                " WHERE m.type = 'user' AND m.time_created >= ? AND s.parent_id IS NULL AND s.time_archived IS NULL"
+                " ORDER BY m.time_created DESC", ((now - MAX_IDLE_S) * 1000,)):
+            if sid in chats or not _typed_by_owner(raw, viewed):
+                continue
+            chats[sid] = {
+                "source": "opencode",
+                "id": sid,
+                "title": "" if _UNTITLED_RE.match(title or "") else _safe_title(title),
+                "project": _opencode_project(directory),
+                "terms": extract_terms(_opencode_texts(conn, sid)),
+                "idle_s": now - ms / 1000,
+            }
+            if len(chats) == ac.MAX_CHATS:
+                break
+        return list(chats.values())
+    finally:
+        conn.close()
+
+
+_opencode_error = None
+
+
+def _opencode_or_nothing(db_path, now):
+    """
+    غير مثبت أو شكل قاعدته تغيّر ➔ [] وسطر واحد في اللوج، وبطاقة Antigravity تكمل.
+    مشغول لحظياً ➔ نرفع الخطأ فتُتخطى الدورة: وإلا خرجت شاتاته من البطاقة ورجعت بعد دقيقة، برفعتين بلا داع.
+    """
+    global _opencode_error
+    if not db_path or not os.path.isfile(db_path):
+        return []
+    try:
+        chats, error = collect_opencode(db_path, now), None
+    except (sqlite3.Error, TypeError, ValueError) as e:
+        if (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            raise
+        chats, error = [], type(e).__name__
+    if error and error != _opencode_error:
+        print(f"[{time.strftime('%H:%M:%S')}] شاتات OpenCode متعذرة ({error}). البطاقة مكملة من غيرها.", flush=True)
+    _opencode_error = error
+    return chats
+
+
+def collect(db_path, opencode_db, now):
+    """أحدث 3 شاتات من المصدرين معاً."""
+    chats = collect_antigravity(db_path, now) + _opencode_or_nothing(opencode_db, now)
+    return sorted(chats, key=lambda c: c["idle_s"])[:ac.MAX_CHATS]
 
 
 def should_write(prev, prev_at, new, now):
@@ -311,14 +418,14 @@ def _read_prev(path):
         return None, 0.0
 
 
-def run_once(db_path, out_path, now=None, send=None):
+def run_once(db_path, out_path, now=None, send=None, opencode_db=None):
     """
     يعيد (الحمولة، حجم ما كُتب أو 0).
     مع send: ملف out_path = آخر نسخة استلمها السيرفر، ولا يُكتب إلا بعد نجاح الرفع؛ فأي فشل يُعاد في الدورة
     التالية ببطاقة جديدة محسوبة وقتها، بلا طابور وبلا عمر قديم.
     """
     now = time.time() if now is None else now
-    payload = ac.build_payload(collect_antigravity(db_path, now))
+    payload = ac.build_payload(collect(db_path, opencode_db, now))
     prev, prev_at = _read_prev(out_path)
     if not should_write(prev, prev_at, payload, now):
         return payload, 0
@@ -397,6 +504,7 @@ def _single_instance(path):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="بطاقة السياق الحي — محلي، والرفع بـ --push فقط")
     ap.add_argument("--db", default=DEFAULT_DB)
+    ap.add_argument("--opencode-db", default=DEFAULT_OPENCODE_DB, help="قاعدة OpenCode للقراءة فقط. فارغ = Antigravity وحده")
     ap.add_argument("--out", default=None)
     ap.add_argument("--interval", type=float, default=60.0)
     ap.add_argument("--once", action="store_true")
@@ -436,7 +544,7 @@ def main(argv=None):
         while True:
             wait = max(10.0, args.interval)
             try:
-                payload, size = run_once(args.db, args.out, send=send)
+                payload, size = run_once(args.db, args.out, send=send, opencode_db=args.opencode_db)
                 fails = 0
                 if args.show:
                     print(json.dumps(payload, ensure_ascii=False, indent=2))

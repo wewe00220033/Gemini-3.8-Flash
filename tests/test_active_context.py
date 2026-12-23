@@ -149,6 +149,105 @@ def test_watcher_picks_three_recent_user_chats_and_leaks_no_text(tmp_path):
     assert open(db, "rb").read() == before
 
 
+APP = {"metadata": {"agent": "build", "model": {"modelID": "m"}}}      # رسالة مكتوبة في تطبيق OpenCode
+SCRIPT = {"files": []}                                                 # رسالة من opencode run أو API
+
+
+def _make_opencode(path, rows):
+    """rows: (id, title, ts, fields) — fields: حقول الرسالة، ومعها parent/archived/viewed/directory/text/reply اختيارياً."""
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE session_v2 (id, title, directory, parent_id, time_viewed, time_archived)")
+    conn.execute("CREATE TABLE session_message (id, session_id, type, seq, time_created, data)")
+    conn.execute("CREATE TABLE session_part (message_id, session_id, ordinal, type, time_created, data)")
+    for n, (sid, title, ts, f) in enumerate(rows):
+        msg = {k: f[k] for k in ("metadata", "files") if k in f}
+        msg["text"] = f.get("text", "سر عائلي خاص OpenCode ثم OpenCode")
+        if not conn.execute("SELECT 1 FROM session_v2 WHERE id = ?", (sid,)).fetchone():
+            conn.execute("INSERT INTO session_v2 VALUES (?,?,?,?,?,?)", (
+                sid, title, f.get("directory", r"D:\SMS\My-Proj"), f.get("parent"), f.get("viewed"), f.get("archived")))
+        conn.execute("INSERT INTO session_message VALUES (?,?,'user',?,?,?)",
+                     (f"m{n}", sid, n, int(ts * 1000), json.dumps(msg, ensure_ascii=False)))
+        for i, (kind, text) in enumerate(f.get("reply", [])):
+            conn.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?)",
+                         (f"m{n}", sid, i, kind, int(ts * 1000), json.dumps({"text": text}, ensure_ascii=False)))
+    conn.commit()
+    conn.close()
+
+
+def test_opencode_and_antigravity_share_the_three_places_by_recency(tmp_path):
+    db, oc, out = str(tmp_path / "s.db"), str(tmp_path / "o.db"), str(tmp_path / "runtime" / "a.json")
+    _make_db(db, [("a", "A", T0 - 60, ""), ("b", "B", T0 - 600, "")])
+    _make_opencode(oc, [("s1", "O1", T0 - 300, APP), ("s2", "O2", T0 - 900, APP)])
+    before = open(oc, "rb").read()
+    payload, size = w.run_once(db, out, now=T0, opencode_db=oc)
+    assert [(c["source"], c["title"]) for c in payload["chats"]] == [("antigravity", "A"), ("opencode", "O1"), ("antigravity", "B")]
+    o1 = payload["chats"][1]
+    assert o1["project"] == "My-Proj" and o1["terms"] == ["OpenCode"] and o1["idle_s"] == 300
+    text = open(out, encoding="utf-8").read()
+    assert 0 < size <= 2048 and not any(x in text for x in ("عائلي", "SMS", "D:", "s1"))
+    assert open(oc, "rb").read() == before
+    assert w.run_once(db, out, now=T0 + 60, opencode_db=oc)[1] == 0        # نفس المواضيع: لا كتابة ولا رفع
+
+
+def test_opencode_counts_only_what_the_owner_typed(tmp_path):
+    oc = str(tmp_path / "o.db")
+    _make_opencode(oc, [
+        ("live", "أول رد لسه شغال", T0 - 50, APP),                                  # time_viewed لسه فاضي
+        ("back", "رجع له المالك", T0 - 4 * HOUR, dict(APP, viewed=1)), ("back", "", T0 - 100, {}),   # رسالة متابعة بلا metadata
+        ("cron", "AUTO_MEMORY_CYCLE", T0 - 10, dict(SCRIPT, viewed=1)),            # آلية وفتحها المالك
+        ("run", "LIVE_TEST", T0 - 10, SCRIPT), ("api", "API", T0 - 10, {}),
+        ("sub", "وكيل فرعي", T0 - 10, dict(APP, parent="live")), ("arch", "مؤرشف", T0 - 10, dict(APP, archived=1)),
+        ("old", "قديم", T0 - 7 * HOUR, APP),
+        ("mix", "بدأه المالك وكمّله سكربت", T0 - 200, dict(APP, viewed=1)), ("mix", "", T0 - 5, SCRIPT),
+    ])
+    assert [(c["id"], round(c["idle_s"])) for c in w.collect_opencode(oc, T0)] == [("live", 50), ("back", 100), ("mix", 200)]
+
+
+def test_no_path_username_or_placeholder_title_leaves_the_pc(tmp_path):
+    db, oc, out = str(tmp_path / "s.db"), str(tmp_path / "o.db"), str(tmp_path / "runtime" / "a.json")
+    home = os.path.expanduser("~")
+    said = r"شوف D:\Private Folder\Secret-Name\x.py" + "\n"
+    _make_db(db, [("a", r"راجع C:\Users\Somebody\Hidden-Dir\a.md", T0 - 60, "")])
+    _make_opencode(oc, [
+        ("s1", r"اقرأ C:\Users\Somebody\Hidden-Dir\a.md", T0 - 70, dict(
+            APP, directory=home, text=said * 3 + "Zizo-Hub Zizo-Hub",
+            reply=[("text", "GPT-6.3 GPT-6.3"), ("tool", "Tool-Out Tool-Out"), ("reasoning", "Think-Out Think-Out")])),
+        ("s2", "New session - 2026-12-23T10:00:00.000Z", T0 - 80, dict(APP, directory="D:\\"))])
+    chats = w.run_once(db, out, now=T0, opencode_db=oc)[0]["chats"]
+    assert [(c["title"], c["project"]) for c in chats] == [("راجع …", "My-Proj"), ("اقرأ …", ""), ("", "")]
+    assert set(chats[1]["terms"]) == {"Zizo-Hub", "GPT-6.3"}
+    text = open(out, encoding="utf-8").read()
+    assert not any(x in text for x in ("Somebody", "Hidden", "Private", "Folder", "Secret", "New session", os.path.basename(home)))
+
+
+def test_opencode_trouble_never_drops_the_antigravity_card(tmp_path, monkeypatch, capsys):
+    db, out = str(tmp_path / "s.db"), str(tmp_path / "runtime" / "a.json")
+    _make_db(db, [("a", "A", T0 - 60, "")])
+    changed = tmp_path / "changed.db"
+    sqlite3.connect(changed).execute("CREATE TABLE other (x)").connection.close()
+    broken = tmp_path / "broken.db"
+    broken.write_bytes(b"not a database" * 100)
+    monkeypatch.setattr(w, "_opencode_error", None)
+    for path in (None, "", str(tmp_path / "missing.db"), str(changed), str(changed), str(broken)):
+        assert [c["title"] for c in w.run_once(db, out, now=T0, opencode_db=path)[0]["chats"]] == ["A"]
+    assert capsys.readouterr().out.count("شاتات OpenCode متعذرة") == 2      # مرة لكل سبب، لا مرة كل دقيقة
+
+
+def test_opencode_busy_skips_the_cycle_instead_of_flapping(tmp_path, monkeypatch):
+    db, oc, out = str(tmp_path / "s.db"), str(tmp_path / "o.db"), str(tmp_path / "runtime" / "a.json")
+    _make_db(db, [("a", "A", T0 - 60, "")])
+    _make_opencode(oc, [("s1", "O1", T0 - 300, APP)])
+    w.run_once(db, out, now=T0, opencode_db=oc)
+    before = open(out, "rb").read()
+    monkeypatch.setattr(w, "_open_ro", lambda p, real=w._open_ro: sqlite3.connect(p, timeout=0) if p == oc else real(p))
+    holder = sqlite3.connect(oc)
+    holder.execute("BEGIN EXCLUSIVE")
+    with pytest.raises(sqlite3.OperationalError):
+        w.run_once(db, out, now=T0 + 60, opencode_db=oc)
+    holder.close()
+    assert open(out, "rb").read() == before
+
+
 def test_write_policy_change_heartbeat_and_silence():
     p = ac.build_payload([chat(idle_s=5)])
     assert w.should_write(None, 0, p, T0)
@@ -269,7 +368,7 @@ def test_failed_push_is_retried_with_a_fresh_card(tmp_path):
 def test_main_without_key_or_with_revoked_key_exits(tmp_path, monkeypatch, capsys):
     db = str(tmp_path / "s.db")
     _make_db(db, [("a", "A", w.time.time() - 60, "")])
-    args = ["--db", db, "--out", str(tmp_path / "r" / "p.json"), "--push", "--deployment", "d"]
+    args = ["--db", db, "--opencode-db", "", "--out", str(tmp_path / "r" / "p.json"), "--push", "--deployment", "d"]
     monkeypatch.setattr(w, "read_api_key", lambda: None)
     assert w.main(args) == 3
 
