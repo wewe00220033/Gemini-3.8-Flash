@@ -876,7 +876,7 @@ def build_agent_brief(
     if not src_text:
         return {"ok": False, "text": "", "warnings": [], "new_glossary": 0, "new_suggestions": 0, "provider": "", "model": "", "elapsed_s": 0.0}
 
-    cap = int(getattr(Config, "AGENT_BRIEF_MAX_CHARS", 12000) or 12000)
+    cap = max(int(getattr(Config, "AGENT_BRIEF_MAX_CHARS", 40000) or 40000), 3 * len(src_text))
 
     # بطاقة السياق الحي: shadow = قياس فقط · brief/full = تلميح مؤقت غير موثوق. أي خطأ ➔ نكمل بلا سياق
     ac_mode = getattr(Config, "ACTIVE_CONTEXT_MODE", "off")
@@ -1016,7 +1016,7 @@ def build_agent_brief(
         drafts=[],
     )
 
-    # قص حسب الميزانية المستقلة
+    # سقف أمان لرد جامح بس. الرسالة الطويلة العادية بتتقسم في _send_smart_html
     if len(brief_text) > cap:
         logger.warning("✂️ [AGENT_BRIEF] الرسالة %d حرف واتقصت عند %d", len(brief_text), cap)
         cut = brief_text[:cap]

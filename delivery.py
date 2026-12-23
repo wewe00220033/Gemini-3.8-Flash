@@ -1226,13 +1226,13 @@ def _final_queue_calls(calls):
     return [c if c.get("only_if_previous_failed") else dict(c, lock_wait_s=Config.FINAL_LOCK_WAIT_SEC) for c in calls]
 
 
-def _start_checklist(raw_text, gl):
+def _start_checklist(raw_text, gl, job=""):
     """جرد بنود الفويس في الخلفية (T-90). None لو السويتش مقفول أو الفويس قصير."""
     try:
         import checklist
         if not checklist.enabled():
             return None
-        return checklist.start(_apply_glossary(gl, raw_text, target="polished", count_hits=False)[0] if gl is not None else raw_text)
+        return checklist.start(_apply_glossary(gl, raw_text, target="polished", count_hits=False)[0] if gl is not None else raw_text, job)
     except Exception as e:
         logger.warning("⚠️ checklist start: %s", type(e).__name__)
         return None
@@ -1524,7 +1524,7 @@ def _deliver_synthesizer(raw, polished, role_id, gl, l2, session_name, sender, a
 
     use_short_above = (draft_separated and draft_sent)
     pre_brief = _start_parallel_agent_brief(raw, gl, entry_id)
-    items_list = _start_checklist(raw, gl)
+    items_list = _start_checklist(raw, gl, job_id or entry_id)
 
     def _draft_fallback_view(status, short_html, err_detail=None):
         if use_short_above or not polished:

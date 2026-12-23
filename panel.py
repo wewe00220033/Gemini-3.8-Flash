@@ -54,7 +54,7 @@ SET_WHITELIST = {
     "pixverse_model":           ("choice", Config.PIXVERSE_CHAT_MODELS, "موديل PixVerse"),
     "agent_brief_enabled":      ("bool", None, "الرسالة التالتة للوكيل"),
     "tasks_answer_enabled":     ("bool", None, "الرد على «عندي إيه مفتوح؟»"),
-    "agent_brief_max_chars":    ("int", (500, 12000), "سقف الرسالة التالتة"),
+    "agent_brief_max_chars":    ("int", (500, 100000), "سقف أمان الرسالة التالتة (حرف)"),
     "agent_brief_pixverse_timeout": ("int", (30, 300), "مهلة PixVerse للرسالة التالتة (ث)"),
     "memory_digest_interval":   ("int", (5, 360), "أقل فاصل لتنظيم الذاكرة (د)"),
     "memory_digest_interval_max": ("int", (5, 360), "أقصى فاصل لتنظيم الذاكرة (د)"),

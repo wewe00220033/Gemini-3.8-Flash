@@ -470,7 +470,7 @@ class Config:
     FREE_CHAT_ENABLED = os.environ.get("FREE_CHAT_ENABLED", "1") not in ("0", "false", "False", "")
     SMART_PARTNER_ENABLED = os.environ.get("SMART_PARTNER_ENABLED", "1") not in ("0", "false", "False", "")
     AGENT_BRIEF_ENABLED = os.environ.get("AGENT_BRIEF_ENABLED", "1") not in ("0", "false", "False", "")
-    AGENT_BRIEF_MAX_CHARS = int(os.environ.get("AGENT_BRIEF_MAX_CHARS", "12000"))     # حماية من رد جامح بس. الطويل بيتقسم رسايل، مابيتقصش
+    AGENT_BRIEF_MAX_CHARS = int(os.environ.get("AGENT_BRIEF_MAX_CHARS", "40000"))     # سقف أمان لرد جامح (لوب) بس، وبيعلى مع الفويس الطويل (3 أضعاف كلامه). اللي تحته بيتقسم رسايل، مابيتقصش
     AGENT_BRIEF_PIXVERSE_TIMEOUT = float(os.environ.get("AGENT_BRIEF_PIXVERSE_TIMEOUT", "180.0"))
     # بتستنى دورها في طابور pixverse أطول من أطول مرحلة بتمسكه (السبك 180ث)، بدل ما تروح لبديل أضعف (T-90)
     AGENT_BRIEF_LOCK_WAIT_SEC = float(os.environ.get("AGENT_BRIEF_LOCK_WAIT_SEC", "200.0"))

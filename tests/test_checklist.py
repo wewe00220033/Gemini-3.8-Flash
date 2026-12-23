@@ -139,6 +139,28 @@ def test_a_cut_is_never_silent(cfg, brief, monkeypatch):  # noqa: F811
     assert "الباقي اتقص" in html_text(sent[-1])
 
 
+def test_a_brief_over_the_old_cap_arrives_whole(cfg, brief):  # noqa: F811
+    """T-98: أكتر من 12,000 حرف (السقف القديم) بتوصل كلها رسايل نظيفة: كل سطر مرة واحدة، ومفيش سطر اتكسر بين رسالتين."""
+    lines = [f"السطر رقم {i} من رسالة طويلة جداً فيها تفاصيل كتير لازم توصل كلها للوكيل" for i in range(300)]
+    sent = brief(VOICE, "\n".join(lines))
+    third = sent[next(i for i, m in enumerate(sent) if "تجهيز للوكيل" in m):]
+    text = "\n".join(html_text(m) for m in third)
+    assert len("\n".join(lines)) > 20000 and "الباقي اتقص" not in text and len(third) >= 6
+    assert all(tg_format.utf16_len(m) <= 4000 and m.count("<pre>") == m.count("</pre>") == 1 for m in third)
+    assert [x for x in text.splitlines() if "السطر رقم" in x] == lines
+
+
+def test_the_safety_cap_stops_a_loop_and_grows_with_the_voice(cfg, monkeypatch):
+    """لوب من الموديل بيقف عند السقف، والفويس اللي كلامه أطول من السقف مابيتقصش."""
+    build = lambda raw, answer: assistant.build_agent_brief(raw, generate_fn=lambda *a, **k: (answer, None), record_review=False)["copy_text"]  # noqa: E731
+    assert cfg.AGENT_BRIEF_MAX_CHARS == 40000
+    looped = build("راجع الشغل كله", "نفس الجملة تاني وتالت. " * 5000)
+    assert len(looped) <= 40100 and looped.endswith("كمّل من الخام]")
+    monkeypatch.setattr(cfg, "AGENT_BRIEF_MAX_CHARS", 500)
+    voice = "راجع الشغل كله واحدة واحدة. " * 100
+    assert "اتقص" not in build(voice, voice) and len(build(voice, voice)) > 2500
+
+
 def html_text(m):
     import html
     return html.unescape(re.sub(r"</?(?:pre|b|i|code|blockquote)[^>]*>", "", m))
@@ -148,7 +170,7 @@ def html_text(m):
 def test_items_come_numbered_with_one_hidden_code(cfg):
     calls = []
     items = checklist.extract(VOICE, lambda system, text: (calls.append(system), (ITEMS, None))[1])
-    assert len(items) == 6 and len(calls) == 1                            # مفيش ناقص = نداء واحد بس
+    assert len(items) == 6 and calls == [checklist.SYSTEM_ITEMS, checklist.SYSTEM_TIDY]                            # مفيش ناقص = مفيش مراجعة
     block = checklist.render(items)
     assert [int(n) for n in re.findall(r"^(\d+)\. ", block, re.M)] == [1, 2, 3, 4, 5, 6]
     assert len(re.findall(r"\[كود: [A-Z0-9]{4}\]", block)) == 1 and "الـ6 بند" in block and "قبل ما تنهي ردك" in block
@@ -246,7 +268,7 @@ def test_a_request_with_no_trace_is_never_lost(cfg, review):
     """شبكة الأمان زي ما هي: المراجعة وقعت أو قالت «كامل» غلط، والطلب اللي مالوش أي أثر بينزل بكلامه."""
     said = []
     items = checklist.extract(VOICE, lambda *a: (said.append(1), (ITEMS.replace(ITEMS.splitlines()[3] + "\n", ""), None) if len(said) == 1 else review)[1])
-    assert len(said) == 2 and sum("(من كلامي بالنص)" in x for x in items) == 1
+    assert len(said) == 3 and sum("(من كلامي بالنص)" in x for x in items) == 1
 
 
 def test_a_new_request_after_a_question_stays_alone(cfg):
@@ -262,9 +284,11 @@ def test_a_dropped_name_or_number_goes_back_once_and_lands_in_its_item(cfg):
 
     def ask(system, text):
         said.append(text)
+        if system == checklist.SYSTEM_TIDY:
+            return "سليم", None
         return (first if len(said) == 1 else "- [7] ظبط المهلة على 3.5 ثانية وشغل الاختبارات على Playwright\n- [2] ضيف خانة"), None
     items = checklist.extract(raw, ask)
-    assert len(said) == 2 and "Playwright" in said[1].split("مش ظاهرة في الجرد:")[1] and "3.5" in said[1].split("مش ظاهرة في الجرد:")[1]
+    assert len(said) == 3 and "Playwright" in said[1].split("مش ظاهرة في الجرد:")[1] and "3.5" in said[1].split("مش ظاهرة في الجرد:")[1]
     assert len(items) == 7 and "3.5" in items[6] and "Playwright" in items[6]
     assert items[1] == "ضيف خانة للعنوان في صفحة التسجيل"                    # تكميل بيقصّ البند القديم مابيتقبلش
 
@@ -460,3 +484,105 @@ def test_off_is_the_same_as_before(brief, cfg, monkeypatch, tmp_path):  # noqa: 
     sent = _live(brief, monkeypatch, tmp_path, cfg, VOICE, "الرسالة المتظبطة")
     assert not any("الجرد" in m or "كود:" in m for m in sent) and any("الرسالة المتظبطة" in m for m in sent)
     assert guards.strip_paths("x") == "x"
+
+
+# ---------- T-98: نسخة من الجرد على السيرفر ----------
+def _saved(cfg, name="checklists.ndjson"):
+    import os
+
+    import store
+    return store.read_json_lines(os.path.join(cfg.DATA_DIR, "state", name))
+
+
+@pytest.fixture
+def data(cfg, monkeypatch, tmp_path):
+    monkeypatch.setattr(cfg, "DATA_DIR", str(tmp_path))
+    return cfg
+
+
+def test_the_sent_list_is_saved_once_with_its_job(data):
+    c = checklist.Checklist(VOICE, lambda *a: (ITEMS, None), job="job7")
+    second, third = c.add_to("التانية"), c.add_to("التالتة")
+    row, = _saved(data)                                                    # الرسالتين جرد واحد = سطر واحد
+    assert (row["job"], row["n"], len(row["items"])) == ("job7", 6, 6) and re.match(r"\d{4}-\d\d-\d\d \d\d:", row["at"])
+    assert "\n".join(row["items"]) in second and "\n".join(row["items"]) in third                       # بالحرف زي ما اتبعت
+    assert sum(f"[كود: {row['code']}]" in x for x in row["items"]) == 1 and [x.split(".")[0] for x in row["items"]] == list("123456")
+
+
+def test_no_list_means_no_line_and_a_full_disk_never_stops_the_message(data, monkeypatch):
+    import store
+    assert checklist.Checklist("بند واحد بس", lambda *a: ("- بند واحد بس", None)).block() == "" and _saved(data) == []
+    monkeypatch.setattr(store, "append_json_line", lambda *a, **k: (_ for _ in ()).throw(OSError("disk")))
+    assert "📋 الجرد: 6 بند" in checklist.Checklist(VOICE, lambda *a: (ITEMS, None)).block()
+
+
+def test_the_file_of_lists_never_grows_forever(data, monkeypatch):
+    monkeypatch.setattr(checklist, "STORE_MAX", 2000)
+    for i in range(12):
+        checklist.Checklist(VOICE, lambda *a: (ITEMS, None), job=f"j{i}").block()
+    old, new = _saved(data, "checklists.1.ndjson"), _saved(data)
+    assert old and new and [r["job"] for r in old + new] == [f"j{i}" for i in range(12 - len(old + new), 12)] and new[-1]["job"] == "j11"
+
+
+def test_the_live_path_saves_the_list_outside_the_memory(brief, data, monkeypatch, tmp_path):  # noqa: F811
+    import os
+    second, _third = _messages(_live(brief, monkeypatch, tmp_path, data, VOICE, "الرسالة المتظبطة للوكيل"))
+    row, = _saved(data)
+    assert "\n".join(row["items"]) in second and row["job"]
+    for folder, _d, files in os.walk(data.MEMORY_DIR):
+        for f in files:
+            assert row["code"] not in open(os.path.join(folder, f), encoding="utf-8", errors="ignore").read(), f
+
+
+# ---------- T-98: المدح والمعلومة العامة والمكرر مش بنود ----------
+MIXED = ["راجع شاشة الدفع على الموبايل", "الجرد وصل إمبارح 18 بند والشكل جميل جداً", "السيرفر الجديد شغال على Python 3.12", "انقل التقرير على السيرفر الجديد",
+         "شوف التقرير ناقصه إيه ويتحسن إزاي", "شوف إيه اللي محتاج تحسين في التقرير", "انقل التقرير على السيرفر"]
+
+
+def _tidied(answer, items=MIXED):
+    return checklist._tidy(items, (answer, None))
+
+
+def test_praise_goes_out_facts_join_their_request_and_repeats_become_one(cfg):
+    items, out = _tidied("- 2 كلام\n- 3 يشرح 4\n- 6 زي 5\n- 7 زي 4")
+    assert items == [MIXED[0], f"{MIXED[3]} ({MIXED[2]})", f"{MIXED[4]} — {MIXED[5]}"]        # المكرر اللي فيه كلام زيادة كلامه بيفضل
+    assert out == [MIXED[1], MIXED[6]]
+
+
+def test_a_repeat_keeps_the_fuller_wording(cfg):
+    short, full = "شوف إيه ناقص ومحتاج تحسين", "شوف إيه ناقص في الجرد ومحتاج تحسين، وقولي الحاجات الكويسة اللي أسيبها زي ما هي"
+    for items in ([short, full, "ضيف خانة"], [full, short, "ضيف خانة"]):
+        assert _tidied("2 زي 1", items) == ([full, "ضيف خانة"], [short])
+    words = ["شوف إيه ناقص في الموضوع أو محتاج تحسين عشان أحدده بالضبط", "شوف إيه ناقص أو عايز يتحسن ونبحث عنه، بدل ما يكون فيه حاجات كويسة وحاجات محتاجة تحسين ومش عارف أجيبها أو أملكها", "ضيف خانة"]
+    assert _tidied("2 زي 1", words) == ([f"{words[0]} — {words[1]}", "ضيف خانة"], [])
+
+
+@pytest.mark.parametrize("item", ["ليه مش Dynamic ومرونة عالية؟", "ماقلتليش إيه اللي حصل بالبلدي", "للأسف كل ده مش موجود", "عايزك تبعت الملخص", "ممنوع تلمس صفحة الدخول", "الزرار فيه مشكلة", "متوجعش دماغك بالفيديو دلوقتي", "نأجل الفيديو خالص", "هاخد البرومبت وأروح لمزود تاني", "كلام طويل " * 18])
+def test_a_wrong_answer_never_removes_a_request_a_question_or_a_complaint(cfg, item):
+    items = ["راجع شاشة الدفع", item.strip(), "ضيف خانة للعنوان"]
+    for answer in ("2 كلام", "[2] كلام", "2 زي 3") + (("2 يشرح 1",) if len(item) < 160 else ()):
+        assert _tidied(answer, items) == (items, [])
+
+
+@pytest.mark.parametrize("answer", ["سليم", "", None, "9 كلام\n0 كلام", "2 زي 2", "2 يشرح", "3 زي 99", "مش فاهم المطلوب"])
+def test_a_strange_answer_changes_nothing(cfg, answer):
+    assert _tidied(answer) == (MIXED, [])
+
+
+def test_two_items_pointing_at_each_other_never_vanish_together(cfg):
+    items = ["راجع التقرير الشهري", "راجع التقرير الشهري كويس", "ضيف خانة"]
+    left, out = _tidied("1 زي 2\n2 زي 1", items)
+    assert len(left) == 2 and len(out) == 1 and "التقرير الشهري" in left[0]
+
+
+def test_what_was_taken_out_is_saved_for_review_and_the_message_does_not_wait(data):
+    raw = VOICE + " والجرد اللي وصل إمبارح كان 18 بند وشكله جميل جداً الصراحة."
+    c = checklist.Checklist(raw, lambda system, text: ("- 7 كلام" if system == checklist.SYSTEM_TIDY else ITEMS + "\n- الجرد اللي وصل إمبارح كان 18 بند وشكله جميل جداً", None), job="j")
+    block, (row,) = c.block(), _saved(data)
+    assert "📋 الجرد: 6 بند" in block and "18 بند" not in block and row["n"] == 6 and row["out"] == ["الجرد اللي وصل إمبارح كان 18 بند وشكله جميل جداً"]
+    data.MESSAGE_CHECKLIST_TIMEOUT, before = -4.5, data.MESSAGE_CHECKLIST_TIMEOUT
+    try:                                                                   # الفرز اتأخر: القايمة الكاملة من قبله بتطلع
+        slow = checklist.Checklist(raw, lambda system, text: (time.sleep(2 if system == checklist.SYSTEM_TIDY else 0), (ITEMS, None))[1])
+        assert "📋 الجرد: 6 بند" in slow.block()
+    finally:
+        data.MESSAGE_CHECKLIST_TIMEOUT = before
