@@ -71,7 +71,7 @@ def test_bundled_glossary_json_has_141_entries_and_guest_vs_gist(tmp_path):
     copy_p = tmp_path / "glossary.json"
     shutil.copy2(ROOT / "glossary.json", copy_p)
     g = glossary.Glossary(str(copy_p))
-    assert len(g.doc["entries"]) == 169
+    assert len(g.doc["entries"]) == 172
 
     guest_out, _ = g.apply("حساب جيست على البلايستيشن", target="polished", count_hits=False)
     assert "Guest" in guest_out and "Gist" not in guest_out
@@ -101,6 +101,12 @@ def test_bundled_glossary_json_has_141_entries_and_guest_vs_gist(tmp_path):
         assert r_out == "ابحث الأول Reuse-First قبل ما نبني"
     # «بريسيو ريسيت» = الباء + «ريسيو ريسيت» منذ إضافة الصيغة الثانية
     assert g.apply("اشتغل بريسيو ريسيت", target="polished", count_hits=False)[0] == "اشتغل بـ Reuse-First"
+    # g_170..g_172 المؤكدة من المالك (2026-12-23)
+    for said, want in (("لما عمل كومباكت وقف", "لما عمل Compact وقف"), ("بياخد الكونفاكت بس", "بياخد الـ Compact بس"),
+                       ("بتفتح في الستريب", "بتفتح في الـ Startup"), ("شغال في اللب لا نهايه", "شغال في الـ Loop لا نهائي"),
+                       ("اشتغلوا في لوب لا نهاية", "اشتغلوا في Loop لا نهائي"), ("اشترت باودر كومباكت", "اشترت باودر كومباكت"),
+                       ("بناكل اللب والسوداني", "بناكل اللب والسوداني"), ("الموضوع بلا نهاية", "الموضوع بلا نهاية")):
+        assert g.apply(said, target="polished", count_hits=False)[0] == want
     hulk_out, _ = g.apply("شفت فيلم هالك الأخضر", target="polished", count_hits=False)
     assert "Claude Haiku" not in hulk_out
     duck_person_out, _ = g.apply("رايح أسلم على بطة", target="polished", count_hits=False)

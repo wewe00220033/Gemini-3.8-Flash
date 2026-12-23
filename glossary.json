@@ -3288,6 +3288,86 @@
       "note": "تم التأكيد من المالك: Reuse-First (نبحث في الموجود قبل البناء من الصفر)",
       "hits": 0,
       "created": "2026-12-22T06:30:00Z"
+    },
+    {
+      "id": "g_170",
+      "patterns": [
+        "كونفاكت",
+        "كومفاكت",
+        "كومباكت",
+        "كمباكت",
+        "كونباكت"
+      ],
+      "replacement": "Compact",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "باودر",
+            "بودرة",
+            "ميكب",
+            "ميكاب",
+            "مكياج",
+            "عربية",
+            "كاميرا"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: Compact (ضغط السياق في المحادثة)",
+      "hits": 0,
+      "created": "2026-12-23T00:05:00Z"
+    },
+    {
+      "id": "g_171",
+      "patterns": [
+        "الستريب",
+        "ستارت اب",
+        "ستارت أب",
+        "ستارتب"
+      ],
+      "replacement": "Startup",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "شركة",
+            "شركات",
+            "مستثمر",
+            "تمويل",
+            "ليد",
+            "فيلم"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "تم التأكيد من المالك: Startup (البرامج اللي بتقوم مع فتح الجهاز)",
+      "hits": 0,
+      "created": "2026-12-23T00:05:00Z"
+    },
+    {
+      "id": "g_172",
+      "patterns": [
+        "لوب لا نهاية",
+        "لوب لا نهائي",
+        "لوب لا نهائية",
+        "لب لا نهاية",
+        "لب لا نهائي",
+        "لب بلا نهاية",
+        "لوب بلا نهاية"
+      ],
+      "replacement": "Loop لا نهائي",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "تم التأكيد من المالك: Loop لا نهائي (شغل مستمر لحد ما يخلص)",
+      "hits": 0,
+      "created": "2026-12-23T00:05:00Z"
     }
   ]
 }
