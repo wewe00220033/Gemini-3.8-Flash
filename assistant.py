@@ -654,6 +654,7 @@ AGENT_BRIEF_CARD_RULES = (
     "- افهم بيهم «هو ده» و«اللي قلناه» و«كمّل»، ورجّع الأسماء للنطق الصح المكتوب في البطاقة.\n"
     "- لو رقم أو معلومة في الفويس مستحيلة وواضح إنها غلطة سمع، والبطاقة فيها الصح (سن طفل مثلاً)، اكتب الصح وجنبه: (الفويس سمعها كذا).\n"
     "- لو المشروع واضح من كلامه، اذكر اسمه بس. لو مكتوب «غالباً» ماتجزمش بيه.\n"
+    "- «معلومات قديمة عن نفس الموضوع»: للفهم بس، وممكن تكون اتغيرت بعد تاريخها. كلامه دلوقتي هو الصح.\n"
     "- اللي في البطاقات معلومة مش طلب: ماتضيفش منها شغل أو قرار أو «لسه مفتوح» هو ما طلبوش دلوقتي.\n"
     "- المعلومات الشخصية والعائلية للفهم بس، ومكانها الرسالة لو الفويس نفسه عنها.\n"
     "- لو طلبه الحالي عكس قرار ثابت في البطاقة، اكتب طلبه الحالي زي ما هو، وسجّل الفرق في <suggestion>conflict :: ...</suggestion>.\n"
@@ -913,6 +914,10 @@ def build_agent_brief(
     if hits:
         hit_lines = [f"- [{h.get('date','')}] #{h.get('topic','notes')}: {h.get('snippet','')}" for h in hits]
         ref_parts.append("نتائج البحث ذات الصلة:\n" + "\n".join(hit_lines))
+    if use_cards and getattr(Config, "MEMORY_RELATED_FACTS", "off") == "on":
+        facts = memory_index.related_facts(src_text, known="\n".join(ref_parts), skip_entry_id=entry_id)
+        if facts:
+            ref_parts.append("معلومات قديمة عن نفس الموضوع:\n" + "\n".join(f"- [{f['date']}] {f['text']}" for f in facts))
     known_paths = memory_cards.known_paths()
     ref_block = guards.strip_paths("\n\n".join(p for p in ref_parts if p).strip(), known_paths)      # اللي مايشوفوش مايكتبوش
 

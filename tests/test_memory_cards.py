@@ -185,3 +185,44 @@ def test_switch_is_saved_and_comes_back_after_restart(mem, monkeypatch):
     saved["memory_cards_mode"] = "on"
     panel.apply_persisted_overrides()
     assert mc.enabled() and panel.validate_setting("memory_cards_mode", "yes")[0] is False
+
+
+# ---------------------------------------------------------------- معلومات قديمة عن موضوع الفويس (T-82)
+def _facts(mem, *rows):
+    import json
+    rows = [(f"x{i}", "2026-12-01", t) for i, t in enumerate(["المالك بيحب الشرح البسيط", "تحديث البرنامج كل أسبوع", "مراجعة الملفات قبل الرفع"] * 5)] + list(rows)
+    for v, d, t in rows:
+        t = t.split(" مدتها")[0]                                         # نتايج البحث بتجيب كلام الفويس، والمعلومة نفسها مش فيه
+        memory_index._safe_sqlite_op(lambda c, v=v, d=d, t=t: (memory_index._upsert_doc_row(
+            c, entry_id=v, source_path="x", date=d, kind="voice", topic="notes", content_sha1="", snippet=t, norm_text=memory_index._norm_arabic(t), updated_at=1.0), c.commit()))
+    (mem / "events.ndjson").write_text("".join(json.dumps(
+        {"kind": "digest_fact", "source_entry_id": v, "ts": i, "text": t}, ensure_ascii=False, separators=(",", ":")) + "\n" for i, (v, d, t) in enumerate(rows)), encoding="utf-8")
+
+
+KITCHEN = ("k1", "2026-12-05", "بطولة نادي الشطرنج مدتها أربعين يوم للأولاد")
+AGAIN = ("k2", "2026-12-06", "بطولة نادي الشطرنج")                      # كلمة في فويس واحد بس مابتتحسبش: غالباً غلطة تفريغ
+
+
+def test_topic_without_a_card_brings_its_old_facts(mem, monkeypatch):
+    _facts(mem, AGAIN, KITCHEN)
+    said = "عايز ورقة متابعة لبطولة نادي الشطرنج"
+    assert "معلومات قديمة" not in brief(said)[1]["user"]                 # السويتش مقفول
+    monkeypatch.setattr(config.Config, "MEMORY_RELATED_FACTS", "on")
+    assert "- [2026-12-05] بطولة نادي الشطرنج مدتها أربعين يوم" in brief(said)[1]["user"]
+    assert "معلومات قديمة" not in brief("إيه أخبار الجو النهارده يا صديقي")[1]["user"]
+
+
+def test_related_facts_skip_the_same_voice_and_what_is_known(mem):
+    _facts(mem, AGAIN, KITCHEN)
+    said = "بطولة نادي الشطرنج"
+    assert "2026-12-05" in [f["date"] for f in memory_index.related_facts(said, skip_entry_id="k2")]
+    assert memory_index.related_facts(said, skip_entry_id="k1") and "2026-12-05" not in [f["date"] for f in memory_index.related_facts(said, skip_entry_id="k1")]
+    assert memory_index.related_facts(said, known=KITCHEN[2]) == []
+    assert memory_index.related_facts("") == []
+
+
+def test_replaced_lines_stay_in_the_file_only(mem):
+    p = mem / "projects" / "zizo_hub.md"
+    p.write_text(HUB.replace("## السجل", "") + "\n- قديم «مُستبدَل 2026-12-23 بـ: جديد»\n- جديد\n", encoding="utf-8")
+    body = [c for c in mc.projects() if c["name"] == "Zizo Hub"][0]["body"]
+    assert "- جديد" in body and "قديم" not in body and "قديم" in p.read_text(encoding="utf-8")

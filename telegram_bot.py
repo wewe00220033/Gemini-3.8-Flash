@@ -1007,6 +1007,19 @@ def _dispatch_callback(token, chat_id, mid, data, cq=None):
                 return f"تمام ✅ اتعلّم كمُشاهَد ووقف التذكير ({m_id})"
             return "الموديل مش موجود أو اتعلّم بالفعل"
 
+    # --- تقرير مراجعة الذاكرة: غيّر / سيبها / رجّعها (memory_council.py) ---
+    if sec == "mc":
+        import memory_council
+        run = {"ok": memory_council.apply, "no": memory_council.skip, "un": memory_council.undo}.get(act, lambda _: {})(arg)
+        if not run:
+            edit_telegram_reply_markup(token, chat_id, mid, reply_markup=None)
+            return "المراجعة دي اتقفلت قبل كده"
+        if act == "ok":
+            _edit_panel(token, chat_id, mid, memory_council.report(run), memory_council.buttons(run))
+            return "تمام ✅ اتغيّرت، والقديم محفوظ"
+        edit_telegram_reply_markup(token, chat_id, mid, reply_markup=None)
+        return "تمام، ولا حاجة اتغيّرت" if act == "no" else "رجعت زي ما كانت ✅"
+
     # --- أزرار ملف .md التفاعلي (Contract 8) ---
     if sec == "md":
         import md_cache

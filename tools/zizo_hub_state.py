@@ -49,7 +49,7 @@ def _digest(payload):
 
 def build(doc, generated_at=""):
     """يبني الملخص من محتوى tasks.json. البصمة لا تشمل وقت التوليد: نفس المهام = نفس البصمة."""
-    tasks = [t for t in doc["tasks"] if isinstance(t, dict)]
+    tasks = [t for t in doc["tasks"] if isinstance(t, dict) and not t.get("archived_at")]      # المؤرشف مخفي عنده هناك
     states = [_status(t) for t in tasks]
     counts = {"total": len(tasks), "open": states.count("open") + states.count("in_progress"),
               **{k: states.count(k) for k in ("in_progress", "done", "deferred", "missed")}}

@@ -121,6 +121,12 @@ def test_only_five_fields_and_counts_leave(hub):
     assert not any(x in raw for x in ("خاص", "private.example", "evidence", "notes", "B-1", "مهمة رقم 3", "مهمة رقم 4"))
 
 
+def test_archived_tasks_are_not_sent(hub):
+    save(hub.src, task(1), task(2, archived_at="2026-12-23 07:00"))
+    hub(0)
+    assert hub.sent[0]["counts"]["total"] == 1 and [t["id"] for t in hub.sent[0]["tasks"]] == ["T-1"]
+
+
 @pytest.mark.parametrize("path", [
     r"C:\Users\Ali Omar\My Files\خطة.txt", "D:/Work/secret plan/a.txt", r"\\server\share\x", "~/.ssh/id_rsa",
     r"%APPDATA%\App\x.json", "/c/Users/ali/x", "/home/ali/.env", r"C:\Program Files (x86)\App\x", "$env:TEMP\\x",

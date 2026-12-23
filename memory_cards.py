@@ -6,6 +6,7 @@
 
 شكل ملف المشروع: `# الاسم`، وسطر `- بينطقه: اسم، اسم تاني`، وبعدهم أي أقسام. آخر قسم `## السجل` بيتزوّد
 سطر كل ما صاحبه يتكلم عن المشروع (إضافة بس). التعديل بالإيد في أي وقت، ومافيش حاجة هنا بتمسح أو تعيد كتابة.
+المراجعة الدورية (memory_council.py) بتعلّم على السطر القديم «مُستبدَل … بـ» وبتسيبه في الملف، والموديل مابيشوفوش.
 """
 
 import logging
@@ -22,6 +23,7 @@ _ALIASES = re.compile(r"^- *بينطقه *: *(.+)$", re.M)
 _ONE_PREFIX = r"(?:و|ف)?(?:بال|كال|لل|ال|ب|ل|ك)?"
 _PATH_LINE = re.compile(r"^- *المسار *:.*\n?", re.M)           # محفوظ في الملف، ومابيتبعتش للموديل (T-71)
 _FRAME = re.compile(r"\[نسخة ذهبية[^\]]*\]|[📌🔹]")          # زينة النسخة المسبوكة، مابتفيدش الموديل
+SUPERSEDED = re.compile(r"^- [^\n]*«مُستبدَل [^\n]*\n?", re.M)
 _lock = threading.Lock()
 
 
@@ -60,8 +62,8 @@ def known_paths() -> list:
         return []
 
 
-def owner_card(cap: int = 2000) -> str:
-    return _clip(_read(os.path.join(_dir(), "OWNER_CARD.md")), cap)
+def owner_card(cap: int = 3000) -> str:
+    return _clip(SUPERSEDED.sub("", _read(os.path.join(_dir(), "OWNER_CARD.md"))).strip(), cap)
 
 
 def projects() -> list:
@@ -78,7 +80,7 @@ def projects() -> list:
             continue
         said = _ALIASES.search(text)
         body, _, log = text.partition(LOG_HEADER)
-        out.append({"path": os.path.join(folder, n), "name": title.group(1).strip(), "body": body.strip(),
+        out.append({"path": os.path.join(folder, n), "name": title.group(1).strip(), "body": SUPERSEDED.sub("", body).strip(),
                     "aliases": [title.group(1).strip()] + [a.strip() for a in re.split("[،,]", said.group(1) if said else "") if a.strip()],
                     "log": [x for x in log.splitlines() if x.startswith("- ")]})
     return out

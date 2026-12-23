@@ -485,6 +485,14 @@ class Config:
     del _bfn
     # مراجعة الذاكرة تكتب مع كل معلومة: المشروع، ومين قالها، وعن مين (T-69). off = زي ما كانت
     MEMORY_FACT_DETAILS_MODE = "on" if os.environ.get("MEMORY_FACT_DETAILS_MODE", "off").strip().lower() == "on" else "off"
+    # مع البطاقات: معلومات قديمة عن موضوع الفويس نفسه، حتى لو مالوش بطاقة (T-82). off = زي ما كانت
+    MEMORY_RELATED_FACTS = "on" if os.environ.get("MEMORY_RELATED_FACTS", "off").strip().lower() == "on" else "off"
+    # المراجعة الدورية للبطاقات (memory_council.py): off · review = يعرض ويستنى موافقة · auto = يكتب ومعاه زرار رجوع
+    _mco = os.environ.get("MEMORY_COUNCIL_MODE", "off").strip().lower()
+    MEMORY_COUNCIL_MODE = _mco if _mco in ("off", "review", "auto") else "off"
+    del _mco
+    MEMORY_COUNCIL_EVERY = int(os.environ.get("MEMORY_COUNCIL_EVERY", "40"))         # كل كام فويس جديد (أو كل أسبوع)
+    MEMORY_COUNCIL_TIMEOUT = float(os.environ.get("MEMORY_COUNCIL_TIMEOUT", "240"))  # لو Fable عدّاها، Astra يحكم مكانه
     WEB_SEARCH_IN_CHAT = os.environ.get("WEB_SEARCH_IN_CHAT", "1") not in ("0", "false", "False", "")
 
     # لو كل الموديلات وقعت في نفس اللحظة: جولات إضافية محدودة مع انتظار ذكي (min(أقرب فتح, الميزانية))

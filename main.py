@@ -542,6 +542,19 @@ def _memory_digest_tick(rt):
                             pass
             except Exception as e:
                 print(f"⚠️ memory_digest: {logkit.redact(e)}")
+            try:                                            # بعد الفهرسة، عشان تراجع آخر معلومات. مقفولة = مابتعملش حاجة
+                if rt._in_flight() == 0:
+                    import memory_council
+
+                    def _send(text, markup):
+                        if rt.bot_token and rt.chat_id:
+                            telegram_bot.send_html_get_id(rt.bot_token, rt.chat_id, html.escape(text), reply_markup=markup, disable_notification=True)
+
+                    run = memory_council.cycle(_send)
+                    if run:
+                        print(f"🧠 memory_council: {run['status']} judge={run['judge'] or '—'} changes={len(run['changes'])} refused={len(run['refused'])}")
+            except Exception as e:
+                print(f"⚠️ memory_council: {logkit.redact(e)}")
 
         t = threading.Thread(target=_bg, daemon=True, name="memory-digest")
         rt.memory_digest_thread = t

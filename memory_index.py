@@ -656,28 +656,49 @@ def search(query: str, limit: int = 5, *, force_fallback: bool = False) -> List[
     return hits
 
 
+def _spoken_words(text: str) -> Dict[str, int]:
+    counts: Dict[str, int] = {}
+    for t in re.findall(r"[\w\u0600-\u06FF]+", _norm_arabic(text)):
+        if len(t) >= 3 and not t.isdigit():
+            counts[t] = counts.get(t, 0) + 1
+    return counts
+
+
+def _key_words(conn, text: str, n: int = 8) -> Dict[str, float]:
+    """أكتر كلمات مميِّزة في الفويس كله ووزن كل واحدة: متكررة هنا ونادرة في الأرشيف."""
+    counts = _spoken_words(text)
+    total = conn.execute("SELECT count(*) FROM docs").fetchone()[0]
+    conn.execute("CREATE VIRTUAL TABLE temp.words USING fts5vocab('main', 'docs_fts', 'row')")
+    words, seen = list(counts), {}
+    for i in range(0, len(words), 400):
+        part = words[i:i + 400]
+        seen.update(conn.execute(f"SELECT term, doc FROM temp.words WHERE term IN ({','.join('?' * len(part))})", part))
+    # كلمة في فويس واحد بس غالباً غلطة تفريغ، وكلمة في أكتر من عُشر الأرشيف مابتميّزش حاجة
+    rank = {w: min(counts[w], 4) * math.log(total / k) for w, k in seen.items() if 2 <= k <= max(20, total / 10)}
+    return {w: rank[w] for w in sorted(rank, key=lambda w: -rank[w])[:n]}
+
+
+def _read_index(query: Callable[[sqlite3.Connection], Any], name: str):
+    def _or_none(conn):
+        try:
+            return query(conn)
+        except sqlite3.DatabaseError as e:      # من غير كده _safe_sqlite_op هيعزل قاعدة سليمة. التالفة search بيكتشفها
+            logger.warning("⚠️ %s رجع للبحث القديم: %s", name, e)
+            return None
+
+    return _safe_sqlite_op(_or_none) if check_fts5() else None
+
+
 def search_voice(text: str, limit: int = 5, skip_entry_id: str = "") -> List[dict]:
     """
     أقرب فويسات قديمة لفويس كامل. بيبحث بأكتر 8 كلمات مميِّزة فيه كله (متكررة هنا ونادرة في الأرشيف)، مش بأوله
     اللي غالباً «بص يا صديقي دلوقتي». والمقتطف بيبقى الجزء المطابق نفسه.
     """
-    counts: Dict[str, int] = {}
-    for t in re.findall(r"[\w\u0600-\u06FF]+", _norm_arabic(text)):
-        if len(t) >= 3 and not t.isdigit():
-            counts[t] = counts.get(t, 0) + 1
-    if not counts:
+    if not _spoken_words(text):
         return []
 
     def _query(conn):
-        total = conn.execute("SELECT count(*) FROM docs").fetchone()[0]
-        conn.execute("CREATE VIRTUAL TABLE temp.words USING fts5vocab('main', 'docs_fts', 'row')")
-        words, seen = list(counts), {}
-        for i in range(0, len(words), 400):
-            part = words[i:i + 400]
-            seen.update(conn.execute(f"SELECT term, doc FROM temp.words WHERE term IN ({','.join('?' * len(part))})", part))
-        # كلمة في فويس واحد بس غالباً غلطة تفريغ، وكلمة في أكتر من عُشر الأرشيف مابتميّزش حاجة
-        rank = {w: min(counts[w], 4) * math.log(total / n) for w, n in seen.items() if 2 <= n <= max(20, total / 10)}
-        best = sorted(rank, key=lambda w: -rank[w])[:8]
+        best = list(_key_words(conn, text))
         if not best:
             return []
         rows = conn.execute(
@@ -691,15 +712,100 @@ def search_voice(text: str, limit: int = 5, skip_entry_id: str = "") -> List[dic
         ).fetchall()
         return [{"entry_id": r[0], "date": r[1], "kind": r[2], "topic": r[3], "snippet": f"{r[4][:80]} … {r[5]}", "source": "fts5"} for r in rows]
 
-    def _query_or_none(conn):
-        try:
-            return _query(conn)
-        except sqlite3.DatabaseError as e:      # من غير كده _safe_sqlite_op هيعزل قاعدة سليمة. التالفة search بيكتشفها
-            logger.warning("⚠️ search_voice رجع للبحث القديم: %s", e)
-            return None
-
-    res = _safe_sqlite_op(_query_or_none) if check_fts5() else None
+    res = _read_index(_query, "search_voice")
     return res if res is not None else search(text, limit=limit)
+
+
+_WORD_RE = re.compile(r"[^\W_]+")
+_NO_MEANING_ALONE_RE = re.compile(r"(?:الخيار|الاختيار|البند|البنود)\s*[«\"(]?\s*(?:[أابجد]\b|[A-Z]?\d)")      # «اعتمد الاختيار أ»: أ إيه؟
+_WORD_PREFIX_RE = re.compile(r"^(?:[وف]?(?:بال|كال|لل|ال)|[وف])(?=\w{3})")
+
+
+def _stems(text: str) -> set:
+    """كلمات مميِّزة من غير «ال» و«و» اللي في أولها، عشان «الورشة» تلاقي «ورشة»."""
+    return {w for x in _WORD_RE.findall(_norm_arabic(text)) if len(w := _WORD_PREFIX_RE.sub("", x)) >= 3 and not w.isdigit()}
+
+
+def _iter_facts():
+    """معلومات المراجعة من events.ndjson سطر سطر، من غير ما الملف كله يتحمّل في الرامات."""
+    try:
+        with open(memory.events_path(), "r", encoding="utf-8", errors="ignore") as f:
+            for ln in f:
+                if '"kind":"digest_fact"' not in ln:
+                    continue
+                try:
+                    yield json.loads(ln)
+                except ValueError:
+                    continue
+    except OSError:
+        return
+
+
+def voice_texts(entry_ids: List[str]) -> List[str]:
+    """كلام الفويسات دي من فهرس البحث."""
+    ids = list(dict.fromkeys(entry_ids))[:50]
+    return _read_index(lambda conn: [r[0] for r in conn.execute(
+        f"SELECT norm_text FROM docs WHERE entry_id IN ({','.join('?' * len(ids))})", ids)], "voice_texts") or []
+
+
+def voice_share(phrase: str) -> float:
+    """نسبة الفويسات اللي فيها الكلام ده. مافيش فهرس = 0."""
+    q = " ".join(re.sub(r"[^\w]+", " ", _norm_arabic(phrase)).split())
+    if not q:
+        return 0.0
+    return _read_index(lambda conn: conn.execute("SELECT count(*) FROM docs_fts WHERE docs_fts MATCH ?", (f'"{q}"',)).fetchone()[0]
+                       / max(1, conn.execute("SELECT count(*) FROM docs").fetchone()[0]), "voice_share") or 0.0
+
+
+def related_facts(text: str, known: str = "", skip_entry_id: str = "", limit: int = 5, cap: int = 900) -> List[dict]:
+    """
+    معلومات قديمة عن موضوع الفويس نفسه (T-82)، من أي مشروع أو من غير مشروع خالص: [{"date", "text"}]، الأقرب الأول.
+    المعلومة بتتاخد لو طلعت من فويس شبه ده (نفس بحث search_voice) وبتشاركه في كلامه المميِّز. واللي مكتوب أصلاً في
+    known (البطاقات) بيتساب. قايمة فاضية أحسن من كلام مالوش علاقة.
+    """
+    def _query(conn):
+        keys = _key_words(conn, text, 12)
+        topic: Dict[str, float] = {}
+        for w, weight in keys.items():
+            for st in _stems(w):
+                topic[st] = max(topic.get(st, 0), weight)
+        if not topic:
+            return []
+        near = dict(conn.execute(
+            "SELECT d.entry_id, d.date FROM docs_fts f JOIN docs d ON d.id = f.rowid WHERE docs_fts MATCH ? AND d.entry_id <> ? ORDER BY bm25(docs_fts) LIMIT 15",
+            (" OR ".join(f'"{w}"' for w in list(keys)[:8]), skip_entry_id)))
+        count, found, total = {}, {}, 0
+        for e in _iter_facts():
+            total += 1
+            body = " ".join(str(e.get("text") or "").split())
+            words = frozenset(_stems(body))
+            both = words & topic.keys()
+            for w in both:
+                count[w] = count.get(w, 0) + 1
+            if both and e.get("source_entry_id") in near and not _NO_MEANING_ALONE_RE.search(body):
+                found[words] = (both, body, e)                  # نفس الكلام اتكرر: الأحدث
+        ranked = []
+        for words, (both, body, e) in found.items():
+            # كلمة في أكتر من 3% من المعلومات مابتحددش موضوع. وكلمة واحدة تكفي بس لو نادرة وهي أهم كلام الفويس
+            clear = [w for w in both if count[w] <= max(12, total * 0.03)]
+            if len(clear) >= 2 or (clear and count[clear[0]] <= 12 and topic[clear[0]] >= 0.8 * max(topic.values())):
+                ranked.append((sum(topic[w] for w in clear) / math.sqrt(6 + len(words)), float(e.get("ts") or 0), words, body, e))
+        ranked.sort(key=lambda x: (-x[0], -x[1]))
+        have, out, taken, size = _stems(known), [], [], 0
+        for score, _, words, body, e in ranked:
+            if len(out) >= limit or score < ranked[0][0] * 0.5:
+                break
+            if len(words - have) <= len(words) * 0.3 or any(len(words & t) >= 0.6 * len(words) for t in taken):
+                continue                                        # مكتوبة في البطاقة، أو نفس معلومة اتاخدت بصياغة تانية
+            body = body[:260]
+            if size + len(body) > cap:
+                continue
+            size += len(body)
+            taken.append(words)
+            out.append({"date": near[e["source_entry_id"]], "text": body})
+        return out
+
+    return _read_index(_query, "related_facts") or []
 
 
 def _iter_all_md_blocks(path: str):
@@ -1016,14 +1122,14 @@ def parse_digest_json(text: str) -> Tuple[Optional[dict], Optional[str]]:
     }, None
 
 
-def _default_pixverse_digest_caller(model: str, system_prompt: str, user_prompt: str) -> Tuple[Optional[str], str, float, Optional[str]]:
+def _default_pixverse_digest_caller(model: str, system_prompt: str, user_prompt: str, *, queue: str = "", timeout_s: Optional[float] = None) -> Tuple[Optional[str], str, float, Optional[str]]:
     """يستدعي PixVerse **فقط** عبر LocalCliDriver (لا شلبي ولا Flash أبداً)."""
     cmd = str(getattr(Config, "PIXVERSE_POLISH_CMD", "") or "").strip()
     if not cmd:
         return None, model, 0.0, "pixverse_not_configured"
     import importlib
     engines = importlib.import_module("engines")
-    timeout_s = float(getattr(Config, "MEMORY_DIGEST_TIMEOUT_SEC", 180.0) or 180.0)
+    timeout_s = float(timeout_s or getattr(Config, "MEMORY_DIGEST_TIMEOUT_SEC", 180.0) or 180.0)
     res = engines.LocalCliDriver().complete(
         "pixverse",
         {
@@ -1032,6 +1138,7 @@ def _default_pixverse_digest_caller(model: str, system_prompt: str, user_prompt:
             "timeout_s": timeout_s,
             "input_format": "stdin_delimited",
             "queue": "pixverse",
+            **({"queue": queue} if queue else {}),
         },
         system_prompt,
         user_prompt,
