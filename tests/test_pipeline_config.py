@@ -318,3 +318,13 @@ def test_non_whitelisted_config_attributes_are_not_leaked(fresh_env, monkeypatch
     custom_cfg = cfg["providers"]["custom_api"]
     assert custom_cfg["api_key"] == ""
     assert "WEB_ACCESS_TOKEN" in custom_cfg.get("_unresolved", [])
+
+
+def test_the_default_compare_mode_in_settings_is_not_a_warning(fresh_env, caplog):
+    """T-191: settings.json بيتكتب فيه compare_mode الافتراضي لوحده، فالتحذير كان بيطلع مع كل تشغيل."""
+    settings.set_compare_mode("synthesizer")
+    with open(config.Config.PIPELINE_FILE, "w", encoding="utf-8") as f:
+        json.dump({"display": {"mode": "single_live"}}, f)
+    with caplog.at_level(logging.WARNING, logger="alsami.pipeline_config"):
+        pipeline_config.get(force=True)
+    assert not [r for r in caplog.records if "تجاهل المفاتيح المتداخلة" in r.getMessage()]

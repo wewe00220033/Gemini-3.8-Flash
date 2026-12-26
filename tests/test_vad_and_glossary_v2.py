@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import sys
 import types
 import wave
@@ -71,7 +72,7 @@ def test_bundled_glossary_json_has_141_entries_and_guest_vs_gist(tmp_path):
     copy_p = tmp_path / "glossary.json"
     shutil.copy2(ROOT / "glossary.json", copy_p)
     g = glossary.Glossary(str(copy_p))
-    assert len(g.doc["entries"]) == 176
+    assert len(g.doc["entries"]) == 180
 
     guest_out, _ = g.apply("حساب جيست على البلايستيشن", target="polished", count_hits=False)
     assert "Guest" in guest_out and "Gist" not in guest_out
@@ -398,3 +399,20 @@ def test_web_root_token_redirects_sets_cookie_and_netsession_compat(fresh_env, m
         netsession.post_compat("https://x.test", post_override=requests.post)
     assert netsession.post_compat("https://x.test", post_override=lambda url, **kw: "mock_ok") == "mock_ok"
     assert called == [("netsession", "https://x.test")]
+
+
+@pytest.mark.parametrize("said, wanted", [
+    ("فكرة إنك تخش على خمس خمسات، تلات خمسات، لينكند، بتاع المشاريع", "فكرة إنك تخش على خمسات، LinkedIn، بتاع المشاريع"),
+    ("ممكن بـ مستقل أو ثلاث خمسات أو خمس خمسات ده", "ممكن بـ مستقل أو خمسات ده"),
+    ("مشاريع للناس زي إنسكت، زي كده", "مشاريع للناس زي Instinct، زي كده"),
+    ("جرّب scraper cloud في الكود", "جرّب cloudscraper في الكود"),
+    ("cloudscraper، أو scraper cloud مش فاكر", "cloudscraper، أو scraper cloud مش فاكر"),
+    ("معايا خمس خمسات جنيه فكة", "معايا خمس خمسات جنيه فكة"),
+    ("تلات خمسات يبقوا كام", "تلات خمسات يبقوا كام"),
+    ("انسكت عليه كتير في المشروع", "انسكت عليه كتير في المشروع"),
+])
+def test_t191_words(tmp_path, said, wanted):
+    import glossary
+    path = tmp_path / "gl.json"
+    shutil.copy2(ROOT / "glossary.json", path)
+    assert glossary.Glossary(str(path)).apply(said, "polished", False)[0] == wanted

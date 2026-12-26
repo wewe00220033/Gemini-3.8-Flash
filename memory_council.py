@@ -72,8 +72,8 @@ def _log(**kw) -> None:
 
 
 # ---------------------------------------------------------------- المعلومات والبطاقات
-def new_facts(cursor: float) -> list:
-    """المعلومات اللي اتسجلت بعد آخر مراجعة، الأقدم الأول."""
+def new_facts(cursor: float, cap: int = MAX_FACTS) -> list:
+    """المعلومات اللي اتسجلت بعد آخر مراجعة، الأقدم الأول. cap لحجم الرسالة للموديل، و0 = كلها (للعدّ)."""
     out = []
     for e in memory_index._iter_facts():
         if float(e.get("ts") or 0) <= cursor or e.get("status", "active") != "active":
@@ -83,7 +83,7 @@ def new_facts(cursor: float) -> list:
                     "by": str(x.get("by") or ""), "project": str(x.get("project") or ""), "about": str(x.get("about") or ""),
                     "text": " ".join(str(e.get("text") or "").split())[:300]})
     out.sort(key=lambda f: f["ts"])
-    return [{**f, "id": f"F{i}"} for i, f in enumerate(out[:MAX_FACTS], 1)]
+    return [{**f, "id": f"F{i}"} for i, f in enumerate(out[:cap or None], 1)]
 
 
 def _files() -> dict:
@@ -486,12 +486,17 @@ def due(now: float = None) -> bool:
         return False
     if st.get("waiting") and now - float(st.get("tried") or 0) < WEEK:
         return False                                        # لسه مستني رده على اللي قبله
-    voices = {f["voice"] for f in new_facts(_cursor(st, now))}
+    voices = _new_voices(st, now)
     return len(voices) >= int(Config.MEMORY_COUNCIL_EVERY) or (len(voices) >= 3 and now - float(st.get("finished") or 0) >= WEEK)
 
 
 def _cursor(st: dict, now: float) -> float:
     return float(st.get("cursor") or now - WEEK)
+
+
+def _new_voices(st: dict, now: float) -> set:
+    """الفويسات اللي طلع منها معلومات من آخر مراجعة. العدّ من غير سقف: 220 معلومة ممكن ييجوا من 37 فويس، فالعدد كان بيقف قبل الـ40 (T-191)."""
+    return {f["voice"] for f in new_facts(_cursor(st, now), 0)}
 
 
 def run_once(ask=None, now: float = None) -> dict:
@@ -571,7 +576,8 @@ def main(argv: list) -> int:
     if argv[:1] == ["--status"]:
         st = _state()
         print(json.dumps({"mode": Config.MEMORY_COUNCIL_MODE, **{k: st.get(k) for k in ("waiting", "finished", "tried")},
-                          "new_facts": len(new_facts(_cursor(st, time.time())))}, ensure_ascii=False))
+                          "new_facts": len(new_facts(_cursor(st, time.time()), 0)), "new_voices": len(_new_voices(st, time.time())),
+                          "every": int(Config.MEMORY_COUNCIL_EVERY)}, ensure_ascii=False))
         return 0
     if len(argv) == 2 and argv[0] in ("--apply", "--undo"):
         run = (apply if argv[0] == "--apply" else undo)(argv[1])

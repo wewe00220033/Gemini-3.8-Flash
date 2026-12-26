@@ -556,7 +556,7 @@ def _tidied(answer, items=MIXED):
 
 def test_praise_goes_out_facts_join_their_request_and_repeats_become_one(cfg):
     items, out = _tidied("- 2 كلام\n- 3 يشرح 4\n- 6 زي 5\n- 7 زي 4")
-    assert items == [MIXED[0], f"{MIXED[3]} ({MIXED[2]})", f"{MIXED[4]} — {MIXED[5]}"]        # المكرر اللي فيه كلام زيادة كلامه بيفضل
+    assert items == [MIXED[0], f"{MIXED[3]} ({MIXED[2]})", f"{MIXED[4]} (وكمان: محتاج تحسين)"]        # المكرر اللي فيه كلام زيادة كلامه بيفضل
     assert out == [MIXED[1], MIXED[6]]
 
 
@@ -565,9 +565,9 @@ def test_a_repeat_keeps_the_fuller_wording(cfg):
     for items in ([short, full, "ضيف خانة"], [full, short, "ضيف خانة"]):
         assert _tidied("2 زي 1", items) == ([full, "ضيف خانة"], [short])
     words = ["شوف إيه ناقص في الموضوع أو محتاج تحسين عشان أحدده بالضبط", "شوف إيه ناقص أو عايز يتحسن ونبحث عنه، بدل ما يكون فيه حاجات كويسة وحاجات محتاجة تحسين ومش عارف أجيبها أو أملكها", "ضيف خانة"]
-    assert _tidied("2 زي 1", words) == ([f"{words[0]} — {words[1]}", "ضيف خانة"], [])
+    assert _tidied("2 زي 1", words) == ([f"{words[1]} (وكمان: عشان أحدده بالضبط)", "ضيف خانة"], [])
     words = ["شوف إيه اللي ناقص أو عايز يتحسن", "شوف إيه الدنيا وإيه الحاجات اللي محتاجة تحسين", "ضيف خانة للعنوان"]             # تصريف مختلف لنفس الكلمة
-    assert _tidied("2 زي 1", words) == ([f"{words[0]} — {words[1]}", words[2]], []) and _tidied("3 زي 1", words) == (words, [])
+    assert _tidied("2 زي 1", words) == ([f"{words[0]} (وكمان: اللي محتاجة تحسين)", words[2]], []) and _tidied("3 زي 1", words) == (words, [])
     three = ["راجع مشاريع أحمد كلها", "راجع مشاريع تانية زيها على GitHub", "راجع مشاريع الباك إند والسكريبتات"]                          # مابيتلمّش تلات طلبات في بند
     assert _tidied("2 زي 1\n3 زي 1", three) == ([f"{three[0]} — {three[1]}", three[2]], [])
 
@@ -601,3 +601,46 @@ def test_what_was_taken_out_is_saved_for_review_and_the_message_does_not_wait(da
         assert "📋 الجرد: 6 بند" in slow.block()
     finally:
         data.MESSAGE_CHECKLIST_TIMEOUT = before
+
+
+# ---------- T-191: القايمة المعطوفة بند واحد، والمكرر من غير ما الجملة تتكتب مرتين ----------
+SEARCH = "كنت عايزه يفحص على Hugging Face، Twitter، Reddit، مشاريع Red Lab، Bug Bounty، اللي هي الـ Red. وبعدها يعمل تقرير على النتيجة."
+
+
+def test_a_list_after_one_verb_is_one_item(cfg):
+    items = ["عايزك تبحث على Hugging Face", "وعايزك تبحث على Twitter", "وعايزك تبحث على Reddit", "وعايزك تبحث على مشاريع Red Lab", "وعايزك تبحث على Bug Bounty", "عايزك تعمل تقرير على النتيجة"]
+    joined = checklist._join_list(SEARCH, items)
+    assert joined == ["عايزك تبحث على Hugging Face، وTwitter، وReddit، ومشاريع Red Lab، وBug Bounty", items[-1]]
+    assert not checklist.unseen(SEARCH, joined) and checklist._join_list(SEARCH, joined) == joined
+
+
+@pytest.mark.parametrize("raw, items", [
+    ("راجع ملف الدفع كويس. وبعد ما تخلص راجع ملف التقارير وابعته", ["راجع ملف الدفع", "راجع ملف التقارير"]),                      # كرر الفعل: طلبين
+    ("عايزك تراجع الدفع وتشوف العميل، وتراجع التقارير", ["عايزك تراجع الدفع", "عايزك تراجع التقارير"]),                          # بينهم طلب تاني
+    ("ليه التقرير بيتأخر، والفاتورة؟", ["ليه بيتأخر التقرير؟", "ليه بيتأخر الفاتورة؟"]),                                         # الأسئلة مابتتلمّش
+    ("ضيف خانة للعنوان", ["ضيف خانة للعنوان", "امسح الخانة القديمة"]),
+    ("", ["عايزك تبحث على Twitter", "عايزك تبحث على Reddit"]),                                                                  # من غير دليل من كلامه: زي ما هي
+])
+def test_separate_requests_are_never_joined_as_a_list(cfg, raw, items):
+    assert checklist._join_list(raw, items) == items
+
+
+def test_a_very_long_list_stops_at_the_item_limit(cfg):
+    names = [f"Site{i}{'x' * 30}" for i in range(20)]
+    joined = checklist._join_list("ابحث على " + "، ".join(names), [f"عايزك تبحث على {n}" for n in names])
+    assert 1 < len(joined) < 5 and all(len(x) <= checklist.ITEM_CAP + 40 for x in joined) and all(n in " ".join(joined) for n in names)
+
+
+@pytest.mark.parametrize("a, b, one", [
+    ("عايز أعرف الجهاز شغال بيستخدم نت ولا مش بيستخدم؟", "هل الجهاز فاتح وبيستخدم نت دلوقتي ولا لا؟", "عايز أعرف الجهاز شغال بيستخدم نت ولا مش بيستخدم؟ (وكمان: فاتح)"),
+    ("لما ينزل عن خمسين حساب نشط، يضيف كام؟", "لما ينزل عن الخمسين حساب نشط ينشئ أوتوماتيك لحد مية ويقف", "لما ينزل عن الخمسين حساب نشط ينشئ أوتوماتيك لحد مية ويقف (وكمان: يضيف كام؟)"),
+    ("ابعت التقرير للمدير كل يوم الصبح", "ابعت التقرير للعميل", "ابعت التقرير للمدير كل يوم الصبح — ابعت التقرير للعميل"),
+    ("الإشعار يروح للعميل على الموبايل كل يوم", "الإشعار مش يروح للعميل", "الإشعار يروح للعميل على الموبايل كل يوم — الإشعار مش يروح للعميل"),          # نفي: الجملتين كاملين
+])
+def test_a_joined_repeat_is_not_written_twice_and_loses_nothing(cfg, a, b, one):
+    assert checklist._both(a, b) == one
+
+
+def test_the_model_flow_joins_the_list_before_the_review(cfg):
+    replies = iter(["- عايزك تبحث على Hugging Face\n- وعايزك تبحث على Twitter\n- وعايزك تبحث على Reddit\n- وعايزك تبحث على مشاريع Red Lab\n- وعايزك تبحث على Bug Bounty\n- عايزك تعمل تقرير على النتيجة", "سليم", "سليم"])
+    assert len(checklist.extract(SEARCH, lambda system, text: (next(replies), None))) == 2

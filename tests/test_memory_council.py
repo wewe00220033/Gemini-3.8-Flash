@@ -255,3 +255,13 @@ def test_the_judge_picks_by_number_and_can_fix_the_words(box):
 def test_a_cut_answer_is_not_half_accepted(box):
     run = council.run_once(models(astra=answer(AUTO)[:-9], fable=answer(AUTO)))
     assert run["proposers"] == [FABLE]
+
+
+def test_the_voice_count_is_not_cut_by_the_facts_cap(box, monkeypatch):
+    """T-191: فويسات طويلة طلّعت معلومات كتير: السقف بيقص اللي بيتبعت للموديل، مش عدد الفويسات."""
+    monkeypatch.setattr(config.Config, "MEMORY_COUNCIL_EVERY", 40)
+    facts = [{"ts": 100.0 + i, "source_entry_id": f"v{i // 6}", "text": f"معلومة {i}"} for i in range(41 * 6)]
+    monkeypatch.setattr(council.memory_index, "_iter_facts", lambda: iter(facts))
+    council._save_state(cursor=1.0, finished=time.time())
+    assert len({f["voice"] for f in council.new_facts(1.0)}) < 40 and len(council.new_facts(1.0)) == council.MAX_FACTS
+    assert council.due()

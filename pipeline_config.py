@@ -195,7 +195,9 @@ def _warn_settings_overlap_once():
     raw_settings = store.load_json_tolerant(settings_path, default={})
     if not isinstance(raw_settings, dict):
         return
-    overlapped = [k for k in OVERLAPPING_SETTINGS_KEYS if k in raw_settings and raw_settings[k] is not None]
+    # settings.json بيتكتب فيه compare_mode الافتراضي لوحده مع أي حفظ: ده مش اختيار من المالك، فمش محتاج تحذير مع كل تشغيل (T-191)
+    usual = {"compare_mode": os.environ.get("COMPARE_MODE", "synthesizer").strip().lower()}
+    overlapped = [k for k in OVERLAPPING_SETTINGS_KEYS if raw_settings.get(k) is not None and raw_settings[k] != usual.get(k)]
     if overlapped:
         logger.warning("⚠️ pipeline.json نشط — تجاهل المفاتيح المتداخلة في settings.json: %s", ", ".join(overlapped))
 

@@ -260,6 +260,63 @@ def _join_choice(items: list) -> list:
     return out
 
 
+def _keys(text: str) -> list:
+    """[(الكلمة زي ما هي، أصلها)] بالترتيب. الأصل فاضي للحشو وحروف الربط."""
+    return [(w, _words(w)) for w in str(text or "").split()]
+
+
+def _said_together(raw: list, first: str, second: str) -> bool:
+    """الاسمين ورا بعض في كلامه من غير فعل جديد بينهم («على كذا، كذا، كذا»)؟ لو كرر الفعل يبقوا طلبين."""
+    a, b = (set().union(*(k for _, k in _keys(x)), ()) for x in (first, second))
+    hit = lambda key, want: any(_near(x, y) for x in key for y in want)
+    if not a or not b:
+        return False
+    for i, (_, key) in enumerate(raw):
+        if not hit(key, a):
+            continue
+        for _, nxt in raw[i + 1:i + 16]:
+            if hit(nxt, b):
+                return True
+            if nxt and not hit(nxt, a):
+                break
+    return False
+
+
+def _join_list(raw: str, items: list) -> list:
+    """طلب واحد على قايمة («يفحص على كذا، كذا، كذا») الموديل ساعات بيفكّه بند لكل اسم: بيرجع بند واحد فيه الأسماء كلها (T-191)."""
+    groups, words = [], _keys(raw)                                       # n: طول البداية المشتركة («عايزك تبحث على»)، names: اللي بعدها
+    name = lambda t: 0 < len(t.split()) <= 8 and not _ASKS_RE.search(t) and not _CARE_RE.search(t)
+    for x in items:
+        w = x.split()
+        w[:1] = [re.sub(r"^[وف](?=\w{3})", "", w[0])] if w else []
+        if groups:
+            g = groups[-1]
+            n = next((i for i, (p, q) in enumerate(zip(g["w"], w)) if p != q), min(len(g["w"]), len(w)))
+            n = n if not g["n"] else g["n"] if n >= g["n"] else 0
+            last, rest = g["names"][-1] if g["n"] else " ".join(g["w"][n:]), " ".join(w[n:])
+            if (n >= 2 and _words(" ".join(w[:n])) and name(last) and name(rest) and g["size"] + len(rest) + 3 <= ITEM_CAP and _said_together(words, last, rest)):
+                g["names"] = (g["names"] or [last]) + [rest]
+                g["n"], g["size"] = n, g["size"] + len(rest) + 3
+                continue
+        groups.append({"text": x, "w": w, "n": 0, "names": [], "size": len(x)})
+    return [" ".join(g["text"].split()[:g["n"]] + ["، و".join(t.strip(" ،,.") for t in g["names"])]) if g["n"] else g["text"] for g in groups]
+
+
+def _both(a: str, b: str) -> str:
+    """بندين نفس المعنى في بند واحد من غير ما الجملة تتكتب مرتين: الأكمل، وبعده الزيادة بس من التاني. مفيش كلمة ليها معنى بتضيع."""
+    keep, other = (a, b) if len(_words(a)) >= len(_words(b)) else (b, a)
+    have, lost = _words(keep), set(unseen(other, [keep]))
+    words = _keys(other)
+    fresh = [i for i, (w, key) in enumerate(words) if any(not any(_near(x, y) for y in have) for x in key) or any(n in w for n in lost)]
+    if fresh and len(words) >= 6:                             # الجملة القصيرة بتتكتب كلها: «راجع مشاريع أحمد» مش زيادة على «راجع مشاريع تانية»
+        first = fresh[0] - (1 if fresh[0] and not words[fresh[0] - 1][1] else 0)         # «لما كذا» و«مش كذا»: الكلمة الصغيرة اللي قبلها معاها
+        extra = " ".join(w for w, _ in words[first:fresh[-1] + 1]).strip(" ،,.")
+        no, asks = r"(?<!\w)(?:مش|ممنوع|بلاش|من غير|ما ?\w+ش)(?!\w)", "[؟?]"
+        if fresh[-1] + 1 - first <= 0.6 * len(words) and not any(re.search(r, other) and not re.search(r, f"{keep} {extra}") for r in (no, asks)):
+            return f"{keep} (وكمان: {extra})"
+    return f"{a} — {b}"
+
+
 def _added(old: str, text: str) -> list:
     """التكميل طلع أطول من بند واحد، أو جه من غير كلام البند: القديم بيفضل زي ما هو، والجمل اللي زادت بتنزل بعده. السؤال مابيتكسرش، ومفيش كلام بيضيع."""
     out, have = [], _words(old)
@@ -338,7 +395,7 @@ def _tidy(items: list, answer) -> tuple:
             done[k] = x
         elif (m[2] == "يشرح" or done[k] == items[k] and (share > 0 or _roots(x) & _roots(done[k]))) and len(done[k]) + len(x) + 3 <= ITEM_CAP:
             # بيتلموا بكلامهم كله، فلو الموديل غلط مفيش طلب ضاع. بس لازم بينهم كلمة مشتركة، ومابيتلمّش أكتر من بندين في واحد
-            done[k] = f"{done[k]} ({x})" if m[2] == "يشرح" else f"{done[k]} — {x}"
+            done[k] = f"{done[k]} ({x})" if m[2] == "يشرح" else _both(done[k], x)
         else:
             continue
         done[i] = None
@@ -357,7 +414,7 @@ def extract(raw: str, ask=None, draft=lambda items: None, dropped=None) -> list:
         with ThreadPoolExecutor(3) as pool:
             lists = list(pool.map(lambda part: _his_own(raw, _read_items(ask(SYSTEM_ITEMS, prompts.wrap_transcript(part)))), parts))
         if any(lists):                                       # جزء واحد وقع: بنوده هي جمله نفسها
-            items = list(dict.fromkeys(_join_choice([x for part, found in zip(parts, lists) for x in found or _split_sentences(part)])))
+            items = _join_list(raw, list(dict.fromkeys(_join_choice([x for part, found in zip(parts, lists) for x in found or _split_sentences(part)]))))
         if items:
             his = _in_his_words(raw, items)
             draft(items + his)
