@@ -10,6 +10,8 @@
 - مطابقة بحدود الكلمة مع السوابق العربية (و/ف/ب/ل/ال/وال/بال/لل)، متصلة أو بمسافة واحدة؛ قبل بديل لاتيني: وصلة «ـ » للسوابق المتصلة ومسافة لـ و/ف، والعربية بلا تغيير.
 - تطبيع الهمزات/الياء/التاء المربوطة في **المطابقة فقط** لا في النص الناتج.
 - `context_rules`: {"if_near_any": [...], "then": "skip" | "apply"} ضمن ±5 كلمات (أوبس قرب "ستوديو" = OBS لا Opus).
+  و`where` اختياري: "anywhere" = النص كله · "next"/"prev" = الكلمة اللي بعده/قبله بالظبط (كلمة كاملة). و`no_al`: true = القاعدة للفظ من غير «ال»
+  («ماوس» بتاع Meta بتتقال من غير ال، و«الماوس» غالباً ماوس الكمبيوتر).
 - الأنماط الأطول أولاً (منع "فلاش" من أكل "فلاش لايت").
 - `hits` يزداد عند كل استبدال؛ `status`: confirmed / pending (المعلَّق لا يُطبَّق حتى يؤكده المالك).
 - ملف تالف → الافتراضي يُحمَّل ويُبلَّغ (on_corrupt) ولا انهيار. Thread-safe (RLock) وكتابة ذرية.
@@ -401,7 +403,7 @@ class Glossary:
                 o_end = max(o_start, pos_map[re_idx - 1] + 1)
             if rules and self._skip_by_context(
                 norm, m.start(), m.end(), rules,
-                orig_norm=orig_norm, orig_start=o_start, orig_end=o_end,
+                orig_norm=orig_norm, orig_start=o_start, orig_end=o_end, has_al=(m.group(1) or "").endswith(("ال", "لل")),
             ):
                 continue
             # صمام 1: اللفظ متبوع أصلاً بالمصطلح بين قوسين (قاعدة الأقواس): شلبي (ChatGPT) أو سانتا (Claude Sonnet)
@@ -452,7 +454,10 @@ class Glossary:
         return "".join(out), n, new_map
 
     @staticmethod
-    def _skip_by_context(norm, start, end, rules, *, orig_norm=None, orig_start=None, orig_end=None):
+    def _skip_by_context(norm, start, end, rules, *, orig_norm=None, orig_start=None, orig_end=None, has_al=False):
+        # قاعدة no_al اتشالت عشان اللفظ معاه «ال»: شرط السياق بيفضل مطلوب، مابيتلغيش
+        rules = [r for r in rules if not (r.get("no_al") and has_al)] + (
+            [{"if_near_any": [], "then": "apply"}] if any(r.get("no_al") and r.get("then") == "apply" for r in rules) else [])
         cur_words = norm[:start].split()[-_NEAR_WORDS:] + norm[end:].split()[:_NEAR_WORDS]
         orig_words = (
             orig_norm[:orig_start].split()[-_NEAR_WORDS:] + orig_norm[orig_end:].split()[:_NEAR_WORDS]
@@ -465,10 +470,27 @@ class Glossary:
         if orig_words:
             windows.append(" " + " ".join(orig_words) + " ")
 
+        def _at(r):
+            """نتيجة قاعدة مكانها مش الـ ±5 كلمات، أو None للقاعدة العادية."""
+            where = r.get("where") or "near"
+            if where == "near":
+                return None
+            words = [normalize(w).strip() for w in r.get("if_near_any") or [] if normalize(w).strip()]
+            if where == "anywhere":
+                whole = [" " + re.sub(r"[^\w.]+", " ", t) + " " for t in (norm, orig_norm) if t]
+                return any((f" {w} " in t or f" ال{w} " in t) if len(w) <= 3 else w in t for w in words for t in whole)
+            near = norm[end:].split()[:1] if where == "next" else norm[:start].split()[-1:]
+            return any(tok.strip("،؛؟.,!?:;()[]{}\"'«»") in words for tok in near)
+
         apply_rules = [r for r in rules if r.get("then") == "apply"]
         if apply_rules:
             matched_apply = False
             for r in apply_rules:
+                if _at(r) is not None:
+                    matched_apply = _at(r)
+                    if matched_apply:
+                        break
+                    continue
                 for w in r.get("if_near_any") or []:
                     nw = normalize(w).strip()
                     if not nw:
@@ -487,6 +509,10 @@ class Glossary:
 
         for r in rules:
             if (r.get("then") or "skip") != "skip":
+                continue
+            if _at(r) is not None:
+                if _at(r):
+                    return True
                 continue
             for w in r.get("if_near_any") or []:
                 nw = normalize(w)

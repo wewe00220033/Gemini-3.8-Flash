@@ -173,7 +173,7 @@ def test_items_come_numbered_with_one_hidden_code(cfg):
     assert len(items) == 6 and calls == [checklist.SYSTEM_ITEMS, checklist.SYSTEM_TIDY]                            # مفيش ناقص = مفيش مراجعة
     block = checklist.render(items)
     assert [int(n) for n in re.findall(r"^(\d+)\. ", block, re.M)] == [1, 2, 3, 4, 5, 6]
-    assert len(re.findall(r"\[كود: [A-Z0-9]{4}\]", block)) == 1 and "الـ6 بند" in block and "قبل ما تنهي ردك" in block
+    assert len(re.findall(r"\[كود: [A-Z0-9]{4}\]", block)) == 1 and "الـ6 بند" in block and "رتّب ردك كده" in block
     assert len({re.search(r"^(\d+)\..*كود", checklist.render(items), re.M).group(1) for _ in range(60)}) >= 4
 
 
@@ -349,6 +349,15 @@ def test_the_code_hides_in_the_middle(cfg, n, places):
 
 def test_the_closing_note_has_a_state_for_questions(cfg):
     assert "اتجاوب عليه" in checklist.render(["1", "2", "3"]) and checklist.TEMPLATE.count("، أو ") == 4
+
+
+def test_the_reply_order_is_asked_for_and_never_looks_like_an_item(cfg):
+    """العناوين والأسئلة من غير أرقام: رقم في أول السطر بيتحسب رد على بند عند حارس OpenCode (T-180)."""
+    t = checklist.render(["بند", "بند", "بند"]).split("\n\n")[1]
+    order = ["🫒 الزتونة", "🔢 البنود", "👈 إنت تعمل إيه دلوقتي؟", "💡 اقتراحات", "❓ أسئلة محتاجة قرارك", "🔍 المراجعة الذاتية"]
+    assert [t.index(x) for x in order] == sorted(t.index(x) for x in order)
+    assert not re.search(r"^\W*\d", t, re.M) and "الجرد:" not in t and "[كود:" not in t
+    assert "(موصى به)" in t and "مفيش حاجة مطلوبة منك دلوقتي" in t and t.count("{") == 0
 
 
 # ---------- T-94: مهلة الرسالة التانية لوحدها ----------
