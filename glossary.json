@@ -1271,7 +1271,7 @@
       "replacement": "PS",
       "kind": "spelling",
       "scope": "both",
-      "status": "confirmed",
+      "status": "disabled",
       "context_rules": [
         {
           "if_near_any": [
@@ -1281,6 +1281,7 @@
           "then": "skip"
         }
       ],
+      "note": "أُلغي بقرار المالك 2026-12-29 — لا يُطبَّق ولا يُحذف",
       "hits": 0,
       "created": "2026-12-03T07:50:00Z"
     },
@@ -1294,8 +1295,9 @@
       "replacement": "PC",
       "kind": "spelling",
       "scope": "both",
-      "status": "confirmed",
+      "status": "disabled",
       "context_rules": [],
+      "note": "أُلغي بقرار المالك 2026-12-29 — لا يُطبَّق ولا يُحذف",
       "hits": 0,
       "created": "2026-12-03T07:50:00Z"
     },
@@ -1889,8 +1891,9 @@
       "replacement": "الـ PS",
       "kind": "spelling",
       "scope": "both",
-      "status": "confirmed",
+      "status": "disabled",
       "context_rules": [],
+      "note": "أُلغي بقرار المالك 2026-12-29 — لا يُطبَّق ولا يُحذف",
       "hits": 0,
       "created": "2026-12-03T10:14:00Z"
     },
@@ -4879,7 +4882,11 @@
         "سيف يو آر إل",
         "يو آر إل سيف",
         "URL Safe",
-        "Safe URL"
+        "Safe URL",
+        "سي ار ال سيف",
+        "سي آر إل سيف",
+        "CRL Safe",
+        "Safe CRL"
       ],
       "replacement": "curl_cffi",
       "kind": "alias",
@@ -4901,7 +4908,9 @@
             "كروم",
             "curl_cffi",
             "URL Safe",
-            "Safe URL"
+            "Safe URL",
+            "CRL Safe",
+            "Safe CRL"
           ],
           "then": "apply",
           "word": true
