@@ -322,6 +322,8 @@ class Glossary:
                 data = json.load(f)
         except Exception as e:
             logger.warning("⚠️ تعذر قراءة عدّادات القاموس %s (%s: %s) — الاستمرار بدونها", path, type(e).__name__, e)
+            if isinstance(e, ValueError):                       # نسخة التالف تفضل جنبه، والحفظ الجاي مايمسحهاش (T-242)
+                store.quarantine_corrupt(path)
             return {}
         raw = data.get("hits") if isinstance(data, dict) and isinstance(data.get("hits"), dict) else data
         if not isinstance(raw, dict):
@@ -679,6 +681,11 @@ class Glossary:
             self._compile()
             self._write()
             _audit("glossary.remove", id=e.get("id"), replacement=e.get("replacement"))
+            try:
+                import state_guard
+                state_guard.expect("#words", len(self.doc["entries"]))
+            except Exception:
+                pass
             return e
 
     def confirm(self, id_or_pattern, replacement=None):

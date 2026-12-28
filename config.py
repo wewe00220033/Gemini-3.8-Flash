@@ -500,6 +500,8 @@ class Config:
     # تذكير تجديد الاستضافة المجانية بزراير (renewal_reminder.py): السؤال بعد كام دقيقة من آخر تجديد. الموقع بيقفل التجديد أول 24 ساعة
     RENEWAL_REMINDER = os.environ.get("RENEWAL_REMINDER", "1") not in ("0", "false", "False", "")
     RENEWAL_EVERY_MIN = int(os.environ.get("RENEWAL_EVERY_MIN", "1500"))
+    # تنبيه المواعيد الحرجة اللي في الاقتراحات (deadline_alerts.py)
+    DEADLINE_ALERTS = os.environ.get("DEADLINE_ALERTS", "1") not in ("0", "false", "False", "")
     # المراجعة الدورية للبطاقات (memory_council.py): off · review = يعرض ويستنى موافقة · auto = يكتب ومعاه زرار رجوع
     _mco = os.environ.get("MEMORY_COUNCIL_MODE", "off").strip().lower()
     MEMORY_COUNCIL_MODE = _mco if _mco in ("off", "review", "auto") else "off"
@@ -679,6 +681,9 @@ class Config:
     BACKUPS_DIR = os.path.join(DATA_DIR, "backups")                           # النسخ المحلية (آخر BACKUPS_KEEP فقط)
     BACKUPS_KEEP = 4
     BACKUP_WEEKLY_ENABLED = os.environ.get("BACKUP_WEEKLY_ENABLED", "1") not in ("0", "false", "False", "")
+    BACKUP_DAILY_ENABLED = os.environ.get("BACKUP_DAILY_ENABLED", "1") not in ("0", "false", "False", "")     # نسخة محلية كل يوم من غير إرسال (T-242)
+    BACKUP_DAILY_KEEP = 3
+    BACKUP_MAX_AGE_H = 48                                                     # doctor يحذّر لو آخر نسخة أقدم من كده
     BACKUP_WEEKLY_DAY = os.environ.get("BACKUP_WEEKLY_DAY", "fri")            # mon..sun أو 0..6 أو اسم عربي (الجمعة)
     BACKUP_HOUR = int(os.environ.get("BACKUP_HOUR", "3"))                     # ساعة التنفيذ (توقيت الخادم المحلي)
     BACKUP_SPLIT_MB = 50                                                      # > 50MB → backup_part1.zip… (حد sendDocument)

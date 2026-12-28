@@ -363,6 +363,9 @@ def test_doctor_backup_check_and_sizes(fresh_env, monkeypatch, tmp_path):
     assert any("backups" in ln and "audit" in ln for ln in lines if "الأحجام" in ln)
     backup.mark_done(time.time() - 10 * 86400, [], ok=True)
     lines, _ = observability.doctor_report(bot_state={"alive": False}, queue=None)
+    assert [ln for ln in lines if "النسخ الاحتياطي" in ln][0].startswith("❌")         # T-242: أكتر من 48 ساعة
+    monkeypatch.setattr(observability.Config, "BACKUP_DAILY_ENABLED", False)
+    lines, _ = observability.doctor_report(bot_state={"alive": False}, queue=None)
     assert [ln for ln in lines if "النسخ الاحتياطي" in ln][0].startswith("⚠️")
     backup.mark_done(time.time(), [], ok=False, error="boom")
     lines, _ = observability.doctor_report(bot_state={"alive": False}, queue=None)

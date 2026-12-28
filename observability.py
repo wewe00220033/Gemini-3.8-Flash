@@ -162,7 +162,9 @@ def persist_probe_check():
         return FAIL, f"تعذر كتابة .persist_probe ({e})"
     if not existed and n_sessions > 0:
         return WARN, f"يبدو أن DATA_DIR غير مستمر — .persist_probe غائب رغم وجود {n_sessions} جلسة"
-    return OK, "DATA_DIR مستمر (.persist_probe موجود)" if existed else "DATA_DIR جديد (.persist_probe كُتب الآن)"
+    if not existed:                                              # T-242: مجلد فاضي على بوت كان شغال = البيانات راحت، فمايعدّيش ساكت
+        return WARN, "DATA_DIR جديد (.persist_probe كُتب الآن). لو البوت كان شغال قبل كده يبقى البيانات راحت: رجّع آخر نسخة احتياطية"
+    return OK, "DATA_DIR مستمر (.persist_probe موجود)"
 
 
 def doctor_report(bot_state=None, queue=None, watchdog=None, now=None, check_telegram=True):
@@ -277,6 +279,15 @@ def doctor_report(bot_state=None, queue=None, watchdog=None, now=None, check_tel
     add("القرص", _disk)
     add("استمرارية البيانات", persist_probe_check)
 
+    # ملف بيانات اختفى أو صغر فجأة (T-242): ❌ عشان يوصل للمالك، مش يتكتب في اللوج بس
+    def _state_files():
+        import state_guard
+        bad = state_guard.check(now)
+        if bad:
+            return FAIL, " · ".join(bad.values()) + " · لو ده بعلمك: /doctor_ok، ولو لأ: آخر نسخة سليمة في backups/daily_*.zip على السيرفر، واليومية واقفة لحد ما تقرر"
+        return OK, "مفيش ملف اختفى أو صغر"
+    add("ملفات البيانات", _state_files)
+
     # 6) الأحجام vs السقوف
     def _sizes():
         import logkit
@@ -348,13 +359,18 @@ def doctor_report(bot_state=None, queue=None, watchdog=None, now=None, check_tel
         st = backup.load_state()
         local = backup.list_local()
         sched = f"{backup.schedule_text()} · محلي {len(local)}/{Config.BACKUPS_KEEP}"
-        if not st.get("last_ts"):
-            return OK, sched + " · لم تُنفَّذ بعد"
-        age_d = (now - st["last_ts"]) / 86400
-        last = f"آخر نسخة منذ {age_d:.1f} يوم" + ("" if st.get("last_ok") else f" ❌ {st.get('last_error')}")
-        if not st.get("last_ok"):
+        if not st.get("last_ts") and not st.get("daily_ts"):
+            return (WARN, f"{sched} · أول نسخة فشلت ({st['daily_error']})") if st.get("daily_error") else (OK, sched + " · لم تُنفَّذ بعد")
+        age_d = (now - (st.get("last_ts") or now)) / 86400
+        last = (f"آخر نسخة منذ {age_d:.1f} يوم" if st.get("last_ts") else "الأسبوعية لسه ماجاش وقتها") + ("" if st.get("last_ok", True) else f" ❌ {st.get('last_error')}")
+        if not st.get("last_ok", True):
             return FAIL, sched + " · " + last
-        if age_d > 8:
+        if getattr(Config, "BACKUP_DAILY_ENABLED", True):
+            age_h = (now - backup.newest_ts(st)) / 3600                # الأسبوعية أو اليومية، أيهما أحدث
+            last += f" · آخر نسخة محلية منذ {age_h:.0f} ساعة" + (f" ({st['daily_error']})" if st.get("daily_error") else "")
+            if age_h > Config.BACKUP_MAX_AGE_H:
+                return FAIL, f"آخر نسخة عدّت {Config.BACKUP_MAX_AGE_H} ساعة · {sched} · {last}"
+        elif age_d > 8:
             return WARN, sched + " · " + last
         return OK, sched + " · " + last
     add("النسخ الاحتياطي", _backup)

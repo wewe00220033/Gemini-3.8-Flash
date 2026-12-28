@@ -450,9 +450,12 @@ def _periodic_doctor(rt):
         _DOCTOR_LAST["worst"] = worst
         why = [ln.split(":")[0].split(" ", 1)[-1] for ln in lines[1:] if not ln.startswith("✅")]
         print(f"🩺 doctor دوري: {worst}" + (f" ({'، '.join(why)})" if why else ""))
+        bad = [ln for ln in lines[1:] if ln.startswith("❌")]
+        names = {ln.split(":")[0] for ln in bad}                # مشكلة جديدة بتوصل حتى لو فيه واحدة تانية لسه قايمة (T-242)
+        new = names - _DOCTOR_LAST.get("bad", set())
+        _DOCTOR_LAST["bad"] = names
         if rt.notifier is not None:
-            if worst == observability.FAIL and prev != observability.FAIL:
-                bad = [ln for ln in lines[1:] if ln.startswith("❌")]
+            if worst == observability.FAIL and (prev != observability.FAIL or new):
                 rt.notifier.notify("🩺 الفحص الدوري وجد مشكلة:\n" + "\n".join(bad) + "\n/doctor للتقرير الكامل")
             elif prev == observability.FAIL and worst != observability.FAIL:
                 rt.notifier.notify("🩺 الفحص الدوري: المشكلة السابقة زالت ✅")
@@ -503,6 +506,32 @@ def _renewal_tick(rt, bot_token, now=None):
     except Exception as e:
         print(f"⚠️ renewal: {type(e).__name__}")
         return False
+
+
+def _deadline_tick(rt, bot_token, now=None):
+    """T-242: تنبيه المواعيد الحرجة اللي اتلقطت من الاقتراحات. بلا استثناءات."""
+    if not (bot_token and rt.chat_id):
+        return 0
+    try:
+        import deadline_alerts
+        return deadline_alerts.tick(
+            lambda text, markup: telegram_bot.send_html_get_id(bot_token, rt.chat_id, html.escape(text), reply_markup=markup), now)
+    except Exception as e:
+        print(f"⚠️ deadline: {type(e).__name__}")
+        return 0
+
+
+def _daily_backup_tick(rt, now=None):
+    """T-242: نسخة محلية كل يوم والبوت فاضي، عشان آخر نسخة ماتعديش 48 ساعة. الأسبوعية هي اللي بتتبعت على تليجرام."""
+    try:
+        if rt._in_flight() > 0 or not backup.daily_due(now):
+            return None
+        res = backup.run_daily(now=now)
+        print(f"🗂️ نسخة يومية: {res['files']} ملف، {res['bytes'] / 1048576:.1f}MB" if res["ok"] else f"⚠️ النسخة اليومية فشلت: {res['error']}")
+        return res
+    except Exception as e:
+        print(f"⚠️ النسخة اليومية: {type(e).__name__}")
+        return None
 
 
 def _memory_digest_tick(rt):
@@ -698,7 +727,9 @@ def _idle_loop(rt, web_t, bot_token, tick=1.0):
             continue
         next_check = time.monotonic() + period
         _weekly_backup_tick(rt, bot_token)
+        _daily_backup_tick(rt)
         _renewal_tick(rt, bot_token)
+        _deadline_tick(rt, bot_token)
         if web_t is not None and not web_t.is_alive():
             web_restarts += 1
             print(f"🩺 main: خادم الويب توقف — إعادة تشغيل (#{web_restarts})...")

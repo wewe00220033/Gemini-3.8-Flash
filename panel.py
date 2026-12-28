@@ -16,6 +16,7 @@ panel.py — لوحة التحكم التفاعلية (11 §1–2، §6): بنا
     L:t | L:e | L:r | L:a               السجلات: اليوم / الأخطاء / تتبع آخر فويس / التدقيق
     b:n | b:s | b:S | b:t               النسخ: الآن / الأسرار→تأكيد / متأكد / اختبار استعادة
     rn:show | rn:yes | rn:no | rn:early | rn:every:<min> | rn:on | rn:off      تجديد الاستضافة
+    da:done:<id> | da:done1:<id> | da:<أيام>:<id>      تنبيه المواعيد (deadline_alerts.py)
     S:l | S:v:<key> | S:s:<key>=<val> | S:e:<key>   الإعدادات: قائمة/عرض/اختيار/إدخال رقم(FSM)
 """
 import math
@@ -76,6 +77,7 @@ SET_WHITELIST = {
     "memory_council_mode":      ("choice", ("off", "review", "auto"), "مراجعة الذاكرة الدورية"),
     "renewal_reminder":         ("bool", None, "تذكير تجديد الاستضافة"),
     "renewal_every_min":        ("int", (1445, 4320), "سؤال التجديد بعد كام دقيقة"),
+    "deadline_alerts":          ("bool", None, "تنبيه المواعيد المهمة من الفويسات"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -122,6 +124,7 @@ SET_CONFIG_ATTR = {
     "memory_council_mode": "MEMORY_COUNCIL_MODE",
     "renewal_reminder": "RENEWAL_REMINDER",
     "renewal_every_min": "RENEWAL_EVERY_MIN",
+    "deadline_alerts": "DEADLINE_ALERTS",
 }
 
 
@@ -619,7 +622,7 @@ COMMAND_PARITY = {
     "S:l": "/set", "S:v": "/set", "S:s": "/set", "S:e": "/set", "m:menu": "/mode", "c:menu": "/context",
     "md:ask": "/md", "md:ok": "/md", "md:no": "/md",
     "mw:a": "/seen", "mw:y": "/seen", "mw:n": "/seen",
-    "rn": "/renewal",
+    "rn": "/renewal", "da": "(زرار التنبيه)",
     "mc:ok": "(زرار التقرير)", "mc:no": "(زرار التقرير)", "mc:un": "(زرار التقرير)",
 }
 

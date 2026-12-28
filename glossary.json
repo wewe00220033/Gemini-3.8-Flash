@@ -3332,6 +3332,7 @@
     {
       "id": "g_165",
       "patterns": [
+        "GPT-6 Luna",
         "6 luna chatgpt",
         "gpt 6 luna",
         "gpt6 luna",
@@ -3346,7 +3347,7 @@
       "scope": "both",
       "status": "confirmed",
       "context_rules": [],
-      "note": "تم التأكيد من المالك: GPT-6 Luna (ChatGPT)",
+      "note": "تم التأكيد من المالك: GPT-6 Luna (ChatGPT) | T-242: الاسم الصح لازم يبقى في الألفاظ، وإلا «6 Luna» جواه كانت بتطلّع GPT-GPT-6 Luna",
       "hits": 0,
       "created": "2026-12-20T08:36:00Z"
     },

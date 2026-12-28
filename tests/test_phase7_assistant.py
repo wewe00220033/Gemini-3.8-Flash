@@ -372,7 +372,7 @@ def test_lite_and_antigravity_never_transcribe(fresh_env):
 def test_bot_commands_include_ask_and_help_mentions_new_commands(bot):
     tb, sent, _ = bot
     names = [c[0] for c in tb.BOT_COMMANDS]
-    assert "ask" in names and "summary" in names and len(names) <= 15
+    assert "ask" in names and "summary" in names and len(names) <= 16
     _cmd(tb, "/help")
     h = _texts(sent)[-1]
     assert "/ask" in h and "/chat" in h and "/endchat" in h and "/plan" in h and "/summary" in h

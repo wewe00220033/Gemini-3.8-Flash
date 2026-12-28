@@ -1577,6 +1577,11 @@ def _process_entry_with_pixverse(
                 sg_written += 1
         if sg_written:
             written_to.append("suggestions.md")
+            try:                                                # موعد حرج جوه الاقتراحات: يتسجل هنا، والإرسال من main (T-242)
+                import deadline_alerts
+                deadline_alerts.note([x["text"] for x in parsed["suggestions"]], deadline_alerts.voice_time(date_s), entry_id)
+            except Exception as e:
+                logger.warning("⚠️ deadline: %s", type(e).__name__)
 
         if parsed["status"] == "noop":
             memory.append_event(

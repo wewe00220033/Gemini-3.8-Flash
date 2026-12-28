@@ -33,6 +33,7 @@ pipeline.json
 logs/
 incidents/
 .persist_probe
+.state_sizes.json
 backups/
 
 # deploy archive produced by tools/pack_deploy.py

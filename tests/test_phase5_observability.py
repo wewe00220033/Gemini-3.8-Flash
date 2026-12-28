@@ -330,7 +330,7 @@ def test_doctor_statuses_and_persist_probe(fresh_env, monkeypatch):
     import sessions
     sessions.reset_cache()
     st, txt = observability.persist_probe_check()
-    assert st == observability.OK and "كُتب الآن" in txt and os.path.exists(observability.Config.PERSIST_PROBE_FILE)
+    assert st == observability.WARN and "كُتب الآن" in txt and "البيانات راحت" in txt and os.path.exists(observability.Config.PERSIST_PROBE_FILE)
     st, txt = observability.persist_probe_check()
     assert st == observability.OK and "موجود" in txt
     os.remove(observability.Config.PERSIST_PROBE_FILE)

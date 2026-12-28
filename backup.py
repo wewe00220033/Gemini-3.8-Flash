@@ -486,6 +486,89 @@ def run_weekly(send_fn=None, now=None):
     return res
 
 
+# ---- النسخة اليومية المحلية (T-242): الأسبوعية لوحدها كانت بتسيب لحد 7 أيام من غير نسخة ----
+DAILY_EVERY_S = 24 * 3600
+DAILY_RETRY_S = 3600
+
+
+def newest_ts(st=None):
+    """وقت آخر نسخة ناجحة، أسبوعية أو يومية. 0 = مفيش."""
+    st = load_state() if st is None else st
+    return max(st.get("last_ts") or 0 if st.get("last_ok") else 0, st.get("daily_ts") or 0)
+
+
+def daily_due(now=None):
+    if not getattr(Config, "BACKUP_DAILY_ENABLED", True):
+        return False
+    now = time.time() if now is None else now
+    st = load_state()
+    if now - newest_ts(st) < DAILY_EVERY_S or now - (st.get("daily_try") or 0) < DAILY_RETRY_S:
+        return False
+    import state_guard
+    return not state_guard.check(now)                            # ملف ناقص: نسخة جديدة دلوقتي كانت هتمسح آخر نسخة سليمة
+
+
+def run_daily(now=None):
+    """backups/daily_<الوقت>.zip، وآخر BACKUP_DAILY_KEEP بس. القديم بيتمسح بعد ما الجديد يتقري سليم من على القرص. من غير إرسال ومن غير استثناءات."""
+    now = time.time() if now is None else now
+    res = {"ok": False, "path": None, "files": 0, "bytes": 0, "error": None}
+    if not _backup_lock.acquire(blocking=False):
+        res["error"] = "عملية نسخ احتياطي أخرى جارية حالياً"
+        return res
+    st = {"daily_try": now}
+    tmp = None
+    try:
+        zip_bytes, included = build_public_backup()
+        if contains_secret(zip_bytes):
+            raise RuntimeError("النسخة احتوت ملفاً سرياً — أُلغيت")
+        if not included:
+            raise RuntimeError("لا بيانات للنسخ بعد")
+        os.makedirs(backups_dir(), exist_ok=True)
+        _purge_stale_tmp(backups_dir())
+        path = os.path.join(backups_dir(), time.strftime("daily_%Y-%m-%d_%H%M.zip", time.localtime(now)))
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(zip_bytes)
+            f.flush()
+            os.fsync(f.fileno())
+        with zipfile.ZipFile(tmp) as z:
+            if z.testzip() or len(z.namelist()) != len(included):
+                raise RuntimeError("النسخة اتكتبت تالفة")
+        os.replace(tmp, path)
+        os.utime(path, (now, now))
+        for old in [p for p, _mt in list_local("daily") if p != path][:-max(1, Config.BACKUP_DAILY_KEEP - 1)]:         # اللي لسه مكتوبة مابتتمسحش مهما كانت الساعة
+            _unlink_quiet(old)
+        res.update(ok=True, path=path, files=len(included), bytes=len(zip_bytes))
+        st.update(daily_ts=now, daily_error=None)
+    except Exception as e:
+        res["error"] = st["daily_error"] = f"{type(e).__name__}: {e}"
+        _unlink_quiet(tmp)
+    finally:
+        cur = load_state()
+        cur.update(st)
+        _save_state(cur)
+        _backup_lock.release()
+    return res
+
+
+def compare_with_live(zip_path, names=None):
+    """يقارن sha256 لكل ملف في النسخة بالملف الحي. {"same": [...], "changed": [...], "gone": [...]}. قراية بس."""
+    import hashlib
+    out = {"same": [], "changed": [], "gone": []}
+    with zipfile.ZipFile(zip_path) as z:
+        for n in z.namelist():
+            if names and n not in names:
+                continue
+            fp = os.path.join(Config.DATA_DIR, *n.split("/"))
+            if not os.path.isfile(fp):
+                out["gone"].append(n)
+                continue
+            with open(fp, "rb") as f:
+                live = hashlib.sha256(f.read()).hexdigest()
+            out["same" if live == hashlib.sha256(z.read(n)).hexdigest() else "changed"].append(n)
+    return out
+
+
 # ---- /restore_test (09 §5 fire drill) ----
 EXPECTED_MEMBERS = ("glossary.json", "settings.json", "roles.json", "sessions/sessions_index.json", "transcripts/ALL.md")
 

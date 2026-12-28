@@ -1044,6 +1044,15 @@ def _dispatch_callback(token, chat_id, mid, data, cq=None):
         _edit_panel(token, chat_id, mid, *renewal_reminder.screen())
         return note
 
+    # --- تنبيه المواعيد (deadline_alerts.py): done1 = موعد من الرسالة المجمّعة، فالرسالة نفسها تفضل زي ما هي ---
+    if sec == "da":
+        import deadline_alerts
+        text = deadline_alerts.answer(act, arg)
+        if act == "done1":
+            return "✅ تمام، مش هفكّرك بده تاني" if text.startswith("✅") else text
+        _edit_panel(token, chat_id, mid, text, {"inline_keyboard": []})
+        return "✅" if text.startswith("✅") else text
+
     # --- أزرار ملف .md التفاعلي (Contract 8) ---
     if sec == "md":
         import md_cache
@@ -1652,7 +1661,7 @@ def _help_text():
         "/header [both|raw|polished|off] — بانر «تفريغ آلي» فوق النص\n"
         "/new_session [اسم] · /end · /sessions · /resume <id> · /rename_session <اسم> · /export [id] · /merge_sessions <id1> <id2> — الجلسات (كل فويس يُكتب في الجلسة وفي ALL.md)\n"
         "/context [on|off] — سياق الفويسات السابقة داخل الجلسة (يسقط تلقائياً بعد ضربتين) · /session_role <id|-> — دور خاص بالجلسة · /suggest_titles → /pick_title <n> — 🎲 3 اقتراحات لاسم الجلسة · /stats — إحصاء\n"
-        "/logs [N|errors|YYYY-MM-DD] — السجل (أسرار محجوبة) · /trace <job_id> أو رداً على فويس — رحلة الفويس · /doctor — فحص صحي محلي · /incidents — تقارير الحوادث\n"
+        "/logs [N|errors|YYYY-MM-DD] — السجل (أسرار محجوبة) · /trace <job_id> أو رداً على فويس — رحلة الفويس · /doctor — فحص صحي محلي · /doctor_ok — النقص في ملفات البيانات بعلمك · /incidents — تقارير الحوادث\n"
         "/project_group <مفتاح> <مجموعة> — مفاتيح نفس مشروع Google تتشارك الحصة (والقفز عند 503 لمشروع آخر). اكتب - للإزالة\n"
         "/backup — نسخة احتياطية (أرشيف+جلسات+إعدادات) بلا أسرار (+نسخة محلية في backups/، وتلقائياً أسبوعياً)\n"
         "/backups [n] — قائمة النسخ المحفوظة محلياً (آخر 4) أو إرسال النسخة رقم n للشات\n"
@@ -2431,6 +2440,12 @@ def handle_text(token, chat_id, msg, msg_text):
 
     elif cmd == "/plan":
         _plan_command(token, chat_id, msg, " ".join(args))
+
+    elif cmd == "/doctor_ok":
+        import state_guard
+        was = state_guard.accept()
+        send_telegram_message(token, chat_id, ("✅ تمام، بدأت القياس من الوضع الحالي:\n" + "\n".join("• " + x for x in was.values())) if was else "✅ مفيش تحذير مفتوح على ملفات البيانات.",
+                              reply_to_id=msg["message_id"])
 
     elif cmd == "/renewal":
         import renewal_reminder
