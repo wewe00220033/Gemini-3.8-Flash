@@ -2136,7 +2136,11 @@ def handle_text(token, chat_id, msg, msg_text):
             return
         gl = glossary_mod.get_glossary()
         if args[-1].lower() == "confirm":
-            e = gl.remove(" ".join(args[:-1]))
+            try:
+                e = gl.remove(" ".join(args[:-1]))
+            except glossary_mod.NotSaved as err:
+                send_telegram_message(token, chat_id, f"❌ {err}", reply_to_id=msg["message_id"])
+                return
             send_telegram_message(token, chat_id, f"🗑️ حُذف [{e['id']}] {e['replacement']}." if e else "لم أجد المدخل.", reply_to_id=msg["message_id"])
         else:
             e = gl.find(" ".join(args))
@@ -2148,7 +2152,11 @@ def handle_text(token, chat_id, msg, msg_text):
     elif cmd == "/confirm_word":
         parsed = glossary_mod.Glossary.parse_add_args(" ".join(args))
         target, repl = (parsed if parsed else ((args[0] if args else ""), None))
-        e = glossary_mod.get_glossary().confirm(target, repl)
+        try:
+            e = glossary_mod.get_glossary().confirm(target, repl)
+        except glossary_mod.NotSaved as err:
+            send_telegram_message(token, chat_id, f"❌ {err}", reply_to_id=msg["message_id"])
+            return
         send_telegram_message(token, chat_id, f"✅ مؤكد: {'/'.join(e['patterns'])} → {e['replacement']}" if e else "الاستخدام: /confirm_word g_006 = Claude Code  (المدخل المعلَّق يحتاج المقصود)", reply_to_id=msg["message_id"])
 
     elif cmd == "/glossary_export":

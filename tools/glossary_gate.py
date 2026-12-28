@@ -2,7 +2,9 @@
 """
 بوابة القاموس (T-242 / B-5): بتفحص glossary.json قبل أي نشر. على الجهاز بس، والبوت مابيستوردهاش.
 
-    python tools/glossary_gate.py [glossary.json]      خروج 0 = سليم، 1 = فيه مشكلة
+    python tools/glossary_gate.py [glossary.json] [glossary_local.json]      خروج 0 = سليم، 1 = فيه مشكلة
+
+الملف التاني اختياري: نسخة من state/glossary_local.json بتاع السيرفر، عشان كلمات البوت تتفحص مع نسخة Git قبل النشر.
 
 - clash: نفس اللفظ في قاعدتين مؤكدتين.   - chain: الناتج نفسه قاعدة تانية بتغيّره (A->B->C، ومنها الدايرة A->B->A).
 - unstable: تطبيق القاموس مرتين بيدّي غير مرة واحدة.   - shape: id مكرر، أو قاعدة من غير لفظ أو ناتج.
@@ -21,12 +23,15 @@ ON_PURPOSE = {glossary.normalize("جيست")}                        # Guest ف�
 FRAMES = ("{}", "استخدم {} دلوقتي", "عن الـ {}، وبعدها")
 
 
-def check(path: str) -> list:
+def check(path: str, local: str = None) -> list:
     """[(النوع، id، الشرح)]. الملف الأصلي بيتقري بس: الشغل كله على نسخة مؤقتة."""
     tmp = tempfile.mkdtemp(prefix="gate_")
     try:
         copy = os.path.join(tmp, "glossary.json")
         shutil.copyfile(path, copy)
+        if local:
+            os.makedirs(os.path.join(tmp, "state"))
+            shutil.copyfile(local, os.path.join(tmp, "state", "glossary_local.json"))
         g = glossary.Glossary(copy)
         rows, out = [e for e in g.entries(False) if e.get("status", "confirmed") == "confirmed"], []
         for i, c in collections.Counter(e.get("id") for e in g.entries(False)).items():
@@ -60,7 +65,7 @@ def check(path: str) -> list:
 if __name__ == "__main__":
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    bad = check(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "glossary.json"))
+    bad = check(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "glossary.json"), *sys.argv[2:3])
     for kind, i, why in bad:
         print(f"❌ {kind} [{i}] {why}")
     print("✅ القاموس سليم" if not bad else f"{len(bad)} مشكلة")

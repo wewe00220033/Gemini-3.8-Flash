@@ -19,7 +19,7 @@ from config import Config
 logger = logging.getLogger("alsami.state_guard")
 
 GROWS = ("memory/events.ndjson", "memory/suggestions.md", "memory/glossary_candidates.md", "memory/digest_log.ndjson")
-EXISTS = ("state/jobs.ndjson", "state/checklists.ndjson", "state/glossary_hits.json", "state/backup_state.json", "state/renewal_reminder.json", "state/deadline_alerts.json", "settings.json", "glossary.json")
+EXISTS = ("state/jobs.ndjson", "state/checklists.ndjson", "state/glossary_hits.json", "state/glossary_local.json", "state/backup_state.json", "state/renewal_reminder.json", "state/deadline_alerts.json", "settings.json", "glossary.json")
 _lock = threading.Lock()
 
 
@@ -81,15 +81,6 @@ def check(now: float = None) -> dict:
         if new != base:
             store.atomic_write_json(_path(), {"sizes": new, "at": now or time.time()})
         return bad
-
-
-def expect(name: str, value: int):
-    """نقص متعمّد من جوه البوت (المالك شال كلمة من القاموس): المقاس ينزل معاه من غير تحذير."""
-    with _lock:
-        saved = store.load_json_tolerant(_path(), {})
-        if isinstance(saved.get("sizes"), dict) and saved["sizes"].get(name, 0) > value:
-            saved["sizes"][name] = value
-            store.atomic_write_json(_path(), saved)
 
 
 def accept(now: float = None) -> dict:

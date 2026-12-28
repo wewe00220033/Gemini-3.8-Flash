@@ -14,6 +14,7 @@
   («ماوس» بتاع Meta بتتقال من غير ال، و«الماوس» غالباً ماوس الكمبيوتر).
 - الأنماط الأطول أولاً (منع "فلاش" من أكل "فلاش لايت").
 - `hits` يزداد عند كل استبدال؛ `status`: confirmed / pending (المعلَّق لا يُطبَّق حتى يؤكده المالك).
+- تعديلات البوت (/add_word و/confirm_word و/del_word) في `state/glossary_local.json` برّه Git، وبتتركّب فوق `glossary.json` عند التحميل (T-245).
 - ملف تالف → الافتراضي يُحمَّل ويُبلَّغ (on_corrupt) ولا انهيار. Thread-safe (RLock) وكتابة ذرية.
 """
 
@@ -219,13 +220,81 @@ def _sync_defaults_into_doc(doc):
     return updated
 
 
+class NotSaved(ValueError):
+    """التعديل ماتحفظش على القرص، فالقاموس فضل زي ما كان."""
+
+
+def _word_key(e):
+    return str(e.get("replacement") or "").strip().lower(), e.get("kind")
+
+
+def _norm_patterns(e):
+    return {normalize(p) for p in e.get("patterns") or []}
+
+
+def _by_key(entries, key):
+    return next((e for e in entries if _word_key(e) == key), None)
+
+
+def _by_id(entries, eid):
+    return next((e for e in entries if e.get("id") == eid), None)
+
+
+def _empty_local():
+    return {"schema_version": 1, "next": 1, "added": [], "confirmed": [], "removed": [], "moved": []}
+
+
+def _apply_local(base, loc):
+    """
+    نسخة Git ومعاها تعديلات المالك من البوت. يرجع (القاموس كامل، التعديلات اللي لسه شغالة).
+    تعديل بقى موجود في Git، أو Git غيّر المدخل نفسه بعده = يتنقل لـ moved ومابيتطبقش تاني، عشان مايكتبش فوق مراجعة أحدث منه.
+    """
+    doc, live = copy.deepcopy(base), {**copy.deepcopy(loc), "added": [], "confirmed": [], "removed": []}
+    ents = doc["entries"]
+    gone = lambda what, rec: live["moved"].append({"what": what, **rec, "moved_at": _now()})
+    for r in loc["removed"]:
+        e = _by_id(ents, r["id"])
+        if e is None or str(e.get("replacement", "")) != r["replacement"]:
+            gone("removed", r)
+            continue
+        def_id = _matched_default_id(e)
+        ents.remove(e)
+        if def_id and def_id.lower() not in {str(x).lower() for x in doc.setdefault("tombstones", [])}:
+            doc["tombstones"].append(def_id)
+        live["removed"].append(r)
+    for c in loc["confirmed"]:
+        e = _by_id(ents, c["id"])
+        if e is None or str(e.get("replacement", "")) != c["from"] or (e.get("status") == "confirmed" and c["from"] == c["replacement"]):
+            gone("confirmed", c)
+            continue
+        e.update(replacement=c["replacement"], status="confirmed")
+        e.pop("note", None)
+        live["confirmed"].append(c)
+    for a in loc["added"]:
+        e = _by_key(ents, _word_key(a))
+        if e is None:
+            ents.append(copy.deepcopy(a))
+        else:
+            new = [p for p in a["patterns"] if normalize(p) not in _norm_patterns(e)]
+            if not new and e.get("status") == a["status"]:
+                gone("added", a)
+                continue
+            e["patterns"] = list(e.get("patterns") or []) + new
+            e["status"] = a["status"]
+        live["added"].append(a)
+    _prune_resurrected_tombstones(doc)
+    return doc, live
+
+
 class Glossary:
     def __init__(self, path=None, on_corrupt=None):
         self._lock = threading.RLock()
         self.path = path or Config.GLOSSARY_FILE
         self._on_corrupt = on_corrupt
         self.corrupt_notice = None
-        self.doc = {"schema_version": SCHEMA_VERSION, "entries": []}
+        self.doc = {"schema_version": SCHEMA_VERSION, "entries": []}     # اللي بيتطبق: نسخة Git + تعديلات البوت
+        self._base = self.doc                                           # glossary.json زي ما هو
+        self._local = _empty_local()                                    # state/glossary_local.json (T-245)
         self._compiled = []     # [(entry, regex)] الأطول أولاً
         self._present_default_ids = set()
         self._watcher = FileStampWatcher()
@@ -245,7 +314,8 @@ class Glossary:
                     except Exception:
                         pass
             doc = store.load_json_tolerant(self.path, default=None, on_corrupt=_corrupt)
-            if not isinstance(doc, dict) or not isinstance(doc.get("entries"), list):
+            healthy = isinstance(doc, dict) and isinstance(doc.get("entries"), list)
+            if not healthy:
                 doc = _default_doc()
                 self._write(doc)
             else:
@@ -253,10 +323,8 @@ class Glossary:
                     self._write(doc)
                 else:
                     self._watcher.mark_loaded(self.path)
-            self.doc = doc
-            self._merge_hits_into(self.doc)
-            self._present_default_ids = _present_default_ids_in(doc)
-            self._compile()
+            self._local = self._read_local() or self._local
+            self._use(doc, settle=healthy)
 
     def maybe_reload(self, force=False):
         """
@@ -299,15 +367,79 @@ class Glossary:
             if _sync_defaults_into_doc(doc):
                 updated = True
 
-            self.doc = doc
-            self._merge_hits_into(self.doc)
-            self._present_default_ids = _present_default_ids_in(doc)
-            self._compile()
             if updated:
                 self._write(doc)
             else:
                 self._watcher.mark_loaded(self.path, sig=sig)
+            self._local = self._read_local() or self._local
+            self._use(doc)
             return True
+
+    # ------------------------------------------------------------------
+    # تعديلات المالك من البوت (T-245): برّه Git، لأن كل Restart بيسحب glossary.json من Git فوق اللي على القرص
+    # ------------------------------------------------------------------
+    def _use(self, base, settle=True):
+        """يبني القاموس الشغال. settle=False لما نسخة Git تالفة والافتراضي مكانها: مفيش تعديل يتنقل لـ moved على أساس نسخة ناقصة."""
+        self._base = base
+        self.doc, live = _apply_local(base, self._local)
+        if settle and len(live["moved"]) != len(self._local["moved"]):
+            try:
+                self._save_local(live)
+                logger.info("📖 القاموس: %d تعديل من البوت بقى في Git أو Git غيّره بعده", len(live["moved"]) - len(self._local["moved"]))
+                self._local = live
+            except NotSaved as e:
+                logger.warning("⚠️ %s", e)
+        self._merge_hits_into(self.doc)
+        self._present_default_ids = _present_default_ids_in(base)
+        self._compile()
+
+    def _local_path(self):
+        return os.path.join(os.path.dirname(os.path.abspath(self.path)), "state", "glossary_local.json")
+
+    def _read_local(self):
+        """التعديلات من القرص. None = مش موجود أو تالف أو مش مقروء، واللي في الذاكرة يفضل شغال."""
+        path = self._local_path()
+        if not os.path.exists(path):
+            return None
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            need = {"added": ("id", "patterns", "replacement", "kind", "status"), "confirmed": ("id", "from", "replacement"), "removed": ("id", "replacement"), "moved": ()}
+            if not isinstance(d, dict) or not isinstance(d.get("next"), int) or any(
+                    not isinstance(d.get(k), list) or any(not isinstance(r, dict) or any(x not in r for x in keys) for r in d[k]) for k, keys in need.items()):
+                raise ValueError("بنية غير معروفة")
+            return d
+        except ValueError as e:
+            kept = store.quarantine_corrupt(path)
+            self.corrupt_notice = f"⚠️ كلمات القاموس اللي ضفتها من البوت: الملف تالف ({e}). نسخة منه محفوظة: {os.path.basename(kept or path)}"
+            logger.warning("%s", self.corrupt_notice)
+            if self._on_corrupt:
+                try:
+                    self._on_corrupt(self.corrupt_notice)
+                except Exception:
+                    pass
+        except OSError as e:
+            logger.warning("⚠️ glossary_local.json: تعذّرت القراءة (%s)", type(e).__name__)
+        return None
+
+    def _save_local(self, loc):
+        path = self._local_path()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            store.atomic_write_json(path, loc)
+        except OSError as e:
+            raise NotSaved(f"القاموس ماتحفظش على القرص ({type(e).__name__})، والتعديل ماتعملش. جرّب تاني.") from e
+
+    def _edit_local(self, edit):
+        """تعديل واحد: يتكتب على القرص الأول، وبعدها يشتغل. لو الكتابة وقعت مفيش حاجة بتتغير."""
+        disk = self._read_local()
+        if disk is None and os.path.exists(self._local_path()):
+            raise NotSaved("ملف كلمات البوت مش مقروء دلوقتي، والتعديل ماتعملش. جرّب تاني.")
+        loc = copy.deepcopy(self._local if disk is None else disk)
+        edit(loc)
+        self._save_local(loc)
+        self._local = loc
+        self._use(self._base)
 
     def _hits_path(self):
         base_dir = os.path.dirname(os.path.abspath(self.path))
@@ -381,16 +513,17 @@ class Glossary:
         if needs_migrate:
             self._save_hits_map(doc)
 
-    def _write(self, doc=None):
+    def _write(self, base):
+        """glossary.json نفسه: مزامنة الافتراضي بس. تعديلات البوت مابتتكتبش هنا أبداً."""
         try:
-            store.atomic_write_json(self.path, doc if doc is not None else self.doc)
+            store.atomic_write_json(self.path, base)
             self._watcher.mark_loaded(self.path)
         except Exception as e:  # pragma: no cover
             print(f"⚠️ glossary.json: تعذّر الحفظ ({e})")
 
     def save(self):
         with self._lock:
-            self._write()
+            self._write(self._base)
             self._save_hits_map()
 
     def _compile(self):
@@ -618,12 +751,8 @@ class Glossary:
             ents.sort(key=lambda e: (-int(e.get("hits", 0) or 0), e.get("id", "")))
         return ents
 
-    def _next_id(self):
-        nums = [int(e["id"][2:]) for e in self.doc.get("entries", []) if re.fullmatch(r"g_\d+", str(e.get("id", "")))]
-        return f"g_{(max(nums) + 1 if nums else 1):03d}"
-
     def add(self, pattern, replacement, kind="alias", scope=None, status="confirmed", context_rules=None):
-        """يضيف مدخلاً (أو يضيف النمط لمدخل له نفس replacement والنوع). يرجع (entry, created)."""
+        """يضيف مدخلاً (أو يضيف النمط لمدخل له نفس replacement والنوع). يرجع (entry, created). NotSaved لو القرص رفض."""
         pattern = (pattern or "").strip()
         replacement = (replacement or "").strip()
         if not pattern or not replacement:
@@ -631,28 +760,30 @@ class Glossary:
         kind = "spelling" if kind in ("spelling", "إملائي", "تصحيح", "s") else "alias"
         scope = scope or ("both" if kind == "spelling" else "polished_only")
         with self._lock:
-            rep_low = replacement.lower()
-            for e in self.doc["entries"]:
-                if e.get("replacement", "").lower() == rep_low and e.get("kind") == kind:
-                    if normalize(pattern) not in {normalize(p) for p in e.get("patterns", [])}:
-                        e.setdefault("patterns", []).append(pattern)
-                    e["status"] = status
-                    _prune_resurrected_tombstones(self.doc)
-                    self._present_default_ids = _present_default_ids_in(self.doc)
-                    self._compile()
-                    self._write()
-                    _audit("glossary.add_pattern", id=e["id"], pattern=pattern, replacement=replacement)
-                    return e, False
-            entry = {"id": self._next_id(), "patterns": [pattern], "replacement": replacement, "kind": kind,
-                     "scope": scope, "status": status, "context_rules": copy.deepcopy(list(context_rules or [])), "hits": 0,
-                     "created": _now()}
-            self.doc["entries"].append(entry)
-            _prune_resurrected_tombstones(self.doc)
-            self._present_default_ids = _present_default_ids_in(self.doc)
-            self._compile()
-            self._write()
-            _audit("glossary.add", id=entry["id"], pattern=pattern, replacement=replacement, kind=kind, status=status)
-            return entry, True
+            self.maybe_reload(force=True)
+            key = _word_key({"replacement": replacement, "kind": kind})
+            cur = _by_key(self.doc["entries"], key)
+            if cur and cur.get("status") == status and normalize(pattern) in _norm_patterns(cur):
+                _audit("glossary.add_pattern", id=cur["id"], pattern=pattern, replacement=replacement)
+                return cur, False
+
+            def edit(loc):
+                rec = _by_key(loc["added"], key)
+                if rec is None:
+                    rec = {"id": f"u_{loc['next']:03d}", "patterns": [], "replacement": replacement, "kind": kind, "scope": scope,
+                           "status": status, "context_rules": copy.deepcopy(list(context_rules or [])), "hits": 0, "created": _now()}
+                    loc["next"] += 1
+                    loc["added"].append(rec)
+                if normalize(pattern) not in _norm_patterns(rec):
+                    rec["patterns"].append(pattern)
+                rec["status"] = status
+            self._edit_local(edit)
+            e = _by_key(self.doc["entries"], key)
+            if cur is None:
+                _audit("glossary.add", id=e["id"], pattern=pattern, replacement=replacement, kind=kind, status=status)
+            else:
+                _audit("glossary.add_pattern", id=e["id"], pattern=pattern, replacement=replacement)
+            return e, cur is None
 
     def find(self, id_or_pattern):
         q = (id_or_pattern or "").strip()
@@ -668,40 +799,43 @@ class Glossary:
 
     def remove(self, id_or_pattern):
         with self._lock:
+            self.maybe_reload(force=True)
             e = self.find(id_or_pattern)
             if e is None:
                 return None
-            self.doc["entries"] = [x for x in self.doc["entries"] if x is not e]
-            def_id = _matched_default_id(e)
-            if def_id:
-                tombs = self.doc.setdefault("tombstones", [])
-                if def_id.lower() not in {str(t).lower() for t in tombs}:
-                    tombs.append(def_id)
-            self._present_default_ids = _present_default_ids_in(self.doc)
-            self._compile()
-            self._write()
+            base = _by_id(self._base["entries"], e.get("id"))
+
+            def edit(loc):
+                loc["added"] = [a for a in loc["added"] if a["id"] != e["id"] and _word_key(a) != _word_key(e)]
+                loc["confirmed"] = [c for c in loc["confirmed"] if c["id"] != e["id"]]
+                if base is not None:
+                    loc["removed"].append({"id": base["id"], "replacement": base.get("replacement", ""), "patterns": list(base.get("patterns") or []), "at": _now()})
+            self._edit_local(edit)
             _audit("glossary.remove", id=e.get("id"), replacement=e.get("replacement"))
-            try:
-                import state_guard
-                state_guard.expect("#words", len(self.doc["entries"]))
-            except Exception:
-                pass
             return e
 
     def confirm(self, id_or_pattern, replacement=None):
         """يؤكد مدخلاً معلَّقاً (مع تحديد المقصود إن أُعطي). يرجع None لو لا مقصود صالح."""
         with self._lock:
+            self.maybe_reload(force=True)
             e = self.find(id_or_pattern)
             if e is None:
                 return None
-            if replacement:
-                e["replacement"] = replacement.strip()
-            if e.get("replacement") in ("", "?"):
+            new = (replacement or "").strip() or e.get("replacement")
+            if new in ("", "?", None):
                 return None
-            e["status"] = "confirmed"
-            e.pop("note", None)
-            self._compile()
-            self._write()
+            base = _by_id(self._base["entries"], e.get("id"))
+
+            def edit(loc):
+                for a in loc["added"]:                          # كلمة من البوت، أو لفظ متضاف لنفس المدخل
+                    if a["id"] == e["id"] or _word_key(a) == _word_key(e):
+                        a.update(replacement=new, status="confirmed")
+                if base is not None:
+                    loc["confirmed"] = [c for c in loc["confirmed"] if c["id"] != e["id"]]
+                    if (base.get("replacement"), base.get("status")) != (new, "confirmed"):
+                        loc["confirmed"].append({"id": base["id"], "from": base.get("replacement", ""), "replacement": new, "at": _now()})
+            self._edit_local(edit)
+            e = _by_id(self.doc["entries"], e["id"]) or self.find(new)
             _audit("glossary.confirm", id=e.get("id"), replacement=e.get("replacement"))
             return e
 

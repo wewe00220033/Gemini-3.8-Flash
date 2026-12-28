@@ -77,10 +77,11 @@ def test_corrupt_counters_are_kept_beside_and_reported(data):
 
 def test_removing_a_word_from_the_bot_is_not_an_alarm_but_a_lost_word_is(data):
     import state_guard as g
+    import glossary
+    _put(data, "glossary.json", json.dumps({"schema_version": 1, "entries": [{"id": "g_900", "patterns": ["زعبوط"], "replacement": "Foo", "kind": "spelling", "status": "confirmed"}]}))
+    gl = glossary.Glossary(os.path.join(data, "glossary.json"))
     g.check(NOW)
-    g.expect("#words", 1)
-    _put(data, "glossary.json", json.dumps({"entries": [{"id": "g_001"}]}))
-    assert "#words" not in g.check(NOW)
+    assert gl.remove("g_900") and g.check(NOW) == {}
     _put(data, "glossary.json", json.dumps({"entries": []}))
     assert "#words" in g.check(NOW)
 
