@@ -19,6 +19,7 @@
 
 import copy
 import logging
+import os
 import re
 import json
 import threading
@@ -253,6 +254,7 @@ class Glossary:
                 else:
                     self._watcher.mark_loaded(self.path)
             self.doc = doc
+            self._merge_hits_into(self.doc)
             self._present_default_ids = _present_default_ids_in(doc)
             self._compile()
 
@@ -298,6 +300,7 @@ class Glossary:
                 updated = True
 
             self.doc = doc
+            self._merge_hits_into(self.doc)
             self._present_default_ids = _present_default_ids_in(doc)
             self._compile()
             if updated:
@@ -305,6 +308,76 @@ class Glossary:
             else:
                 self._watcher.mark_loaded(self.path, sig=sig)
             return True
+
+    def _hits_path(self):
+        base_dir = os.path.dirname(os.path.abspath(self.path))
+        return os.path.join(base_dir, "state", "glossary_hits.json")
+
+    def _load_hits_map(self):
+        path = self._hits_path()
+        if not os.path.exists(path):
+            return {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as e:
+            logger.warning("⚠️ تعذر قراءة عدّادات القاموس %s (%s: %s) — الاستمرار بدونها", path, type(e).__name__, e)
+            return {}
+        raw = data.get("hits") if isinstance(data, dict) and isinstance(data.get("hits"), dict) else data
+        if not isinstance(raw, dict):
+            return {}
+        out = {}
+        for eid, val in raw.items():
+            if isinstance(val, bool):
+                continue
+            try:
+                n = int(val)
+            except (TypeError, ValueError):
+                continue
+            if n > 0:
+                out[str(eid)] = n
+        return out
+
+    def _save_hits_map(self, doc=None):
+        target_doc = doc if doc is not None else self.doc
+        path = self._hits_path()
+        merged = self._load_hits_map()
+        for e in (target_doc or {}).get("entries", []):
+            eid = str(e.get("id") or "")
+            if not eid:
+                continue
+            try:
+                h = int(e.get("hits", 0) or 0)
+            except (TypeError, ValueError):
+                h = 0
+            if h > merged.get(eid, 0):
+                merged[eid] = h
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            store.atomic_write_json(path, {"schema_version": 1, "hits": merged})
+        except Exception as e:  # pragma: no cover
+            logger.warning("⚠️ glossary_hits.json: تعذّر الحفظ (%s)", e)
+
+    def _merge_hits_into(self, doc):
+        if not isinstance(doc, dict):
+            return
+        side = self._load_hits_map()
+        needs_migrate = False
+        for e in doc.get("entries", []):
+            eid = str(e.get("id") or "")
+            if not eid:
+                continue
+            try:
+                cur_h = int(e.get("hits", 0) or 0)
+            except (TypeError, ValueError):
+                cur_h = 0
+            side_h = side.get(eid, 0)
+            merged_h = max(cur_h, side_h)
+            e["hits"] = merged_h
+            if merged_h > side_h:
+                needs_migrate = True
+        if needs_migrate:
+            self._save_hits_map(doc)
 
     def _write(self, doc=None):
         try:
@@ -316,6 +389,7 @@ class Glossary:
     def save(self):
         with self._lock:
             self._write()
+            self._save_hits_map()
 
     def _compile(self):
         compiled = []
@@ -374,7 +448,7 @@ class Glossary:
             with self._lock:
                 for entry, n in hit_entries:
                     entry["hits"] = int(entry.get("hits", 0) or 0) + n
-                self._write()
+                self._save_hits_map()
         return text, total
 
     def _apply_entry(self, text, entry, rx):
