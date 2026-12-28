@@ -448,7 +448,8 @@ def _periodic_doctor(rt):
         lines, worst = observability.doctor_report(bot_state=telegram_bot.STATE, queue=telegram_bot.QUEUE, watchdog=rt.watchdog, check_telegram=False)
         prev = _DOCTOR_LAST["worst"]
         _DOCTOR_LAST["worst"] = worst
-        print(f"🩺 doctor دوري: {worst}")
+        why = [ln.split(":")[0].split(" ", 1)[-1] for ln in lines[1:] if not ln.startswith("✅")]
+        print(f"🩺 doctor دوري: {worst}" + (f" ({'، '.join(why)})" if why else ""))
         if rt.notifier is not None:
             if worst == observability.FAIL and prev != observability.FAIL:
                 bad = [ln for ln in lines[1:] if ln.startswith("❌")]
@@ -488,6 +489,20 @@ def _weekly_backup_tick(rt, bot_token, now=None):
     except Exception as e:  # pragma: no cover
         print(f"⚠️ جدولة النسخ الأسبوعي: {e}")
         return None
+
+
+def _renewal_tick(rt, bot_token, now=None):
+    """T-214: سؤال تجديد الاستضافة. بلا استثناءات، والرسالة القديمة اللي ماتجاوبش عليها بتتمسح لما الجديدة توصل."""
+    if not (bot_token and rt.chat_id):
+        return False
+    try:
+        import renewal_reminder
+        return renewal_reminder.tick(
+            lambda text, markup: telegram_bot.send_html_get_id(bot_token, rt.chat_id, html.escape(text), reply_markup=markup),
+            lambda mid: telegram_bot.delete_message(bot_token, rt.chat_id, mid), now)
+    except Exception as e:
+        print(f"⚠️ renewal: {type(e).__name__}")
+        return False
 
 
 def _memory_digest_tick(rt):
@@ -683,6 +698,7 @@ def _idle_loop(rt, web_t, bot_token, tick=1.0):
             continue
         next_check = time.monotonic() + period
         _weekly_backup_tick(rt, bot_token)
+        _renewal_tick(rt, bot_token)
         if web_t is not None and not web_t.is_alive():
             web_restarts += 1
             print(f"🩺 main: خادم الويب توقف — إعادة تشغيل (#{web_restarts})...")

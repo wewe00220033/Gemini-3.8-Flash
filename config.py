@@ -495,6 +495,11 @@ class Config:
     # جرد البنود المرقمة والمراجعة الذاتية في آخر الرسالتين التانية والتالتة (checklist.py). off = زي ما كانت
     MESSAGE_CHECKLIST = "on" if os.environ.get("MESSAGE_CHECKLIST", "off").strip().lower() == "on" else "off"
     MESSAGE_CHECKLIST_TIMEOUT = float(os.environ.get("MESSAGE_CHECKLIST_TIMEOUT", "25"))
+    # الجرد وقالب الرد رسالة رابعة لوحدهم بعد «تجهيز للوكيل» (T-232). 0 = جوه الرسالة التالتة زي ما كانوا
+    CHECKLIST_SEPARATE = os.environ.get("CHECKLIST_SEPARATE", "1") not in ("0", "false", "False", "")
+    # تذكير تجديد الاستضافة المجانية بزراير (renewal_reminder.py): السؤال بعد كام دقيقة من آخر تجديد. الموقع بيقفل التجديد أول 24 ساعة
+    RENEWAL_REMINDER = os.environ.get("RENEWAL_REMINDER", "1") not in ("0", "false", "False", "")
+    RENEWAL_EVERY_MIN = int(os.environ.get("RENEWAL_EVERY_MIN", "1500"))
     # المراجعة الدورية للبطاقات (memory_council.py): off · review = يعرض ويستنى موافقة · auto = يكتب ومعاه زرار رجوع
     _mco = os.environ.get("MEMORY_COUNCIL_MODE", "off").strip().lower()
     MEMORY_COUNCIL_MODE = _mco if _mco in ("off", "review", "auto") else "off"

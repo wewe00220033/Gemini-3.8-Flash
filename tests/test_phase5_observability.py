@@ -478,3 +478,30 @@ def test_config_defaults_phase5(fresh_env):
     assert config.Config.LOG_RETENTION_DAYS == 90 and config.Config.LOG_TOTAL_MAX_MB == 500
     assert config.Config.INCIDENT_FAIL_STREAK == 3 and config.Config.DOCTOR_INTERVAL_MIN == 60
     assert config.Config.LOGS_DIR.endswith("logs") and config.Config.INCIDENTS_DIR.endswith("incidents")
+
+
+def test_doctor_old_incident_and_one_dead_key_are_not_an_hourly_warning(fresh_env, monkeypatch, capsys):
+    """T-233: حادث من 26 يوم ومفتاح ميت من 53 كانوا مخلّيين الفحص الدوري warn على طول، فالتحذير الحقيقي مابيبانش."""
+    import types
+
+    import incidents
+    import main
+    import observability as ob
+    now = time.time()
+    path = incidents.write_report("stall", "قديم")
+    km = fresh_env.key_manager
+    monkeypatch.setitem(km.data, "keys", [{"name": f"k{i}", "key": f"x{i}", "status": "invalid" if i == 0 else "active", "invalid": i == 0} for i in range(53)])
+    monkeypatch.setattr(km, "is_model_available", lambda *a, **k: True)
+    monkeypatch.setattr(km, "quota_ledger", lambda *a, **k: {"mode": "normal", "remaining": 9})
+    line = lambda name: next(x for x in ob.doctor_report(bot_state={"alive": True, "last_poll_ok": now}, queue=None, check_telegram=False, now=now)[0] if f" {name}: " in x)
+    assert line("الحوادث").startswith("⚠️")                                  # حادث جديد لسه تحذير
+    os.utime(path, (now - 26 * 86400,) * 2)
+    assert line("الحوادث").startswith("✅") and "من 26 يوم" in line("الحوادث")
+    assert line("المفاتيح والحصة").startswith("✅") and "غير صالح 1" in line("المفاتيح والحصة")
+    for k in km.data["keys"][:6]:
+        k["status"] = "invalid"
+    assert line("المفاتيح والحصة").startswith("⚠️")                          # 6 من 53 تحذير
+    monkeypatch.setattr(main.telegram_bot, "QUEUE", None)
+    main._periodic_doctor(types.SimpleNamespace(watchdog=None, notifier=None))
+    out = capsys.readouterr().out
+    assert "doctor دوري: " in out and "المفاتيح والحصة" in out                 # السبب مكتوب في السطر

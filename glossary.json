@@ -3118,7 +3118,10 @@
         "اوركستراتور",
         "أوركستراتور",
         "اوركيستراتور",
-        "أوركيستراتور"
+        "أوركيستراتور",
+        "أوكستر",
+        "اوكستر",
+        "روكيستر"
       ],
       "replacement": "Orchestrator",
       "kind": "spelling",
@@ -3138,7 +3141,7 @@
           "then": "skip"
         }
       ],
-      "note": "تم التأكيد من المالك: Orchestrator",
+      "note": "تم التأكيد من المالك: Orchestrator | T-233: «أوكستر» و«روكيستر» من فويسات المالك (الوكيل المدير)",
       "hits": 2,
       "created": "2026-12-19T22:33:00Z"
     },
@@ -3230,9 +3233,19 @@
             "دكتور"
           ],
           "then": "skip"
+        },
+        {
+          "if_near_any": [
+            "كود",
+            "الكود",
+            "code",
+            "ااا"
+          ],
+          "then": "skip",
+          "where": "prev"
         }
       ],
-      "note": "تم التأكيد من المالك: مهارة @design-hillclimb في OpenCode (تُسمع خطأً Health Club / Healthy Club)",
+      "note": "تم التأكيد من المالك: مهارة @design-hillclimb في OpenCode (تُسمع خطأً Health Club / Healthy Club) | T-233: «كود هيلث كلوب» مهارة تانية (g_181)",
       "hits": 0,
       "created": "2026-12-20T08:20:00Z"
     },
@@ -3273,19 +3286,16 @@
     {
       "id": "g_163",
       "patterns": [
-        "دوكو بتاع البطة",
         "دوك دوك جو",
         "داك داك جو",
-        "الدوكو",
-        "دوكو",
-        "doko"
+        "duck duck go"
       ],
       "replacement": "DuckDuckGo",
       "kind": "spelling",
       "scope": "both",
       "status": "confirmed",
       "context_rules": [],
-      "note": "تم التأكيد من المالك: DuckDuckGo (المسموع خطأً دوكو / بتاع البطة — لا نطابق كلمة بطة منفردة لأنها قد تكون اسم شخص)",
+      "note": "محرك البحث DuckDuckGo لما يتقال باسمه بس | T-233: «دوكو» اتنقلت لـ Doko (g_182)، لأن كل مرة المالك قالها في الأرشيف كان يقصد مزود Doko / Duck.ai، حتى مع «بتاع البطة»",
       "hits": 0,
       "created": "2026-12-20T08:36:00Z"
     },
@@ -3841,6 +3851,366 @@
       "note": "مكتبة cloudscraper. لو قال الاسمين جنب بعض وهو مش فاكر الترتيب، كلامه يفضل زي ما هو",
       "hits": 0,
       "created": "2026-12-26T17:00:00Z"
+    },
+    {
+      "id": "g_181",
+      "patterns": [
+        "كود هيلث كلوب",
+        "كود ااا هيلث كلوب",
+        "كود هيلثي كلوب",
+        "كود هيل كلايمب",
+        "كود هيلكلايمب",
+        "code health club",
+        "code healthy club",
+        "code hill climb",
+        "code hillclimb"
+      ],
+      "replacement": "code-hillclimb",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "مهارة @code-hillclimb. أختها design-hillclimb في g_160",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_182",
+      "patterns": [
+        "دوكو"
+      ],
+      "replacement": "Doko",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "مزود Doko / Duck.ai (:8027). المالك بيسميه «البطة»، والكلمة دي بتفضل زي ما قالها لأنها اسم ناس كمان",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_183",
+      "patterns": [
+        "زيزو هوب",
+        "زيزو هاب",
+        "زيزو هب",
+        "زيزوهوب",
+        "زيزوهاب"
+      ],
+      "replacement": "Zizo Hub",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_184",
+      "patterns": [
+        "نوت جي بي تي",
+        "نود جي بي تي",
+        "NodeGPT",
+        "Node GPT",
+        "Note GPT"
+      ],
+      "replacement": "NoteGPT",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "«نوت جي بي تي» 14 مرة و«نود» 4 مرات في الأرشيف",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_185",
+      "patterns": [
+        "وورك بادي",
+        "وورك بودي",
+        "Work Buddy"
+      ],
+      "replacement": "WorkBuddy",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "«ورك بادي» بواو واحدة في g_198 لوحدها، عشان الواو الأولى ماتتحسبش حرف عطف",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_186",
+      "patterns": [
+        "بودي"
+      ],
+      "replacement": "WorkBuddy",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "تطبيق",
+            "برنامج",
+            "محرر"
+          ],
+          "then": "apply",
+          "where": "prev"
+        },
+        {
+          "if_near_any": [
+            "OpenCode",
+            "اوبن كود"
+          ],
+          "then": "apply"
+        }
+      ],
+      "note": "«تطبيق بودي» في الأرشيف. لوحدها بتفضل زي ما هي",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_187",
+      "patterns": [
+        "بوت هوستنج",
+        "بوت هوستينج",
+        "بوت هوستنغ",
+        "bot hosting"
+      ],
+      "replacement": "Bot-Hosting",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_188",
+      "patterns": [
+        "Huawei GH 630",
+        "Huawei GH630",
+        "Huawei HG 630",
+        "هواوي GH 630",
+        "هواوي HG 630",
+        "هواوي جي اتش 630",
+        "هواوي اتش جي 630"
+      ],
+      "replacement": "Huawei HG630 V2",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "V2"
+          ],
+          "then": "skip",
+          "where": "next"
+        }
+      ],
+      "note": "راوتر المالك",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_189",
+      "patterns": [
+        "اب ستيدج",
+        "ابستيدج",
+        "اب ستيج",
+        "ابستيج",
+        "Up stage"
+      ],
+      "replacement": "Upstage",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_190",
+      "patterns": [
+        "انفين اول",
+        "انفين ول",
+        "انفينول",
+        "انفنول",
+        "Infin all"
+      ],
+      "replacement": "InfinAll",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "«إنفينيتي» مش هنا عن قصد: المالك نفسه ماكانش متأكد منها، و«انفينيتي جرافيتي» = Antigravity",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_191",
+      "patterns": [
+        "نو كيب",
+        "نوكيب",
+        "no keep"
+      ],
+      "replacement": "NoKeep",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_192",
+      "patterns": [
+        "كابريول",
+        "كابريولي",
+        "كابروللي",
+        "كابرولي"
+      ],
+      "replacement": "CapRiOle",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "عربية",
+            "سيارة",
+            "مكشوفة",
+            "مطعم"
+          ],
+          "then": "skip"
+        }
+      ],
+      "note": "",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_193",
+      "patterns": [
+        "GPT-6.2 Sol",
+        "GPT 6.2 Sol",
+        "ChatGPT 6.2 Sol",
+        "6.2 Sol",
+        "Sol 6.2",
+        "GPT 6.2 سول",
+        "6.2 سول",
+        "سول 6.2",
+        "ستة اتنين سول",
+        "ستة بوينت اتنين سول"
+      ],
+      "replacement": "GPT-6.2 Sol",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_194",
+      "patterns": [
+        "GPT-6.1 Sol",
+        "GPT 6.1 Sol",
+        "ChatGPT 6.1 Sol",
+        "6.1 Sol",
+        "Sol 6.1",
+        "GPT 6.1 سول",
+        "6.1 سول",
+        "سول 6.1",
+        "ستة واحد سول",
+        "ستة بوينت واحد سول"
+      ],
+      "replacement": "GPT-6.1 Sol",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_195",
+      "patterns": [
+        "Kimi K3.2 فلاش",
+        "كيمي كي 3.2 فلاش",
+        "كيمي ك 3.2 فلاش",
+        "كيمي 3.2 فلاش",
+        "كيمي كي 3.2 Flash",
+        "كيمي 3.2 Flash"
+      ],
+      "replacement": "Kimi K3.2 Flash",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "من غيرها «فلاش» كانت بتبقى Gemini Flash",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_196",
+      "patterns": [
+        "وي اي بي تشينجر",
+        "وي اي بي شينجر",
+        "وي آي بي تشينجر",
+        "we ip changer"
+      ],
+      "replacement": "we-ip-changer",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_197",
+      "patterns": [
+        "كلود ميثوس",
+        "كلاود ميثوس",
+        "Claude ميثوس",
+        "كلود مايثوس",
+        "Claude مايثوس",
+        "ميثوس",
+        "مايثوس"
+      ],
+      "replacement": "Claude Mythos",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_198",
+      "patterns": [
+        "ورك بادي",
+        "ورك بودي"
+      ],
+      "replacement": "WorkBuddy",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "نفس g_185 بواو واحدة",
+      "hits": 0,
+      "created": "2026-12-28T09:00:00Z"
     }
   ]
 }

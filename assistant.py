@@ -1106,6 +1106,21 @@ def _agent_brief_html(copy_text: str, footer_text: str = "") -> str:
     return body
 
 
+def _send_items(sender, block, footer_text, reply_to_id):
+    """الرسالة الرابعة: الجرد وقالب الرد لوحدهم في كتلة نسخ، وتحتهم سطر المزود والوقت (T-232). من غير جرد مابتتبعتش."""
+    if not block:
+        return None
+    try:
+        import checklist
+        body = f"<b>📋 الجرد وقالب الرد</b>\n<pre>{html.escape(block)}</pre>"
+        if footer_text and footer_text.strip():
+            body += f"\n{html.escape(footer_text.strip())}"
+        return _send_smart_html(sender, body, reply_to_id, checklist.TEMPLATE_HEAD)          # لو طويلة، القالب يبدأ رسالة لوحده
+    except Exception as e:                                      # التجهيز نفسه وصل خلاص، فالغلط هنا مايوقعوش
+        logger.warning("⚠️ checklist message: %s", type(e).__name__)
+        return None
+
+
 def send_agent_brief(
     *,
     chat_id,
@@ -1195,18 +1210,23 @@ def send_agent_brief(
             f" · تخطي: {', '.join(res.get('skipped') or [])}" if res.get("skipped") else "",
         )
     copy_part = res.get("copy_text") or res.get("text")
+    items_part = ""
     if checklist is not None:                                   # بعد السقف وبعد الذاكرة: للعرض بس
-        copy_part = checklist.add_to(copy_part)
+        if getattr(Config, "CHECKLIST_SEPARATE", True):
+            items_part = checklist.block()                      # رسالة لوحدها بعد التجهيز (T-232)
+        else:
+            copy_part = checklist.add_to(copy_part)
     footer_part = res.get("footer") or ""
     if settle_tasks is not None:
         task_note = settle_tasks(res.get("tasks"), bool(res.get("tasks_doubtful")))
         if task_note:
             footer_part = f"{footer_part}\n{task_note}".strip()
-    body_html = _agent_brief_html(copy_part, footer_part)
+    body_html = _agent_brief_html(copy_part, "" if items_part else footer_part)
     limit = int(getattr(Config, "TELEGRAM_MAX_MSG", 4000) or 4000) - 50
 
     if replace_mode:
         new_mid = _send_smart_html(sender, body_html, reply_to_id, getattr(checklist, "HEAD", ""))
+        _send_items(sender, items_part, footer_part, new_mid or reply_to_id)
         if new_mid is not None and wait_mid is not None and can_delete:
             try:
                 sender.delete_text(wait_mid)
@@ -1217,7 +1237,10 @@ def send_agent_brief(
     if wait_mid is not None and can_edit and len(body_html) <= limit:
         try:
             if sender.edit_text(wait_mid, body_html, "HTML"):
+                _send_items(sender, items_part, footer_part, wait_mid)
                 return wait_mid
         except Exception:
             pass
-    return _send_smart_html(sender, body_html, reply_to_id, getattr(checklist, "HEAD", ""))
+    new_mid = _send_smart_html(sender, body_html, reply_to_id, getattr(checklist, "HEAD", ""))
+    _send_items(sender, items_part, footer_part, new_mid or reply_to_id)
+    return new_mid

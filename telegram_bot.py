@@ -1020,6 +1020,29 @@ def _dispatch_callback(token, chat_id, mid, data, cq=None):
         edit_telegram_reply_markup(token, chat_id, mid, reply_markup=None)
         return "تمام، ولا حاجة اتغيّرت" if act == "no" else "رجعت زي ما كانت ✅"
 
+    # --- تجديد الاستضافة: سؤال التذكير وشاشة اللوحة (renewal_reminder.py) ---
+    if sec == "rn":
+        import renewal_reminder
+        if act == "yes":
+            text, fresh = renewal_reminder.renewed()
+            _edit_panel(token, chat_id, mid, text, {"inline_keyboard": []})
+            return "تمام ✅ اتسجّل" if fresh else "متسجّل بالفعل"
+        if act == "no":
+            _edit_panel(token, chat_id, mid, renewal_reminder.later(), renewal_reminder.buttons(again=False))
+            return "هفكّرك بعد ساعة"
+        note = ""
+        if act == "early":
+            note = "تمام ✅ اتسجّل" if renewal_reminder.renewed()[1] else "متسجّل بالفعل من أقل من ساعة"
+        elif act in ("on", "off", "every"):
+            key = "renewal_every_min" if act == "every" else "renewal_reminder"
+            ok, val = panel.validate_setting(key, arg if act == "every" else act)
+            if not ok:
+                return val
+            panel.apply_setting(key, val)
+            note = "✅"
+        _edit_panel(token, chat_id, mid, *renewal_reminder.screen())
+        return note
+
     # --- أزرار ملف .md التفاعلي (Contract 8) ---
     if sec == "md":
         import md_cache
@@ -1634,7 +1657,7 @@ def _help_text():
         "/backups [n] — قائمة النسخ المحفوظة محلياً (آخر 4) أو إرسال النسخة رقم n للشات\n"
         "/backup_secrets — نسخة keys.json بتأكيد صريح · /restore_test — تمرين استعادة آخر نسخة (يجمع الأجزاء تلقائياً) · /audit [N] — سجل التدقيق (من غيّر ماذا متى)\n"
         "/summary [طلب] — تلخيص تنفيذي شامل وخطة عمل للجلسة (flash-lite) · /ask <سؤال> — اسأل عن محتوى الجلسة · /chat … /endchat — محادثة مستمرة 10 د · /plan [طلب] — خطة عمل عبر Antigravity (أو رداً على نص)\n"
-        "/panel — لوحة التحكم بالأزرار (كل زر له أمر نصي مكافئ) · /set <key> <value> — الإعدادات الآمنة · /cancel — إلغاء إدخال جارٍ\n"
+        "/panel — لوحة التحكم بالأزرار (كل زر له أمر نصي مكافئ) · /set <key> <value> — الإعدادات الآمنة · /renewal — تجديد الاستضافة · /cancel — إلغاء إدخال جارٍ\n"
         "/version — رقم النسخة والبناء ومدة التشغيل\n"
         "/queue — الطابور الحالي وإحصاءاته\n"
         "/reset — فتح قواطع الموديلات المقفولة مؤقتاً (لو عايز تجرّب حالاً)\n"
@@ -2407,6 +2430,10 @@ def handle_text(token, chat_id, msg, msg_text):
 
     elif cmd == "/plan":
         _plan_command(token, chat_id, msg, " ".join(args))
+
+    elif cmd == "/renewal":
+        import renewal_reminder
+        send_panel(token, chat_id, renewal_reminder.screen(), reply_to_id=msg["message_id"])
 
     elif cmd in ("/panel", "/settings") or (is_single_word and cmd == "لوحة"):
         send_panel(token, chat_id, panel.home(), reply_to_id=msg["message_id"])

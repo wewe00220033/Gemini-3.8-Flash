@@ -15,6 +15,7 @@ panel.py — لوحة التحكم التفاعلية (11 §1–2، §6): بنا
     c:auto | c:simple                   السياق
     L:t | L:e | L:r | L:a               السجلات: اليوم / الأخطاء / تتبع آخر فويس / التدقيق
     b:n | b:s | b:S | b:t               النسخ: الآن / الأسرار→تأكيد / متأكد / اختبار استعادة
+    rn:show | rn:yes | rn:no | rn:early | rn:every:<min> | rn:on | rn:off      تجديد الاستضافة
     S:l | S:v:<key> | S:s:<key>=<val> | S:e:<key>   الإعدادات: قائمة/عرض/اختيار/إدخال رقم(FSM)
 """
 import math
@@ -70,8 +71,11 @@ SET_WHITELIST = {
     "memory_fact_details_mode": ("choice", ("off", "on"), "تفاصيل كل معلومة في المراجعة"),
     "memory_related_facts":     ("choice", ("off", "on"), "معلومات قديمة عن موضوع الفويس"),
     "message_checklist":        ("choice", ("off", "on"), "جرد البنود والمراجعة الذاتية"),
+    "checklist_separate":       ("bool", None, "الجرد في رسالة رابعة لوحده"),
     "final_queue_wait":         ("choice", ("normal", "long"), "انتظار الرسالة التانية لدورها (45ث / 180ث)"),
     "memory_council_mode":      ("choice", ("off", "review", "auto"), "مراجعة الذاكرة الدورية"),
+    "renewal_reminder":         ("bool", None, "تذكير تجديد الاستضافة"),
+    "renewal_every_min":        ("int", (1445, 4320), "سؤال التجديد بعد كام دقيقة"),
 }
 # ممنوعة نهائياً (11 §4)
 SET_FORBIDDEN = ("keys", "token", "telegram_bot_token", "web_access_token", "data_dir", "models", "transcribe_workers",
@@ -113,8 +117,11 @@ SET_CONFIG_ATTR = {
     "memory_fact_details_mode": "MEMORY_FACT_DETAILS_MODE",
     "memory_related_facts": "MEMORY_RELATED_FACTS",
     "message_checklist": "MESSAGE_CHECKLIST",
+    "checklist_separate": "CHECKLIST_SEPARATE",
     "final_queue_wait": "FINAL_QUEUE_WAIT",
     "memory_council_mode": "MEMORY_COUNCIL_MODE",
+    "renewal_reminder": "RENEWAL_REMINDER",
+    "renewal_every_min": "RENEWAL_EVERY_MIN",
 }
 
 
@@ -201,7 +208,7 @@ def home():
         [btn("🗂 الجلسات", "s:l:1"), btn("📖 القاموس", "g:l:1")],
         [btn("🧠 السياق", "c:menu"), btn("🧾 السجلات", "L:menu")],
         [btn("💾 النسخ", "b:menu"), btn("🩺 الطبيب", "p:dr")],
-        [btn("⚙️ إعدادات", "S:l")],
+        [btn("⚙️ إعدادات", "S:l"), btn("🔄 تجديد الاستضافة", "rn:show")],
     ]
     return text, kb(rows)
 
@@ -612,6 +619,7 @@ COMMAND_PARITY = {
     "S:l": "/set", "S:v": "/set", "S:s": "/set", "S:e": "/set", "m:menu": "/mode", "c:menu": "/context",
     "md:ask": "/md", "md:ok": "/md", "md:no": "/md",
     "mw:a": "/seen", "mw:y": "/seen", "mw:n": "/seen",
+    "rn": "/renewal",
     "mc:ok": "(زرار التقرير)", "mc:no": "(زرار التقرير)", "mc:un": "(زرار التقرير)",
 }
 
@@ -626,5 +634,6 @@ def parity_key(data):
 
 def all_screens():
     """كل الشاشات القابلة للتوليد — لاختبار DoD 1 (كل callback_data ≤ 64 بايت) وDoD 2 (parity)."""
-    return [home(), keys_list(1), mode_menu(), roles_list(), sessions_list(1), glossary_list(1), context_menu(),
+    import renewal_reminder
+    return [renewal_reminder.screen(), home(), keys_list(1), mode_menu(), roles_list(), sessions_list(1), glossary_list(1), context_menu(),
             logs_menu(), backup_menu(), backup_menu(True), settings_list()] + [setting_view(k) for k in SET_WHITELIST]

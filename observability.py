@@ -19,6 +19,7 @@ from config import Config
 import logkit
 
 OK, WARN, FAIL = "ok", "warn", "fail"
+INCIDENT_FRESH_DAYS = 7
 _ICON = {OK: "✅", WARN: "⚠️", FAIL: "❌"}
 _RANK = {OK: 0, WARN: 1, FAIL: 2}
 
@@ -256,7 +257,7 @@ def doctor_report(bot_state=None, queue=None, watchdog=None, now=None, check_tel
         txt = f"{len(keys)} مفتاح · متاح الآن {avail} · غير صالح {len(invalid)} · متبقي اليوم ~{led.get('remaining')} ({led.get('mode')})"
         if avail == 0:
             return FAIL, txt
-        if invalid or led.get("mode") == "saver":
+        if len(invalid) * 10 >= len(keys) or led.get("mode") == "saver":          # مفتاح ميت من 53 مكتوب في السطر، بس مش إنذار كل ساعة
             return WARN, txt
         return OK, txt
     add("المفاتيح والحصة", _keys)
@@ -311,7 +312,11 @@ def doctor_report(bot_state=None, queue=None, watchdog=None, now=None, check_tel
         recent = incidents.list_recent(3)
         if not recent:
             return OK, "لا حوادث مسجلة"
-        return WARN, "آخر الحوادث: " + " · ".join(os.path.basename(p) for p in recent)
+        txt = "آخر الحوادث: " + " · ".join(os.path.basename(p) for p in recent)
+        age_d = (now - os.path.getmtime(recent[0])) / 86400
+        if age_d > INCIDENT_FRESH_DAYS:                        # حادث قديم كان بيخلّي الفحص الدوري warn على طول
+            return OK, f"{txt} (من {age_d:.0f} يوم)"
+        return WARN, txt
     add("الحوادث", _incidents)
 
     # 9) تليجرام getMe (12 §3.1) — نداء واحد خفيف بمهلة قصيرة؛ لا يُنفَّذ في الدوري الصامت
