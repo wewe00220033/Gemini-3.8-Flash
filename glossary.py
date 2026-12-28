@@ -613,6 +613,7 @@ class Glossary:
             if rules and self._skip_by_context(
                 norm, m.start(), m.end(), rules,
                 orig_norm=orig_norm, orig_start=o_start, orig_end=o_end, has_al=(m.group(1) or "").endswith(("ال", "لل")),
+                said={m.group(0), m.group(3)},
             ):
                 continue
             # صمام 1: اللفظ متبوع أصلاً بالمصطلح بين قوسين (قاعدة الأقواس): شلبي (ChatGPT) أو سانتا (Claude Sonnet)
@@ -635,7 +636,8 @@ class Glossary:
             if is_latin_rep and m.group(3) is not None and m.end(3) > m.start(3) and not prefix.endswith("ال"):
                 core_start = idx_map[m.start(3)]
                 core_head = _DIACRITICS.sub("", text[core_start : core_start + 5])
-                if core_head.startswith("ال"):
+                # «ألفا كود» و«ألترا» الـ«ال» فيهم من الكلمة نفسها، حتى لو اتكتبت من غير همزة
+                if core_head.startswith("ال") and not any(p[:2] in ("أل", "إل", "آل") and normalize(p) == m.group(3) for p in entry.get("patterns") or []):
                     prefix = prefix + "ال"
                     gap = ""
             if prefix and is_latin_rep:
@@ -663,7 +665,11 @@ class Glossary:
         return "".join(out), n, new_map
 
     @staticmethod
-    def _skip_by_context(norm, start, end, rules, *, orig_norm=None, orig_start=None, orig_end=None, has_al=False):
+    def _skip_by_context(norm, start, end, rules, *, orig_norm=None, orig_start=None, orig_end=None, has_al=False, said=()):
+        # only: القاعدة لألفاظ معيّنة من البند بس (باللفظ أو بالكلمة كلها بسابقتها)، وskip من غير كلمات معناها «سيبها دايماً»
+        rules = [r for r in rules if not r.get("only") or {normalize(w) for w in r["only"]} & set(said)]
+        if any(r.get("only") and not r.get("if_near_any") and r.get("then") == "skip" for r in rules):
+            return True
         # قاعدة no_al اتشالت عشان اللفظ معاه «ال»: شرط السياق بيفضل مطلوب، مابيتلغيش
         rules = [r for r in rules if not (r.get("no_al") and has_al)] + (
             [{"if_near_any": [], "then": "apply"}] if any(r.get("no_al") and r.get("then") == "apply" for r in rules) else [])
@@ -680,10 +686,14 @@ class Glossary:
             windows.append(" " + " ".join(orig_words) + " ")
 
         def _at(r):
-            """نتيجة قاعدة مكانها مش الـ ±5 كلمات، أو None للقاعدة العادية."""
+            """نتيجة قاعدة مكانها مش الـ ±5 كلمات (أو word: كلمة كاملة، عشان «شاي» ماتتلقطش جوه «شايف»)، أو None للقاعدة العادية."""
             where = r.get("where") or "near"
             if where == "near":
-                return None
+                if not r.get("word"):
+                    return None
+                whole = " ".join(clean_tokens)
+                return any(re.search(rf"(?<!\S){_PREFIX_RE}?{re.escape(normalize(w).strip())}(?!\S)", whole)
+                           for w in r.get("if_near_any") or [] if normalize(w).strip())
             words = [normalize(w).strip() for w in r.get("if_near_any") or [] if normalize(w).strip()]
             if where == "anywhere":
                 whole = [" " + re.sub(r"[^\w.]+", " ", t) + " " for t in (norm, orig_norm) if t]

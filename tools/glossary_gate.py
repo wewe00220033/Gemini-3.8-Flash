@@ -19,7 +19,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import glossary  # noqa: E402
 
 # نفس اللفظ في قاعدتين عن قصد، والسياق بيفرّق بينهم
-ON_PURPOSE = {glossary.normalize("جيست")}                        # Guest في الألعاب، وGist في البرمجة
+# Guest في الألعاب وGist في البرمجة؛ و«وانك» Rank جوه FUT و«رنك» برّاه (T-248)
+ON_PURPOSE = {glossary.normalize(w) for w in ("جيست", "وانك")}
 FRAMES = ("{}", "استخدم {} دلوقتي", "عن الـ {}، وبعدها")
 
 

@@ -72,7 +72,7 @@ def test_bundled_glossary_json_has_141_entries_and_guest_vs_gist(tmp_path):
     copy_p = tmp_path / "glossary.json"
     shutil.copy2(ROOT / "glossary.json", copy_p)
     g = glossary.Glossary(str(copy_p))
-    assert len(g.doc["entries"]) == 198
+    assert len(g.doc["entries"]) == 253
 
     guest_out, _ = g.apply("حساب جيست على البلايستيشن", target="polished", count_hits=False)
     assert "Guest" in guest_out and "Gist" not in guest_out
@@ -93,7 +93,7 @@ def test_bundled_glossary_json_has_141_entries_and_guest_vs_gist(tmp_path):
 
     # تغطية g_163..g_168 المؤكدة من المالك (2026-12-20)
     m_out, _ = g.apply("جربت دوكو بتاع البطة و كلود هالك 5.5 و ستة لونا و كيمي كي 3 و لايت إل إل إم بروكسي وعملت رولد", target="polished", count_hits=False)
-    assert "Doko بتاع البطة" in m_out and "Claude Haiku" in m_out and "GPT-6 Luna" in m_out
+    assert "Doko بتاع البطة" in m_out and "Claude Haiku" in m_out and "و 6 Luna و" in m_out
     assert "Kimi K3" in m_out and "LiteLLM Proxy" in m_out and "Reload" in m_out
     # g_169: كل النطق الذي ظهر فعلاً في تفريغ فويسات المالك (2026-12-22)
     for heard in ("ريسيو بريست", "ريشيو ريسيت", "ratio preset", "Ratio Reset", "ريشيو بريست", "راشيو بريست",

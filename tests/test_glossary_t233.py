@@ -71,6 +71,7 @@ def test_applying_twice_changes_nothing_more(gl):
 
 def test_ids_and_new_patterns_are_unique():
     es = json.load(open(os.path.join(ROOT, "glossary.json"), encoding="utf-8"))["entries"]
-    assert len({e["id"] for e in es}) == len(es) == 198 and all(e["hits"] == 0 for e in es if int(e["id"][2:]) >= 181)
+    assert len({e["id"] for e in es}) == len(es) == 253 and all(e["hits"] == 0 for e in es if int(e["id"][2:]) >= 181)
     new = {glossary.normalize(p) for e in es if int(e["id"][2:]) >= 181 for p in e["patterns"]}
-    assert not new & {glossary.normalize(p) for e in es if int(e["id"][2:]) < 181 for p in e["patterns"]}
+    # «وانك» عن قصد: Rank جوه FUT (g_141)، و«رنك» برّاه (T-248)
+    assert new & {glossary.normalize(p) for e in es if int(e["id"][2:]) < 181 for p in e["patterns"]} == {"وانك"}

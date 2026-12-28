@@ -6,13 +6,42 @@
       "patterns": [
         "شلبي",
         "شلباي",
-        "شلبى"
+        "شلبى",
+        "شربي"
       ],
       "replacement": "ChatGPT",
       "kind": "alias",
       "scope": "polished_only",
       "status": "confirmed",
-      "context_rules": [],
+      "context_rules": [
+        {
+          "if_near_any": [
+            "مية",
+            "مياه",
+            "شاي",
+            "قهوة",
+            "عصير",
+            "مشروب",
+            "مشروبات",
+            "لبن",
+            "دوا",
+            "دواء",
+            "كوباية",
+            "كوبايه",
+            "نسكافيه",
+            "بيبسي",
+            "أكل",
+            "اكل",
+            "أكلي",
+            "اكلي"
+          ],
+          "then": "skip",
+          "word": true,
+          "only": [
+            "شربي"
+          ]
+        }
+      ],
       "hits": 12,
       "created": "2026-11-10T10:30:49Z"
     },
@@ -95,7 +124,17 @@
         "أوبس",
         "اوبس",
         "أوبوس",
-        "اوبوس"
+        "اوبوس",
+        "Claude أوبس",
+        "كلود أوبس",
+        "كلاود أوبس",
+        "Claude أوبوس",
+        "كلود أوبوس",
+        "كلاود أوبوس",
+        "Claude أوفيس",
+        "كلود أوفيس",
+        "كلاود أوفيس",
+        "أوفيس"
       ],
       "replacement": "Claude Opus",
       "kind": "alias",
@@ -110,6 +149,40 @@
             "استريم"
           ],
           "then": "skip"
+        },
+        {
+          "if_near_any": [
+            "5",
+            "5.5",
+            "5.6",
+            "خمسة"
+          ],
+          "then": "apply",
+          "where": "next",
+          "only": [
+            "أوفيس"
+          ]
+        },
+        {
+          "if_near_any": [
+            "مايكروسوفت",
+            "Microsoft",
+            "وورد",
+            "Word",
+            "اكسل",
+            "Excel",
+            "باوربوينت",
+            "مكتب",
+            "365"
+          ],
+          "then": "skip",
+          "word": true,
+          "only": [
+            "أوفيس",
+            "Claude أوفيس",
+            "كلود أوفيس",
+            "كلاود أوفيس"
+          ]
         }
       ],
       "hits": 0,
@@ -119,13 +192,43 @@
       "id": "g_006",
       "patterns": [
         "فابل",
-        "فافل"
+        "فافل",
+        "فبل",
+        "Claude فبل",
+        "كلود فبل",
+        "Claude Family",
+        "كلود فاميلي",
+        "كلاود فاميلي",
+        "Claude فاميلي",
+        "كلاود فبل",
+        "كلاود فافل",
+        "Claude فابل",
+        "كلود فابل",
+        "كلاود فابل",
+        "Claude فافل",
+        "كلود فافل"
       ],
       "replacement": "Claude Fable",
       "kind": "alias",
       "scope": "polished_only",
       "status": "confirmed",
-      "context_rules": [],
+      "context_rules": [
+        {
+          "if_near_any": [
+            "5",
+            "5.2",
+            "خمسة"
+          ],
+          "then": "apply",
+          "where": "next",
+          "only": [
+            "Claude Family",
+            "كلود فاميلي",
+            "كلاود فاميلي",
+            "Claude فاميلي"
+          ]
+        }
+      ],
       "note": "تم التأكيد من المالك: Claude Fable",
       "hits": 0,
       "created": "2026-11-10T10:30:49Z"
@@ -144,7 +247,49 @@
       "kind": "alias",
       "scope": "polished_only",
       "status": "confirmed",
-      "context_rules": [],
+      "context_rules": [
+        {
+          "if_near_any": [
+            "قلب",
+            "مستشفى",
+            "دكتور",
+            "دكتورة",
+            "دكاترة",
+            "ممرض",
+            "ممرضة",
+            "تمريض",
+            "مريض",
+            "عيان",
+            "بولية",
+            "شريان",
+            "شرايين",
+            "كلى",
+            "جراحة",
+            "عيادة",
+            "طبي",
+            "طبية",
+            "دعامة",
+            "بطن"
+          ],
+          "then": "skip",
+          "word": true,
+          "only": [
+            "قسطرة"
+          ]
+        },
+        {
+          "if_near_any": [
+            "عملية",
+            "عمليه",
+            "العملية"
+          ],
+          "then": "skip",
+          "where": "prev",
+          "only": [
+            "قسطرة"
+          ]
+        }
+      ],
       "note": "تم التأكيد من المالك: ChatGPT Astra",
       "hits": 0,
       "created": "2026-11-10T10:30:49Z"
@@ -1244,7 +1389,8 @@
       "id": "g_062",
       "patterns": [
         "بينانس",
-        "باينانس"
+        "باينانس",
+        "باينس"
       ],
       "replacement": "Binance",
       "kind": "spelling",
@@ -1384,13 +1530,37 @@
       "patterns": [
         "برومبت كاوبوي",
         "برومبت كوبوي",
-        "واي ديت"
+        "واي ديت",
+        "برومبت كوب وايد",
+        "Prompt كوب وايد",
+        "كوب وايد"
       ],
       "replacement": "Prompt Cowboy",
       "kind": "alias",
       "scope": "polished_only",
       "status": "confirmed",
-      "context_rules": [],
+      "context_rules": [
+        {
+          "if_near_any": [
+            "برومبت",
+            "Prompt",
+            "مهارة",
+            "سكيل",
+            "سكيلز",
+            "Skill",
+            "Skills",
+            "الاسكيل",
+            "اسكيل",
+            "كاوبوي",
+            "Cowboy"
+          ],
+          "then": "apply",
+          "word": true,
+          "only": [
+            "كوب وايد"
+          ]
+        }
+      ],
       "hits": 0,
       "created": "2026-12-03T07:50:00Z"
     },
@@ -2433,7 +2603,8 @@
       "id": "g_133",
       "patterns": [
         "الديسكورد",
-        "ديسكورد"
+        "ديسكورد",
+        "ديسكودور"
       ],
       "replacement": "Discord",
       "kind": "spelling",
@@ -3157,7 +3328,8 @@
         "بيكافيرس",
         "بيكسا فيرس",
         "بري فيرسر",
-        "بريفيرس"
+        "بريفيرس",
+        "بيك فيرسي"
       ],
       "replacement": "PixVerse",
       "kind": "spelling",
@@ -3175,7 +3347,9 @@
         "ديليجيت سيت اب",
         "ديجليت سيت اب",
         "ديجليت سيتاب",
-        "delegate setup"
+        "delegate setup",
+        "تيجليد سيت اب",
+        "ديجليد سيت اب"
       ],
       "replacement": "delegate-setup",
       "kind": "spelling",
@@ -3193,7 +3367,9 @@
         "ديليجيت",
         "ديليغيت",
         "ديجليت",
-        "ديلجيت"
+        "ديلجيت",
+        "تيجليد",
+        "ديجليد"
       ],
       "replacement": "Delegate",
       "kind": "spelling",
@@ -3305,7 +3481,12 @@
         "claude hulk",
         "كلود هالك",
         "هايكو",
-        "هالك"
+        "هالك",
+        "Claude هالك",
+        "كلاود هالك",
+        "Claude هايكو",
+        "كلود هايكو",
+        "كلاود هايكو"
       ],
       "replacement": "Claude Haiku",
       "kind": "alias",
@@ -3333,21 +3514,36 @@
       "id": "g_165",
       "patterns": [
         "GPT-6 Luna",
-        "6 luna chatgpt",
-        "gpt 6 luna",
-        "gpt6 luna",
-        "ستة لونا",
-        "لونا 6",
-        "6 لونا",
-        "6 luna",
-        "luna 6"
+        "GPT 6 Luna",
+        "GPT6 Luna",
+        "ChatGPT 6 Luna",
+        "ChatGPT-6 Luna",
+        "6 Luna ChatGPT",
+        "6 Luna GPT",
+        "6 GPT Luna",
+        "GPT Luna",
+        "ChatGPT Luna",
+        "GPT-6 لونا",
+        "GPT 6 لونا",
+        "ChatGPT 6 لونا",
+        "6 GPT لونا",
+        "GPT لونا",
+        "ChatGPT لونا",
+        "6 لونا ChatGPT",
+        "جي بي تي 6 لونا",
+        "6 جي بي تي لونا",
+        "جي بي تي لونا",
+        "ستة جي بي تي لونا",
+        "جي بي تي ستة لونا",
+        "شات جي بي تي 6 لونا",
+        "شات جي بي تي لونا"
       ],
       "replacement": "GPT-6 Luna",
       "kind": "spelling",
       "scope": "both",
       "status": "confirmed",
       "context_rules": [],
-      "note": "تم التأكيد من المالك: GPT-6 Luna (ChatGPT) | T-242: الاسم الصح لازم يبقى في الألفاظ، وإلا «6 Luna» جواه كانت بتطلّع GPT-GPT-6 Luna",
+      "note": "GPT-6 بتتكتب بس لو المالك قال GPT أو ChatGPT؛ غير كده 6 Luna أو Luna (قرار المالك 2026-12-28)",
       "hits": 0,
       "created": "2026-12-20T08:36:00Z"
     },
@@ -3361,7 +3557,9 @@
         "كيمي 3",
         "كيمي ٣",
         "كيمى كى 3",
-        "kimi k3"
+        "kimi k3",
+        "كيميكس 3",
+        "كيميكس ٣"
       ],
       "replacement": "Kimi K3",
       "kind": "spelling",
@@ -3379,13 +3577,40 @@
         "لايت إل إل إم بروكسي",
         "لايت ل ل م بروكسي",
         "litellm proxy",
-        "lite llm proxy"
+        "lite llm proxy",
+        "لايت بروكسي",
+        "Lite Proxy",
+        "لايت الـ Proxy",
+        "لايت Proxy",
+        "لايت البروكسي",
+        "LLM لايت Proxy",
+        "LLM لايت بروكسي",
+        "LLM Lite Proxy",
+        "ال ال ام لايت بروكسي",
+        "إل إل إم لايت بروكسي"
       ],
       "replacement": "LiteLLM Proxy",
       "kind": "spelling",
       "scope": "both",
       "status": "confirmed",
-      "context_rules": [],
+      "context_rules": [
+        {
+          "if_near_any": [
+            "فلاش",
+            "Flash",
+            "لمبة",
+            "كشاف"
+          ],
+          "then": "skip",
+          "where": "prev",
+          "only": [
+            "لايت بروكسي",
+            "لايت Proxy",
+            "لايت الـ Proxy",
+            "لايت البروكسي"
+          ]
+        }
+      ],
       "note": "تم التأكيد من المالك: LiteLLM Proxy",
       "hits": 0,
       "created": "2026-12-20T08:36:00Z"
@@ -3434,7 +3659,8 @@
         "ريشيو ريست",
         "ريسيو فيرست",
         "ريشيو فيرست",
-        "ريشو فيرست"
+        "ريشو فيرست",
+        "ريسو فيرست"
       ],
       "replacement": "Reuse-First",
       "kind": "spelling",
@@ -3835,7 +4061,10 @@
         "كلاود سكرابر",
         "كلاود سكريبر",
         "كلاود سكيبر",
-        "كلاود سكايبر"
+        "كلاود سكايبر",
+        "Claude Skipper",
+        "Claude سكيبر",
+        "Claude سكايبر"
       ],
       "replacement": "cloudscraper",
       "kind": "alias",
@@ -3878,13 +4107,39 @@
     {
       "id": "g_182",
       "patterns": [
-        "دوكو"
+        "دوكو",
+        "زوكو",
+        "الدوق"
       ],
       "replacement": "Doko",
       "kind": "spelling",
       "scope": "both",
       "status": "confirmed",
-      "context_rules": [],
+      "context_rules": [
+        {
+          "if_near_any": [
+            "مزود",
+            "المزودين",
+            "مزودين",
+            "صور",
+            "صورة",
+            "موديل",
+            "موديلات",
+            "Model",
+            "Models",
+            "بطة",
+            "بطه",
+            "شلبي",
+            "ChatGPT",
+            "NoteGPT"
+          ],
+          "then": "apply",
+          "word": true,
+          "only": [
+            "الدوق"
+          ]
+        }
+      ],
       "note": "مزود Doko / Duck.ai (:8027). المالك بيسميه «البطة»، والكلمة دي بتفضل زي ما قالها لأنها اسم ناس كمان",
       "hits": 0,
       "created": "2026-12-28T09:00:00Z"
@@ -4212,6 +4467,1565 @@
       "note": "نفس g_185 بواو واحدة",
       "hits": 0,
       "created": "2026-12-28T09:00:00Z"
+    },
+    {
+      "id": "g_199",
+      "patterns": [
+        "Claude Opus 5 ونص",
+        "Opus 5 ونص",
+        "كلود أوبس 5 ونص",
+        "Claude أوبس 5 ونص",
+        "أوبس 5 ونص",
+        "أوبوس 5 ونص",
+        "كلود أوبس خمسة ونص",
+        "أوبس خمسة ونص",
+        "Claude أوفيس 5 ونص",
+        "كلود أوفيس 5 ونص"
+      ],
+      "replacement": "Claude Opus 5.5",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "ساعة",
+            "ساعه",
+            "ساعات",
+            "دقيقة",
+            "دقايق",
+            "يوم",
+            "شهر",
+            "مليون",
+            "ألف",
+            "الف",
+            "جنيه",
+            "دولار"
+          ],
+          "then": "skip",
+          "where": "next"
+        }
+      ],
+      "note": "مع g_005",
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_200",
+      "patterns": [
+        "6 Luna",
+        "6 لونا",
+        "ستة لونا",
+        "لونا 6",
+        "Luna 6",
+        "لونا ستة"
+      ],
+      "replacement": "6 Luna",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "note": "من غير GPT-6 إلا لو اتقالت (g_165)",
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_201",
+      "patterns": [
+        "لونا"
+      ],
+      "replacement": "Luna",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "موديل",
+            "الموديلات",
+            "موديلات",
+            "موديلين",
+            "Model",
+            "Models",
+            "6",
+            "ستة",
+            "ChatGPT",
+            "GPT",
+            "جي بي تي",
+            "Doko",
+            "دوكو",
+            "OpenCode",
+            "اوبن كود",
+            "Kimi K3",
+            "Claude"
+          ],
+          "then": "apply",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_202",
+      "patterns": [
+        "الهجن فيس",
+        "هجن فيس",
+        "هاجين فيس",
+        "هاجن فيس"
+      ],
+      "replacement": "Hugging Face",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_203",
+      "patterns": [
+        "فيس بوك",
+        "الفيس",
+        "فيس"
+      ],
+      "replacement": "Facebook",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "منصة",
+            "منصات",
+            "صفحة",
+            "الصفحات",
+            "صفحات",
+            "حساب",
+            "حسابات",
+            "تقنية",
+            "انستا",
+            "انستجرام",
+            "Instagram",
+            "سكرول",
+            "بسكرول",
+            "scroll",
+            "بوست",
+            "بوستات",
+            "جروب",
+            "جروبات",
+            "تويتر",
+            "Twitter",
+            "ريديت",
+            "Reddit",
+            "واتساب",
+            "WhatsApp",
+            "تليجرام",
+            "Telegram",
+            "ماسنجر",
+            "إعلان",
+            "إعلانات",
+            "فاتح"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "هكر",
+            "هاكر",
+            "هاكن",
+            "هاجم",
+            "هيومن",
+            "بوكر",
+            "Hugging"
+          ],
+          "then": "skip",
+          "where": "prev"
+        },
+        {
+          "if_near_any": [
+            "تايم",
+            "كام",
+            "ايدي",
+            "آيدي",
+            "ID",
+            "تو",
+            "لوك",
+            "باك"
+          ],
+          "then": "skip",
+          "where": "next"
+        },
+        {
+          "if_near_any": [],
+          "then": "skip",
+          "only": [
+            "فيس بوكس"
+          ]
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_204",
+      "patterns": [
+        "ليدر"
+      ],
+      "replacement": "LDPlayer",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "محاكي",
+            "محاكاة",
+            "محاكاه",
+            "المحاكيات",
+            "Emulator",
+            "أندرويد",
+            "اندرويد",
+            "Android",
+            "نوكس",
+            "بلوستاكس",
+            "BlueStacks"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "تطبيق",
+            "برنامج"
+          ],
+          "then": "apply",
+          "where": "prev"
+        },
+        {
+          "if_near_any": [
+            "تيم",
+            "Team",
+            "فريق",
+            "شركة",
+            "مدير"
+          ],
+          "then": "skip",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "بورد",
+            "شيب",
+            "Board"
+          ],
+          "then": "skip",
+          "where": "next"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_205",
+      "patterns": [
+        "الهاي",
+        "هاي"
+      ],
+      "replacement": "High",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "تفكير",
+            "التفكير",
+            "مستوى",
+            "مستويات",
+            "وضع",
+            "أوضاع",
+            "الاوضاع",
+            "ميديام",
+            "ميديوم",
+            "Medium",
+            "لاو",
+            "لو وميديام",
+            "Low",
+            "ماكس",
+            "Max",
+            "xhigh",
+            "فلاش",
+            "Flash",
+            "Thinking",
+            "Effort"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "يا",
+            "ازيك",
+            "إزيك",
+            "عامل",
+            "عاملة",
+            "صباح",
+            "مساء",
+            "جماعة",
+            "شباب",
+            "كواليتي",
+            "كلاس",
+            "سكول",
+            "لايت",
+            "واي",
+            "كوبي",
+            "باي",
+            "فريندز",
+            "4",
+            "4.1",
+            "4,1",
+            "أربعة"
+          ],
+          "then": "skip",
+          "where": "next"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_206",
+      "patterns": [
+        "الزوم",
+        "زوم"
+      ],
+      "replacement": "Zoom",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "تطبيق",
+            "برنامج",
+            "اجتماع",
+            "اجتماعات",
+            "ميتنج",
+            "Meeting",
+            "مكالمة",
+            "مكالمات",
+            "اختبار",
+            "تجربة",
+            "جربت",
+            "لينك",
+            "رابط"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "كاميرا",
+            "الكاميرا",
+            "صورة",
+            "الصورة",
+            "صور",
+            "عدسة",
+            "تصوير",
+            "شاشة",
+            "الشاشة",
+            "خط",
+            "الخط",
+            "صفحة",
+            "الصفحة",
+            "المتصفح",
+            "كبر",
+            "تكبير",
+            "صغر",
+            "تصغير",
+            "ماوس"
+          ],
+          "then": "skip",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "ان",
+            "إن",
+            "اوت",
+            "أوت",
+            "in",
+            "out"
+          ],
+          "then": "skip",
+          "where": "next"
+        },
+        {
+          "if_near_any": [],
+          "then": "skip",
+          "only": [
+            "لزوم"
+          ]
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_207",
+      "patterns": [
+        "سيف يو آر إل",
+        "يو آر إل سيف",
+        "URL Safe",
+        "Safe URL"
+      ],
+      "replacement": "curl_cffi",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "مكتبة",
+            "مكتبات",
+            "requests",
+            "ريكوستس",
+            "httpx",
+            "cloudscraper",
+            "curl",
+            "متصفح",
+            "المتصفح",
+            "Chrome",
+            "كروم",
+            "curl_cffi",
+            "URL Safe",
+            "Safe URL"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "base64",
+            "Base64",
+            "encode",
+            "encoding",
+            "تشفير",
+            "لينك",
+            "اللينك",
+            "رابط",
+            "الرابط"
+          ],
+          "then": "skip",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_208",
+      "patterns": [
+        "Deep AI"
+      ],
+      "replacement": "DeepAI",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_209",
+      "patterns": [
+        "مجلة سجل الشغل"
+      ],
+      "replacement": "سجل_الشغل",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_210",
+      "patterns": [
+        "كونت كست"
+      ],
+      "replacement": "Context",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_211",
+      "patterns": [
+        "سماري"
+      ],
+      "replacement": "Summary",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_212",
+      "patterns": [
+        "كونكت وندي"
+      ],
+      "replacement": "Context Window",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_213",
+      "patterns": [
+        "صب Agent",
+        "سب Agent",
+        "صب ايجنت",
+        "سب ايجنت",
+        "صب اجنت",
+        "سب اجنت",
+        "صب إيجنت",
+        "سب إيجنت"
+      ],
+      "replacement": "Subagent",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_214",
+      "patterns": [
+        "اللب لانهائية",
+        "اللب لانهائيه",
+        "اللب لا نهائية",
+        "اللب"
+      ],
+      "replacement": "Infinite Loop",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "حلقة",
+            "حلقات",
+            "كود",
+            "الكود",
+            "Loop",
+            "لوب",
+            "تكرار",
+            "بيكرر",
+            "لانهائي",
+            "لانهائية",
+            "اوركستر",
+            "الاوركستر",
+            "Orchestrator",
+            "سكريبت",
+            "Script",
+            "شغالة في",
+            "شغال في"
+          ],
+          "then": "apply",
+          "word": true,
+          "only": [
+            "اللب"
+          ]
+        },
+        {
+          "if_near_any": [
+            "سوداني",
+            "السوداني",
+            "بطيخ",
+            "قرع",
+            "تسالي",
+            "ناكل",
+            "بناكل",
+            "ياكل",
+            "محمص",
+            "لا نهاية",
+            "بلا نهاية",
+            "لا نهائي"
+          ],
+          "then": "skip",
+          "word": true,
+          "only": [
+            "اللب"
+          ]
+        }
+      ],
+      "note": "«اللب لا نهاية» بتفضل Loop لا نهائي (g_172)",
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_215",
+      "patterns": [
+        "فيراي"
+      ],
+      "replacement": "Verify",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "أمر",
+            "اوامر",
+            "أوامر",
+            "الأوامر",
+            "اختبار",
+            "الاختبار",
+            "اختبارات",
+            "فحص",
+            "تيست",
+            "test",
+            "سكريبت",
+            "Script",
+            "كود",
+            "تيرمنال",
+            "Terminal"
+          ],
+          "then": "apply",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_216",
+      "patterns": [
+        "الكوت"
+      ],
+      "replacement": "Quota",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "رصيد",
+            "الرصيد",
+            "استخدام",
+            "الاستخدام",
+            "ليميت",
+            "ليمت",
+            "Limit",
+            "limit",
+            "توكن",
+            "Token",
+            "Tokens",
+            "باقة",
+            "اشتراك",
+            "ريكوست",
+            "Request",
+            "Requests",
+            "API",
+            "بيخلص",
+            "خلصت"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "معطف",
+            "جاكيت",
+            "لابس",
+            "البس",
+            "يلبس",
+            "لبست",
+            "بلبس",
+            "البرد",
+            "برد",
+            "شتا",
+            "الشتا",
+            "قميص",
+            "بنطلون",
+            "جلد",
+            "صوف",
+            "دولاب",
+            "غسيل",
+            "مقاس",
+            "هدوم"
+          ],
+          "then": "skip",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_217",
+      "patterns": [
+        "بلجنز",
+        "بلوجنز"
+      ],
+      "replacement": "Plugins",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_218",
+      "patterns": [
+        "فيلو السمكة"
+      ],
+      "replacement": "الفيل والسمكة الذهبية (EGM)",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_219",
+      "patterns": [
+        "ويسبر"
+      ],
+      "replacement": "Whisper",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_220",
+      "patterns": [
+        "آر إي إيه"
+      ],
+      "replacement": "REA",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_221",
+      "patterns": [
+        "ريا"
+      ],
+      "replacement": "REA",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "هندسة",
+            "الهندسة",
+            "عكسية",
+            "العكسية",
+            "أدوات",
+            "الأدوات",
+            "أداة",
+            "الأداة",
+            "مجلد",
+            "المجلد",
+            "Burp",
+            "بارب",
+            "REA",
+            "ار اي ايه",
+            "github"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "وسكينة",
+            "سكينة",
+            "بنت",
+            "مدام",
+            "اسمها ريا بنت"
+          ],
+          "then": "skip",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_222",
+      "patterns": [
+        "هيرمز"
+      ],
+      "replacement": "Hermes",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_223",
+      "patterns": [
+        "Season ID"
+      ],
+      "replacement": "Session ID",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "محادثة",
+            "المحادثة",
+            "محادثات",
+            "جلسة",
+            "الجلسة",
+            "جلسات",
+            "Session",
+            "session id",
+            "معرف",
+            "المعرف",
+            "شات",
+            "الشات"
+          ],
+          "then": "apply",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_224",
+      "patterns": [
+        "جلد المومري",
+        "جلد مومري"
+      ],
+      "replacement": "مجلد Memory",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_225",
+      "patterns": [
+        "المومري",
+        "مومري"
+      ],
+      "replacement": "Memory",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_226",
+      "patterns": [
+        "Tank"
+      ],
+      "replacement": "Thinking",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "تفكير",
+            "التفكير",
+            "بيفكر",
+            "يفكر",
+            "Thinking",
+            "موديل",
+            "Model",
+            "AI",
+            "حرف t",
+            "t"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "خزان",
+            "مية",
+            "مياه",
+            "دبابة",
+            "دبابات",
+            "لعبة",
+            "جيم",
+            "وقود",
+            "بنزين",
+            "حوض",
+            "سمك",
+            "3D",
+            "حرب",
+            "World"
+          ],
+          "then": "skip",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_227",
+      "patterns": [
+        "WESM"
+      ],
+      "replacement": "WASM",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "امتداد",
+            "الامتداد",
+            "مكتبة",
+            "JS",
+            "JavaScript",
+            "ملف",
+            "ملفات",
+            "حروف",
+            "سكريبت",
+            "Script",
+            "كود",
+            "WebAssembly"
+          ],
+          "then": "apply",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_228",
+      "patterns": [
+        "بارب سويت",
+        "بارب سوت"
+      ],
+      "replacement": "Burp Suite",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_229",
+      "patterns": [
+        "Work Steve",
+        "Work Active",
+        "Work Up",
+        "Work Keep"
+      ],
+      "replacement": "Reactive Wakeup",
+      "kind": "alias",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "reactive",
+            "wakeup",
+            "استيقاظ",
+            "يصحى"
+          ],
+          "then": "apply",
+          "where": "anywhere"
+        },
+        {
+          "if_near_any": [
+            "إشعار",
+            "إشعارات",
+            "الإشعارات",
+            "كوتا",
+            "الكوتا",
+            "وكلاء",
+            "الوكلاء",
+            "وكيل",
+            "الوكيل",
+            "Agent",
+            "Agents"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "up لحد",
+            "warm",
+            "gym",
+            "جيم"
+          ],
+          "then": "skip",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_230",
+      "patterns": [
+        "Show Sales",
+        "Show Sell"
+      ],
+      "replacement": "Show Less",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "Show More",
+            "more",
+            "Read More",
+            "واجهة",
+            "الواجهة",
+            "زرار",
+            "زراير",
+            "طي",
+            "رسالة",
+            "رسائل",
+            "الرسائل",
+            "الرسايل",
+            "يفتح",
+            "يقفل"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "مبيعات",
+            "المبيعات",
+            "بيع",
+            "فاتورة",
+            "تقرير"
+          ],
+          "then": "skip",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_231",
+      "patterns": [
+        "وانك"
+      ],
+      "replacement": "رنك",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "بوست",
+            "بوستنج",
+            "ترتيب",
+            "تصنيف",
+            "ليفل",
+            "مستوى"
+          ],
+          "then": "apply",
+          "where": "prev"
+        },
+        {
+          "if_near_any": [
+            "عالي",
+            "واطي",
+            "الترتيب",
+            "التصنيف",
+            "السيزون",
+            "الموسم",
+            "اللعبة"
+          ],
+          "then": "apply",
+          "where": "next"
+        },
+        {
+          "if_near_any": [
+            "حرف",
+            "حروف",
+            "كلمة",
+            "بالواو",
+            "الواو",
+            "بالراء",
+            "القاموس",
+            "المصطلحات"
+          ],
+          "then": "skip",
+          "word": true
+        },
+        {
+          "if_near_any": [],
+          "then": "skip",
+          "only": [
+            "الوانك",
+            "والوانك",
+            "بالوانك"
+          ]
+        }
+      ],
+      "note": "برّه سياق FUT؛ جوّاه g_141 بتكتبها Rank. «وإنك» العادية ما تتلمسش، فالشرط على الكلمة اللي جنبها بالظبط",
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_232",
+      "patterns": [
+        "EV",
+        "VE"
+      ],
+      "replacement": "ev",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "بحث",
+            "البحث",
+            "ابحث",
+            "ملفات",
+            "الملفات",
+            "تيرمنال",
+            "تيرمينال",
+            "Terminal",
+            "جهاز",
+            "الجهاز",
+            "أداة",
+            "الأداة",
+            "بالأداة",
+            "Everything",
+            "Voidtools"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "عربية",
+            "العربية",
+            "عربيات",
+            "كهربا",
+            "كهرباء",
+            "كهربائية",
+            "سيارة",
+            "سيارات",
+            "بطارية",
+            "شحن",
+            "شاحن",
+            "تسلا",
+            "Tesla",
+            "فولت",
+            "كيلو"
+          ],
+          "then": "skip",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_233",
+      "patterns": [
+        "ألترا 5 أضعاف",
+        "Ultra 5 أضعاف",
+        "ألترا خمس أضعاف",
+        "ألترا خمسة أضعاف"
+      ],
+      "replacement": "Ultra 5x",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "باقة",
+            "الباقة",
+            "اشتراك",
+            "الاشتراك",
+            "اشتراكات",
+            "كوتا",
+            "الكوتا",
+            "سعر",
+            "السعر",
+            "حساب",
+            "Claude",
+            "كلود",
+            "Plan"
+          ],
+          "then": "apply",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_234",
+      "patterns": [
+        "AlphaCode",
+        "Alpha Code",
+        "ألفا كود"
+      ],
+      "replacement": "AlphaCode",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_235",
+      "patterns": [
+        "HTTPX"
+      ],
+      "replacement": "HTTPX",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "install",
+            "import",
+            "from"
+          ],
+          "then": "skip",
+          "where": "prev"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_236",
+      "patterns": [
+        "Refusals"
+      ],
+      "replacement": "Refusals",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_237",
+      "patterns": [
+        "Repeater"
+      ],
+      "replacement": "Repeater",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_238",
+      "patterns": [
+        "Red Lab"
+      ],
+      "replacement": "Red Lab",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_239",
+      "patterns": [
+        "X-IS-HUMAN"
+      ],
+      "replacement": "X-IS-HUMAN",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_240",
+      "patterns": [
+        "TP-Link"
+      ],
+      "replacement": "TP-Link",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_241",
+      "patterns": [
+        "MetaMask"
+      ],
+      "replacement": "MetaMask",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_242",
+      "patterns": [
+        "Google Family"
+      ],
+      "replacement": "Google Family",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_243",
+      "patterns": [
+        "Google Drive"
+      ],
+      "replacement": "Google Drive",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_244",
+      "patterns": [
+        "Google Sheet"
+      ],
+      "replacement": "Google Sheet",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_245",
+      "patterns": [
+        "Google Apps Script"
+      ],
+      "replacement": "Google Apps Script",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_246",
+      "patterns": [
+        "Google AI Studio"
+      ],
+      "replacement": "Google AI Studio",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_247",
+      "patterns": [
+        "Flow AI"
+      ],
+      "replacement": "Flow AI",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_248",
+      "patterns": [
+        "Qwen Code"
+      ],
+      "replacement": "Qwen Code",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_249",
+      "patterns": [
+        "Hacker News"
+      ],
+      "replacement": "Hacker News",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_250",
+      "patterns": [
+        "MLH"
+      ],
+      "replacement": "MLH",
+      "kind": "spelling",
+      "scope": "both",
+      "status": "confirmed",
+      "context_rules": [],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_251",
+      "patterns": [
+        "Dots"
+      ],
+      "replacement": "Dots",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "Claude",
+            "كلود",
+            "ChatGPT"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "env",
+            "js",
+            "py",
+            "json",
+            "md",
+            "com",
+            "net",
+            "py،"
+          ],
+          "then": "skip",
+          "where": "next"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_252",
+      "patterns": [
+        "Dot"
+      ],
+      "replacement": "Dot",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "Claude",
+            "كلود",
+            "ChatGPT"
+          ],
+          "then": "apply",
+          "word": true
+        },
+        {
+          "if_near_any": [
+            "env",
+            "js",
+            "py",
+            "json",
+            "md",
+            "com",
+            "net",
+            "py،"
+          ],
+          "then": "skip",
+          "where": "next"
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
+    },
+    {
+      "id": "g_253",
+      "patterns": [
+        "Bots"
+      ],
+      "replacement": "Bots",
+      "kind": "spelling",
+      "scope": "polished_only",
+      "status": "confirmed",
+      "context_rules": [
+        {
+          "if_near_any": [
+            "Grok",
+            "جروك"
+          ],
+          "then": "apply",
+          "word": true
+        }
+      ],
+      "hits": 0,
+      "created": "2026-12-29T00:00:00Z"
     }
   ]
 }
